@@ -30,7 +30,7 @@ pub struct Drag {
     from: [f32; 2],
 }
 
-fn upload(ctx: &egui::Context, m: &Mask) -> TextureHandle {
+pub fn upload(ctx: &egui::Context, m: &Mask) -> TextureHandle {
     let pixels = m.a.iter().map(|&a| Color32::from_rgba_premultiplied(a, a, a, a)).collect();
     ctx.load_texture("caption", egui::ColorImage::new([m.w, m.h], pixels), egui::TextureOptions::LINEAR)
 }

@@ -195,6 +195,9 @@ pub fn inspector(app: &mut App, ui: &mut egui::Ui) {
     if chosen.is_none() {
         app.edit_text = false;
     }
+    if app.tab == Tab::Style && app.fonts.open {
+        return super::font_list::show(app, ui);
+    }
     let area = egui::ScrollArea::vertical().id_salt(app.tab as u8).auto_shrink([false, false]);
     area.show(ui, |ui| match app.tab {
         Tab::Caption if app.chosen().len() > 1 => several(app, ui),
@@ -393,15 +396,7 @@ fn style(app: &mut App, ui: &mut egui::Ui) {
         });
     };
     section(ui, "Text", None, |ui| {
-        labelled(ui, "Font", |ui| {
-            let name: String = app.font.family.chars().take(18).collect();
-            if ui.button(name).on_hover_text("Choose a .ttf or .otf file").clicked() {
-                app.pick_font();
-            }
-            if app.doc.style.font.is_some() && icon_button(ui, Icon::Undo, "Use the default font").clicked() {
-                app.doc.style.font = None;
-            }
-        });
+        super::font_list::button(app, ui);
         if let Some(n) = &app.font_note {
             ui.add(egui::Label::new(RichText::new(n).color(warn()).size(12.5)).wrap());
         }

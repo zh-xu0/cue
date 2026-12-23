@@ -26,6 +26,8 @@ MP4 (H.265)    keeps HDR, and can make the smallest files. Takes longer, and som
                apps cannot open it
 MOV (ProRes)   for more editing. Top quality, but very large
 Captions only  a see-through .mov to lay over your edit
+Transcript     only the words, as SRT, VTT or plain text, for YouTube or
+               another editor
 
 Using it with DaVinci Resolve
 Export "Captions only", then put the .mov on the track above your edit,
@@ -35,6 +37,10 @@ clip, choose Clip Attributes, and set the alpha mode to Straight.
 Auto-time and writing captions download a speech model (488 MB) the first time. After that it
 works offline. Your videos never leave your computer.
 CUE needs Windows 10 or 11, 64-bit. Nothing else has to be installed.
+
+Fonts
+In the Style tab, click the font's name to use any font on your computer. A
+project opened on a computer without that font uses another one and says so.
 
 Emoji
 While typing in a caption, press the Windows key and the full stop to pick one.

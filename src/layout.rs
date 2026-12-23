@@ -130,24 +130,36 @@ pub fn place(doc: &Doc, font: &Font, w: u32, h: u32) -> Vec<Placed> {
         let [px, py] = c.pos.or(sp.pos).unwrap_or(st.pos);
         let mut p = Placed { index: i, lines, x: px * wf, y: py * hf, fs, width, color: sp.color, start, end };
         if c.pos.is_none() {
-            // The anchor is the bottom line, so wrapped text grows upwards.
-            p.y -= (p.height() - fs) / 2.0;
+            // The anchor is the bottom line, so wrapped text grows upwards, but
+            // not out of the frame.
+            let first = p.y - fs / 2.0;
+            p.y = (p.y - (p.height() - fs) / 2.0).max(first.min(above * fs) + p.height() / 2.0);
             let mut busy: Vec<&Placed> = auto
                 .iter()
                 .map(|&k| &out[k])
                 .filter(|o| o.end > start + 0.001 && o.start < end)
                 .filter(|o| (o.x - p.x).abs() < (o.width + p.width) / 2.0 + side * (o.fs + fs))
                 .collect();
-            busy.sort_by(|a, b| b.y.partial_cmp(&a.y).unwrap());
-            for o in busy {
-                // Boxes must not overlap either: that would show as a darker band.
-                let boxes = if st.back { above * (o.fs + fs) + 0.06 * fs } else { 0.0 };
-                let gap = ((st.stack_gap - 1.0).max(0.0) * fs).max(boxes);
-                let need = (o.height() + p.height()) / 2.0 + gap;
-                if (o.y - p.y).abs() < need - 0.01 {
-                    p.y = o.y - need;
+            // Moves past the others, up or down.
+            let mut stack = |up: bool| {
+                busy.sort_by(|a, b| if up { b.y.total_cmp(&a.y) } else { a.y.total_cmp(&b.y) });
+                let mut y = p.y;
+                for o in &busy {
+                    // Boxes must not overlap either: that would show as a darker band.
+                    let boxes = if st.back { above * (o.fs + fs) + 0.06 * fs } else { 0.0 };
+                    let gap = ((st.stack_gap - 1.0).max(0.0) * fs).max(boxes);
+                    let need = (o.height() + p.height()) / 2.0 + gap;
+                    if (o.y - y).abs() < need - 0.01 {
+                        y = if up { o.y - need } else { o.y + need };
+                    }
                 }
-            }
+                y
+            };
+            // Towards the middle of the frame, where there is room.
+            let up = py >= 0.5;
+            let inside = |y: f32| y - p.height() / 2.0 >= 0.0 && y + p.height() / 2.0 <= hf;
+            let (usual, other) = (stack(up), stack(!up));
+            p.y = if inside(usual) || !inside(other) { usual } else { other };
             auto.push(out.len());
         }
         out.push(p);
@@ -205,6 +217,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn captions_at_the_top_stack_downwards_and_stay_in_the_frame() {
+        let mut d = doc(&[("A", "with the bumps", 0.0, 3.0), ("B", "dude am I lagging like crazier now?", 1.0, 5.0), ("C", "me too", 2.0, 2.5)]);
+        for (w, h) in [(1920, 1080), (1080, 1920)] {
+            for back in [false, true] {
+                for y in [0.03, 0.08, 0.12, 0.3, 0.49] {
+                    d.style.back = back;
+                    d.style.pos[1] = y;
+                    let p = place(&d, &Font::bundled(), w, h);
+                    assert!((p[0].y - y * h as f32).abs() < 0.1, "the first one stays where it was put");
+                    assert!(p[1].y - p[0].y >= (p[0].height() + p[1].height()) / 2.0);
+                    assert!(p[2].y - p[1].y >= (p[1].height() + p[2].height()) / 2.0);
+                    assert!(p[2].y + p[2].height() / 2.0 < h as f32);
+                }
+            }
+        }
+        // A long caption alone at the top is not cut off either.
+        let d2 = {
+            let mut d = doc(&[("A", "this is quite a long sentence that cannot fit on one line at all", 0.0, 1.0)]);
+            d.style.pos[1] = 0.06;
+            d
+        };
+        let p = place(&d2, &Font::bundled(), 1080, 1920).remove(0);
+        assert!(p.lines.len() > 1 && p.y - p.height() / 2.0 >= -0.1, "{p:?}");
     }
 
     #[test]

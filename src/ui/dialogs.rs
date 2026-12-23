@@ -1,9 +1,10 @@
 //! Transcript, colours, timing, export and error windows.
 use super::{accent, card, clock, heading, muted, named, note, plain, primary, small_heading, switch, tabs, warn};
-use crate::app::{App, Dialog, Tab};
+use crate::app::{App, Dialog, ExportAs, Tab};
 use crate::credits::{CREDITS, LICENCES};
 use crate::export::{Format, Kind, State, Video};
 use crate::timing::{Model, Status, LANGUAGES};
+use crate::transcript::Form;
 use crate::{tools, transcript};
 use eframe::egui::{self, vec2, Id, RichText};
 use std::path::Path;
@@ -302,12 +303,14 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
     }
     heading(ui, "Export");
     let left = app.doc.untimed();
-    if left > 0 {
+    if left > 0 && (app.export_as != ExportAs::Transcript || app.settings.words != Form::Text) {
         ui.label(RichText::new(format!("{left} without a time will be left out.")).color(warn()));
     }
+    tabs(ui, &mut app.export_as, &[(ExportAs::Video, "Video"), (ExportAs::Captions, "Captions only"), (ExportAs::Transcript, "Transcript")]);
+    ui.add_space(4.0);
     let mut pick = None;
-    card(ui, |ui| {
-        small_heading(ui, "Finished video");
+    match app.export_as {
+    ExportAs::Video => card(ui, |ui| {
         let hdr = app.info.as_ref().is_some_and(|i| i.hdr.is_some());
         let v = &mut app.settings.export;
         tabs(ui, &mut v.format, &[(Format::H264, "MP4"), (Format::H265, "MP4 (H.265)"), (Format::ProRes, "MOV (ProRes)")]);
@@ -332,18 +335,36 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
         if ui.add(primary("Export video")).clicked() {
             pick = Some(Kind::Burned(v));
         }
-    });
-    card(ui, |ui| {
-        small_heading(ui, "Captions only");
+    }),
+    ExportAs::Captions => card(ui, |ui| {
         note(ui, "A see-through .mov for DaVinci Resolve. Put it on the track above your edit. The file is large.");
         if ui.add(primary("Export captions")).clicked() {
             pick = Some(Kind::Overlay);
         }
-    });
+    }),
+    ExportAs::Transcript => card(ui, |ui| {
+        let s = &mut app.settings;
+        tabs(ui, &mut s.words, &[(Form::Srt, "SRT"), (Form::Vtt, "VTT"), (Form::Text, "Text")]);
+        note(ui, match s.words {
+            Form::Srt => "Subtitles for YouTube, DaVinci Resolve and most video apps.",
+            Form::Vtt => "Subtitles for websites.",
+            Form::Text => "Easy to read and change. CUE can open it again.",
+        });
+        ui.horizontal(|ui| {
+            let mut names = !s.hide_names;
+            switch(ui, &mut names, "Include names");
+            ui.label("Include who is speaking");
+            s.hide_names = !names;
+        });
+        if ui.add(primary("Export transcript")).clicked() {
+            app.pick_words(app.settings.words);
+        }
+    }),
+    }
     if let Some(kind) = pick {
         app.pick_export(kind);
     }
-    if let Some(i) = &app.info {
+    if let Some(i) = app.info.as_ref().filter(|_| app.export_as != ExportAs::Transcript) {
         note(ui, format!("{}x{}, {:.2} frames per second, {}", i.width, i.height, i.fps, clock(i.duration)));
     }
     ui.add(plain("Close")).clicked()

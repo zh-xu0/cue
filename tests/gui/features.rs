@@ -272,3 +272,76 @@ fn start_screen_fits_a_small_window() {
     let last = h.get_by_label("clip 5.mp4").rect();
     assert!(last.bottom() < 615.0, "{last:?}");
 }
+
+#[test]
+fn any_installed_font_can_be_chosen() {
+    let (mut h, _d, _v) = ready(6, FOUR);
+    app(&mut h).seek(1.5);
+    click(&mut h, "Style");
+    wait(&mut h, "fonts", |a| a.fonts.families.is_some());
+    let usual = app(&mut h).font.family.clone();
+    click(&mut h, &usual);
+    settle(&mut h);
+    shot(&mut h, "34-fonts");
+    // The included ones are always there.
+    click(&mut h, "Noto Sans Bold");
+    assert_eq!(app(&mut h).font.family, "Noto Sans");
+    assert!(app(&mut h).font.bold && app(&mut h).font_note.is_none());
+    shot(&mut h, "35-font-chosen");
+    // An installed one with several weights, found by typing.
+    let family = app(&mut h).fonts.families.as_ref().unwrap().iter().find(|f| f.faces.len() > 2 && f.name.is_ascii()).cloned();
+    if let Some(f) = family {
+        app(&mut h).fonts.search = f.name.clone();
+        settle(&mut h);
+        shot(&mut h, "36-font-search");
+        h.query_all_by_label(&f.name).next().unwrap().click();
+        h.run_steps(4);
+        assert_eq!(app(&mut h).doc.style.font.as_deref(), Some(f.font()));
+        assert!(app(&mut h).font_note.is_none());
+        click(&mut h, "Close the font list");
+        assert_eq!(app(&mut h).settings.fonts[0].0, f.name, "it is remembered");
+        h.run_steps(3);
+        shot(&mut h, "37-font-weight");
+    }
+    app(&mut h).fonts.show();
+    app(&mut h).fonts.search = "no such font".into();
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Impact").is_none());
+}
+
+#[test]
+fn transcripts_are_exported() {
+    let (mut h, d, _v) = ready(6, FOUR);
+    click(&mut h, "Export");
+    settle(&mut h);
+    click(&mut h, "Captions only");
+    shot(&mut h, "38-export-captions");
+    click(&mut h, "Transcript");
+    shot(&mut h, "39-export-transcript");
+    let out = d.path().join("out.srt");
+    app(&mut h).export_words(cue::transcript::Form::Srt, &out);
+    h.run_steps(3);
+    assert_eq!(app(&mut h).dialog, None);
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.starts_with("1\n00:00:01,000 --> 00:00:02,000\nKai: we need money right now\n\n2\n"), "{text}");
+    // ffmpeg reads it too.
+    let ok = Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0"]).arg(&out).output().unwrap();
+    assert_eq!(ok.stdout.trim_ascii(), b"subrip");
+    click(&mut h, "Export");
+    click(&mut h, "Include names");
+    app(&mut h).export_words(cue::transcript::Form::Vtt, &d.path().join("out.vtt"));
+    assert!(!std::fs::read_to_string(d.path().join("out.vtt")).unwrap().contains("Kai"));
+    app(&mut h).export_words(cue::transcript::Form::Srt, &d.path().join("missing/out.srt"));
+    assert!(app(&mut h).error.is_some(), "a failure is reported");
+}
+
+#[test]
+fn people_talking_at_once_at_the_top_all_show() {
+    let (mut h, _d, _v) = ready(6, "[00:01.00 - 00:03.00] Kai: with the bumps\n[00:01.50 - 00:03.00] Zach: dude am I lagging like crazier now?\n");
+    app(&mut h).doc.style.pos[1] = 0.12;
+    app(&mut h).seek(2.5);
+    settle(&mut h);
+    let p = app(&mut h).layout().to_vec();
+    assert!(p[1].y > p[0].y && p.iter().all(|p| p.y - p.height() / 2.0 >= 0.0));
+    shot(&mut h, "40-top");
+}

@@ -18,7 +18,7 @@ Older versions and what changed are on the [releases page](https://github.com/zh
 - Gives each person a colour, and remembers your friends, your style and your recent videos.
 - Can outline the letters, and shows what phone apps cover when you move a caption on a vertical video.
 - Can put a box behind the captions, in any colour, see-through or solid, with square or round corners.
-- Stacks captions when people talk over each other.
+- Stacks captions when people talk over each other, upwards at the bottom of the video and downwards at the top.
 - Fills in missing times: hold Space while each line is spoken, or let Whisper match the words on your own computer.
 - Lets you fix the words: double-click a caption and type, split or join captions, or find and replace.
 - Shows the sound on the timeline, and can repeat one caption while you adjust it.
@@ -26,6 +26,8 @@ Older versions and what changed are on the [releases page](https://github.com/zh
 - Lets you drag captions on the video and on a timeline, for one caption, one person or everyone.
 - Exports a finished video as MP4 (H.264), as MP4 (H.265, which keeps HDR and 10-bit colour and can make the smallest files) or as ProRes 422 HQ for more editing. Each MP4 comes in best quality or a smaller file, and can be made faster with an NVIDIA or AMD graphics card.
 - Or exports only the captions, as a transparent ProRes 4444 `.mov` to lay over an edit in DaVinci Resolve.
+- Or exports the words as SRT, VTT or plain text, with or without names, for YouTube or another editor.
+- Uses any font on your computer: search for one by name, and see each written in its own letters. Two come with the app.
 - Draws colour emoji, the same in the preview and the export. In a caption, press Windows + . to pick one.
 - Has a dark and a light theme.
 - Opens the way you left it: window size, place on the screen, fullscreen, panels, volume and your spot in each video. (On Linux with Wayland, the desktop decides where windows go.)
@@ -88,7 +90,8 @@ The tests render real clips with ffmpeg and check that the preview and the expor
 
 | File | Job |
 |---|---|
-| `src/transcript.rs` | reads transcripts |
+| `src/transcript.rs` | reads and writes transcripts |
+| `src/fonts.rs` | finds the fonts on the computer |
 | `src/layout.rs` | caption size, wrapping, stacking and animation, for both preview and export |
 | `src/ass.rs`, `src/export.rs` | the final render, through ffmpeg and libass |
 | `src/raster.rs`, `src/ui/preview.rs` | the live preview |

@@ -41,6 +41,7 @@ pub const CREDITS: &[(&str, &[Credit])] = &[
         c("egui and eframe", "Emil Ernerfeldt and contributors", "the interface", "MIT or Apache 2.0", "https://github.com/emilk/egui"),
         c("cpal", "the RustAudio contributors", "playing sound", "Apache 2.0", "https://github.com/RustAudio/cpal"),
         c("rfd", "the rfd contributors", "file windows", "MIT", "https://github.com/PolyMeilex/rfd"),
+        c("fontique", "the Parley authors", "finding installed fonts", "MIT or Apache 2.0", "https://github.com/linebender/parley"),
         c("ttf-parser", "the ttf-parser authors", "reading fonts", "MIT or Apache 2.0", "https://github.com/harfbuzz/ttf-parser"),
         c("ab_glyph", "Alex Butler and contributors", "drawing captions in the preview", "Apache 2.0", "https://github.com/alexheretic/ab-glyph"),
         c("serde", "David Tolnay, Erick Tryzelaar and contributors", "saving projects", "MIT or Apache 2.0", "https://serde.rs"),

@@ -43,6 +43,7 @@ CUE is made by Zachary Xu and is under the [GNU GPL, version 3 or later](LICENSE
 | [egui and eframe](https://github.com/emilk/egui) | Emil Ernerfeldt and contributors | the interface | MIT or Apache 2.0 |
 | [cpal](https://github.com/RustAudio/cpal) | the RustAudio contributors | playing sound | Apache 2.0 |
 | [rfd](https://github.com/PolyMeilex/rfd) | the rfd contributors | file windows | MIT |
+| [fontique](https://github.com/linebender/parley) | the Parley authors | finding installed fonts | MIT or Apache 2.0 |
 | [ttf-parser](https://github.com/harfbuzz/ttf-parser) | the ttf-parser authors | reading fonts | MIT or Apache 2.0 |
 | [ab_glyph](https://github.com/alexheretic/ab-glyph) | Alex Butler and contributors | drawing captions in the preview | Apache 2.0 |
 | [serde](https://serde.rs) | David Tolnay, Erick Tryzelaar and contributors | saving projects | MIT or Apache 2.0 |

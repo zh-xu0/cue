@@ -6,6 +6,67 @@ use ttf_parser::{name_id, Face, GlyphId};
 
 const BUNDLED: &[u8] = include_bytes!("../assets/Anton-Regular.ttf");
 
+/// Fonts that come with CUE: their names, and what `Style::font` holds for them.
+pub const INCLUDED: [(&str, &str, &[u8]); 2] =
+    [("Anton", "cue:Anton", BUNDLED), ("Noto Sans Bold", "cue:Noto Sans Bold", include_bytes!("../assets/NotoSans-Bold.ttf"))];
+
+/// Some files hold several fonts. All but the first are written "file#2".
+pub fn with_index(path: &Path, index: u32) -> PathBuf {
+    if index == 0 {
+        return path.into();
+    }
+    let mut s = path.as_os_str().to_os_string();
+    s.push(format!("#{index}"));
+    s.into()
+}
+
+pub fn split_index(font: &Path) -> (PathBuf, u32) {
+    let whole = || (font.to_path_buf(), 0);
+    let Some((path, index)) = font.to_str().and_then(|s| s.rsplit_once('#')) else { return whole() };
+    match index.parse() {
+        Ok(i) if !font.is_file() => (path.into(), i),
+        _ => whole(),
+    }
+}
+
+/// Makes one plain font out of a file with several, or with adjustable
+/// weights, so that the preview and libass cannot pick different ones.
+fn plain(data: Vec<u8>, index: u32) -> Result<Vec<u8>, String> {
+    let raw = ttf_parser::RawFace::parse(&data, index).map_err(|e| format!("not a usable font: {e}"))?;
+    let has = |tag: &[u8; 4]| raw.table_records.into_iter().any(|r| r.tag == ttf_parser::Tag::from_bytes(tag));
+    let adjustable = has(b"fvar") && !has(b"CFF2");
+    if !data.starts_with(b"ttcf") && !adjustable {
+        return Ok(data);
+    }
+    const ADJUST: [&[u8; 4]; 8] = [b"fvar", b"gvar", b"avar", b"cvar", b"HVAR", b"VVAR", b"MVAR", b"STAT"];
+    let tables: Vec<_> = raw
+        .table_records
+        .into_iter()
+        .filter(|r| !adjustable || !ADJUST.iter().any(|t| r.tag == ttf_parser::Tag::from_bytes(t)))
+        .filter_map(|r| Some((r.tag, r.check_sum, raw.table(r.tag)?)))
+        .collect();
+    let n = tables.len() as u16;
+    let steps = n.max(1).ilog2() as u16;
+    let mut out = Vec::new();
+    out.extend(if has(b"CFF ") || has(b"CFF2") { *b"OTTO" } else { [0, 1, 0, 0] });
+    for v in [n, 16 << steps, steps, n * 16 - (16 << steps)] {
+        out.extend(v.to_be_bytes());
+    }
+    let mut at = 12 + 16 * tables.len();
+    for (tag, sum, t) in &tables {
+        out.extend(tag.to_bytes());
+        for v in [*sum, at as u32, t.len() as u32] {
+            out.extend(v.to_be_bytes());
+        }
+        at += t.len().next_multiple_of(4);
+    }
+    for (_, _, t) in &tables {
+        out.extend(*t);
+        out.resize(out.len().next_multiple_of(4), 0);
+    }
+    Ok(out)
+}
+
 #[derive(Clone)]
 pub struct Font {
     pub data: Arc<Vec<u8>>,
@@ -65,8 +126,15 @@ impl Font {
     }
 
     pub fn open(path: &Path) -> Result<Font, String> {
-        let data = std::fs::read(path).map_err(|e| e.to_string())?;
-        Font::from_bytes(data, Some(path.to_path_buf()))
+        if let Some((_, _, data)) = INCLUDED.iter().find(|i| Path::new(i.1) == path) {
+            return Font::from_bytes(data.to_vec(), Some(path.to_path_buf()));
+        }
+        let (file, index) = split_index(path);
+        let data = std::fs::read(file).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => "it is not on this computer".to_string(),
+            _ => e.to_string(),
+        })?;
+        Font::from_bytes(plain(data, index)?, Some(path.to_path_buf()))
     }
 
     /// The chosen font, or Impact, or the bundled one. The message explains a fallback.
@@ -75,7 +143,7 @@ impl Font {
         if let Some(p) = choice {
             match Font::open(p) {
                 Ok(f) => return (f, None),
-                Err(e) => note = Some(format!("Could not use {}: {e}", p.display())),
+                Err(e) => note = Some(format!("Could not use the font {}: {e}. Another is used instead.", p.file_name().unwrap_or_default().to_string_lossy())),
             }
         }
         if let Some(f) = impact() {

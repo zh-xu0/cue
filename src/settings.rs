@@ -31,17 +31,23 @@ pub struct Settings {
     pub tall: Option<Style>,
     pub sizes: Sizes,
     pub volume: Option<f32>,
+    /// Fonts used last, by name. Newest first.
+    pub fonts: Vec<(String, PathBuf)>,
     /// Where each video was left, in seconds. Newest first.
     pub places: Vec<(PathBuf, f64)>,
     /// The kind of finished video made last.
     pub export: crate::export::Video,
     /// Whether to export with the graphics card.
     pub use_card: bool,
+    /// The kind of transcript exported last, and whether it leaves out who is speaking.
+    pub words: crate::transcript::Form,
+    pub hide_names: bool,
 }
 
 const FRIENDS: usize = 60;
 const RECENT: usize = 5;
 const PLACES: usize = 50;
+const FONTS: usize = 3;
 
 /// Names that were made up because nobody typed one.
 pub fn made_up(name: &str) -> bool {
@@ -94,6 +100,12 @@ impl Settings {
         self.friends.retain(|f| f.name.to_lowercase() != name.to_lowercase());
         self.friends.insert(0, Friend { name: name.into(), color });
         self.friends.truncate(FRIENDS);
+    }
+
+    pub fn remember_font(&mut self, name: String, font: PathBuf) {
+        self.fonts.retain(|f| f.0 != name && f.1 != font);
+        self.fonts.insert(0, (name, font));
+        self.fonts.truncate(FONTS);
     }
 
     pub fn remember_place(&mut self, video: &Path, t: f64) {

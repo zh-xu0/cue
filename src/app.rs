@@ -32,6 +32,14 @@ pub enum Dialog {
     Shortcuts,
 }
 
+/// The three things that can be exported.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ExportAs {
+    Video,
+    Captions,
+    Transcript,
+}
+
 /// What the panel on the right shows.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab {
@@ -45,6 +53,7 @@ pub enum Picked {
     Transcript(PathBuf),
     Font(PathBuf),
     Export(export::Kind, PathBuf),
+    Words(transcript::Form, PathBuf),
 }
 
 /// The boxes for finding and replacing words.
@@ -91,6 +100,8 @@ pub struct App {
     /// Recent videos that still exist.
     pub recent: Vec<PathBuf>,
     pub find: Option<Find>,
+    pub fonts: ui::font_list::FontList,
+    pub export_as: ExportAs,
     /// Where each visible row of the caption list was last drawn.
     pub rows: Vec<(u64, egui::Rect)>,
     pub draft: String,
@@ -171,6 +182,8 @@ impl App {
             settings,
             settings_file,
             find: None,
+            fonts: Default::default(),
+            export_as: ExportAs::Video,
             rows: Vec::new(),
             draft: String::new(),
             parsed: Parsed::default(),
@@ -262,7 +275,7 @@ impl App {
         let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
         match ext.as_str() {
             "txt" | "srt" | "vtt" | "md" => self.open_transcript(p),
-            "ttf" | "otf" => self.doc.style.font = Some(tools::absolute(p)),
+            "ttf" | "otf" | "ttc" | "otc" => self.doc.style.font = Some(tools::absolute(p)),
             "json" => {
                 let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 match name.strip_suffix(".cue.json") {
@@ -425,20 +438,51 @@ impl App {
         });
     }
     pub fn pick_font(&self) {
-        self.pick(|d| d.add_filter("Font", &["ttf", "otf"]).pick_file().map(Picked::Font));
+        self.pick(|d| d.add_filter("Font", &["ttf", "otf", "ttc", "otc"]).pick_file().map(Picked::Font));
     }
+    /// Remembers the font for next time, unless it came with CUE.
+    pub fn close_fonts(&mut self) {
+        self.fonts.open = false;
+        if let Some(font) = self.doc.style.font.clone().filter(|_| self.font_note.is_none()) {
+            if !crate::font::INCLUDED.iter().any(|i| Path::new(i.1) == font) {
+                let title = |f: &crate::fonts::Family| f.faces.iter().position(|x| x.font == font).map(|i| f.title(i));
+                let name = self.fonts.family(&font).and_then(title).unwrap_or(self.font.family.clone());
+                self.settings.remember_font(name, font);
+                self.keep_settings();
+            }
+        }
+    }
+
+    pub fn pick_words(&self, form: transcript::Form) {
+        let Some(info) = &self.info else { return };
+        let stem = info.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let ext = form.extension();
+        let name = if ext == "txt" { format!("{stem} transcript.txt") } else { format!("{stem}.{ext}") };
+        self.pick(move |d| {
+            let p = d.add_filter("Transcript", &[ext]).set_file_name(name).save_file()?;
+            Some(Picked::Words(form, with_extension(p, ext)))
+        });
+    }
+
+    pub fn export_words(&mut self, form: transcript::Form, path: &Path) {
+        self.finish_edit();
+        let text = transcript::write(&self.doc, form, !self.settings.hide_names);
+        match std::fs::write(path, text) {
+            Ok(()) => {
+                self.dialog = None;
+                self.say(format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy()));
+            }
+            Err(e) => self.error = Some(format!("Could not save {}: {e}", path.display())),
+        }
+    }
+
     pub fn pick_export(&self, kind: export::Kind) {
         let Some(info) = &self.info else { return };
         let suggested = kind.suggested_path(&info.path);
         self.pick(move |d| {
             let name = suggested.file_name()?.to_string_lossy().into_owned();
-            let mut p = d.add_filter("Video", &[kind.extension()]).set_file_name(name).save_file()?;
-            if p.extension().is_none_or(|e| !e.eq_ignore_ascii_case(kind.extension())) {
-                let mut s = p.into_os_string();
-                s.push(format!(".{}", kind.extension()));
-                p = s.into();
-            }
-            Some(Picked::Export(kind, p))
+            let p = d.add_filter("Video", &[kind.extension()]).set_file_name(name).save_file()?;
+            Some(Picked::Export(kind, with_extension(p, kind.extension())))
         });
     }
 
@@ -932,6 +976,7 @@ impl App {
                 _ if self.locked() => {}
                 Picked::Font(p) => self.doc.style.font = Some(p),
                 Picked::Export(k, p) => self.start_export(k, &p),
+                Picked::Words(f, p) => self.export_words(f, &p),
             }
         }
         let dropped: Vec<PathBuf> =
@@ -1110,6 +1155,7 @@ impl App {
         if esc {
             self.group.clear();
             self.find = None;
+            self.close_fonts();
         }
         if left || right {
             let step = self.info.as_ref().map_or(0.033, |i| 1.0 / i.fps);
@@ -1239,6 +1285,15 @@ fn decode(b: &[u8]) -> String {
         [0xFE, 0xFF, ..] => wide(u16::from_be_bytes),
         _ => String::from_utf8_lossy(b).into_owned(),
     }
+}
+
+fn with_extension(p: PathBuf, ext: &str) -> PathBuf {
+    if p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+        return p;
+    }
+    let mut s = p.into_os_string();
+    s.push(format!(".{ext}"));
+    s.into()
 }
 
 impl eframe::App for App {

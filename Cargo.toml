@@ -24,6 +24,7 @@ ttf-parser = "0.25"
 ureq = { version = "3", features = ["platform-verifier"] }
 sha2 = "0.10"
 ab_glyph_rasterizer = "0.1"
+fontique = { version = "0.13", features = ["fontconfig-dlopen"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

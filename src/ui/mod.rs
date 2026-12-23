@@ -1,5 +1,6 @@
 //! The window.
 pub mod dialogs;
+pub mod font_list;
 pub mod icons;
 pub mod panels;
 pub mod preview;

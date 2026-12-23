@@ -381,3 +381,27 @@ fn cards_work_or_the_processor_takes_over() {
         }
     }
 }
+
+/// Fonts from files with several in them, with adjustable weights, and with
+/// unusual weights: libass must draw the same one as the preview.
+#[test]
+fn preview_matches_export_installed_fonts() {
+    let all = cue::fonts::installed();
+    let adjustable = |p: &Path| std::fs::read(p).is_ok_and(|d| d.windows(4).take(400).any(|w| w == b"fvar"));
+    let fonts: Vec<&Path> = all.iter().flat_map(|f| f.faces.iter().map(|x| x.font.as_path())).collect();
+    let mut several: Vec<&Path> = fonts.iter().copied().filter(|p| p.to_string_lossy().contains('#')).collect();
+    several.sort_by_key(|p| p.file_name());
+    several.dedup_by_key(|p| cue::font::split_index(p).0);
+    let several = several.iter().take(3);
+    let var = all.iter().map(|f| f.font()).filter(|p| adjustable(p)).take(3);
+    let black = all.iter().filter_map(|f| f.faces.iter().find(|x| x.name == "Black" || x.name == "Light")).map(|x| x.font.as_path()).take(3);
+    let mut wrong = Vec::new();
+    for p in several.copied().chain(var).chain(black) {
+        println!("{}", p.display());
+        let font = Font::open(p).unwrap();
+        if std::panic::catch_unwind(|| preview_matches(1280, 720, font, 3.0)).is_err() {
+            wrong.push(p.to_path_buf());
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}

@@ -1,8 +1,81 @@
 //! Reads the transcript format, plus SRT/VTT. Nothing is dropped silently.
 use crate::model::{Caption, Doc};
+use serde::{Deserialize, Serialize};
 
 pub const LLM_PROMPT: &str = include_str!("../assets/llm_prompt.md");
 pub const UNKNOWN: &str = "Unknown";
+
+/// Kinds of transcript that CUE writes. It can read them all, too.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub enum Form {
+    #[default]
+    Srt,
+    Vtt,
+    /// CUE's own format, which also keeps lines without a time.
+    Text,
+}
+
+impl Form {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Form::Srt => "srt",
+            Form::Vtt => "vtt",
+            Form::Text => "txt",
+        }
+    }
+}
+
+pub fn write(doc: &Doc, form: Form, names: bool) -> String {
+    // Hours, minutes, seconds and thousandths.
+    let clock = |t: f64| {
+        let ms = (t.max(0.0) * 1000.0).round() as u64;
+        (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+    };
+    let time = |t: f64| {
+        let (h, m, s, ms) = clock(t);
+        match form {
+            Form::Srt => format!("{h:02}:{m:02}:{s:02},{ms:03}"),
+            Form::Vtt => format!("{h:02}:{m:02}:{s:02}.{ms:03}"),
+            Form::Text if h > 0 => format!("{h}:{m:02}:{s:02}.{ms:03}"),
+            Form::Text => format!("{m:02}:{s:02}.{ms:03}"),
+        }
+    };
+    let mut captions: Vec<&Caption> = doc.captions.iter().filter(|c| form == Form::Text || c.span().is_some()).collect();
+    if form != Form::Text {
+        captions.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap());
+    }
+    let mut out = String::from(if form == Form::Vtt { "WEBVTT\n\n" } else { "" });
+    let mut n = 0;
+    for c in captions {
+        // An empty line would end the caption early, and an arrow looks like a time.
+        let lines: Vec<&str> = c.text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        if lines.is_empty() {
+            continue;
+        }
+        let text = lines.join(if form == Form::Text { " " } else { "\n" }).replace("-->", "->");
+        let who = &doc.speakers[c.speaker].name;
+        n += 1;
+        match (form, c.span()) {
+            (Form::Text, span) => {
+                if let Some((a, b)) = span {
+                    out += &format!("[{} - {}] ", time(a), time(b));
+                }
+                out += &if names { format!("{who}: {text}\n") } else { format!("{text}\n") };
+            }
+            (Form::Srt, Some((a, b))) => {
+                let who = if names { format!("{who}: ") } else { String::new() };
+                out += &format!("{n}\n{} --> {}\n{who}{text}\n\n", time(a), time(b));
+            }
+            (Form::Vtt, Some((a, b))) => {
+                let plain = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                let who = if names { format!("<v {}>", plain(who)) } else { String::new() };
+                out += &format!("{} --> {}\n{who}{}\n\n", time(a), time(b), plain(&text));
+            }
+            _ => {}
+        }
+    }
+    out
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
@@ -110,6 +183,13 @@ pub fn parse(input: &str) -> Parsed {
         })
     });
     let mut out = if is_srt { parse_srt(&input) } else { parse_plain(&input) };
+    if input.starts_with("WEBVTT") {
+        for l in &mut out.lines {
+            for s in [&mut l.speaker, &mut l.text] {
+                *s = s.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&amp;", "&");
+            }
+        }
+    }
     fill_ends(&mut out.lines);
     out
 }
@@ -284,6 +364,27 @@ mod tests {
         assert!(p.warnings.is_empty(), "{s}: {:?}", p.warnings);
         assert_eq!(p.lines.len(), 1);
         p.lines[0].clone()
+    }
+
+    #[test]
+    fn written_transcripts_can_be_read_again() {
+        let mut d = Doc::default();
+        apply(&parse("[00:01.25 - 00:02.50] Kai: <b & c> we need 10:30 \u{1F602}\n[1:00:02.125 - 1:00:03] Zach: two\nZach: no time"), &mut d);
+        d.captions[1].text = "two\n\nlines --> here".into();
+        for form in [Form::Srt, Form::Vtt, Form::Text] {
+            let text = write(&d, form, true);
+            let p = parse(&text);
+            assert!(p.warnings.is_empty(), "{:?}\n{text}", p.warnings);
+            let timed = p.lines.iter().filter(|l| l.start.is_some()).count();
+            assert_eq!((timed, p.lines.len()), (2, if form == Form::Text { 3 } else { 2 }), "{text}");
+            for (l, c) in p.lines.iter().zip(&d.captions) {
+                assert_eq!((l.start, &l.speaker), (c.start, &d.speakers[c.speaker].name), "{text}");
+            }
+            assert_eq!(p.lines[1].text, "two lines -> here");
+            assert!(!write(&d, form, false).contains("Kai"));
+        }
+        assert!(write(&d, Form::Srt, true).starts_with("1\n00:00:01,250 --> 00:00:02,500\nKai: <b & c>"));
+        assert!(write(&d, Form::Vtt, true).starts_with("WEBVTT\n\n00:00:01.250 --> 00:00:02.500\n<v Kai>&lt;b &amp; c&gt;"));
     }
 
     #[test]

@@ -28,6 +28,8 @@ impl Pen<'_> {
 
 impl OutlineBuilder for Pen<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
+        // Some fonts leave shapes open, which would let the fill leak out.
+        self.close();
         self.at = self.map(x, y);
         self.first = self.at;
     }
@@ -48,6 +50,7 @@ impl OutlineBuilder for Pen<'_> {
     }
     fn close(&mut self) {
         self.r.draw_line(self.at, self.first);
+        self.at = self.first;
     }
 }
 
@@ -79,7 +82,9 @@ pub fn text(font: &Font, lines: &[String], fs: f32, pad: f32) -> Mask {
             });
             if let (Some(g), true) = (g, fits) {
                 let zero = point(0.0, 0.0);
-                face.outline_glyph(g, &mut Pen { r: &mut r, x, y, k, at: zero, first: zero });
+                let mut pen = Pen { r: &mut r, x, y, k, at: zero, first: zero };
+                face.outline_glyph(g, &mut pen);
+                pen.close();
             }
             x += adv;
         }

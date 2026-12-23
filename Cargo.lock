@@ -824,6 +824,7 @@ dependencies = [
  "cpal",
  "eframe",
  "egui_kittest",
+ "fontique",
  "rfd",
  "serde",
  "serde_json",

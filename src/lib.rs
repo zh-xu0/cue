@@ -5,6 +5,7 @@ pub mod credits;
 pub mod emoji;
 pub mod export;
 pub mod font;
+pub mod fonts;
 pub mod layout;
 pub mod media;
 pub mod model;
