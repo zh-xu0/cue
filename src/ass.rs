@@ -1,0 +1,107 @@
+//! Writes the captions as an ASS script for libass (inside ffmpeg) to render.
+use crate::font::Font;
+use crate::layout::{place, Placed};
+use crate::model::{Doc, Style};
+use std::fmt::Write;
+
+fn time(t: f64) -> String {
+    let cs = (t.max(0.0) * 100.0).round() as u64;
+    format!("{}:{:02}:{:02}.{:02}", cs / 360_000, cs / 6000 % 60, cs / 100 % 60, cs % 100)
+}
+
+fn escape(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            // A word joiner stops "\N" and friends being read as commands.
+            '\\' => out.push_str("\\\u{2060}"),
+            c if c.is_control() => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn pop_tags(s: &Style) -> String {
+    if !s.pop {
+        return String::new();
+    }
+    let peak = (s.overshoot * 100.0).round();
+    let (g, e) = (s.grow_ms.max(1), s.grow_ms.max(1) + s.settle_ms.max(1));
+    format!("\\fscx0\\fscy0\\t(0,{g},\\fscx{peak}\\fscy{peak})\\t({g},{e},\\fscx100\\fscy100)")
+}
+
+/// Gaussian sigma that libass produces for `\blur1`.
+pub const BLUR_SIGMA: f32 = 0.849_32;
+
+fn event(out: &mut String, p: &Placed, st: &Style) {
+    let (a, b) = (time(p.start), time(p.end));
+    if a == b {
+        return;
+    }
+    let text = p.lines.iter().map(|l| escape(l)).collect::<Vec<_>>().join("\\N");
+    let pop = pop_tags(st);
+    if st.shadow {
+        let off = st.shadow_offset * p.fs;
+        let blur = st.shadow_blur * p.fs / BLUR_SIGMA;
+        let alpha = ((1.0 - st.shadow_opacity.clamp(0.0, 1.0)) * 255.0).round() as u8;
+        let _ = writeln!(
+            out,
+            "Dialogue: 0,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}\\blur{blur:.2}\\1c&H000000&\\1a&H{alpha:02X}&{pop}}}{text}",
+            p.x + off, p.y + off, p.fs
+        );
+    }
+    let [r, g, bl] = p.color;
+    let _ = writeln!(
+        out,
+        "Dialogue: 1,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}\\1c&H{bl:02X}{g:02X}{r:02X}&{pop}}}{text}",
+        p.x, p.y, p.fs
+    );
+}
+
+pub fn script(doc: &Doc, font: &Font, w: u32, h: u32) -> String {
+    let mut out = format!(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nLayoutResX: {w}\nLayoutResY: {h}\n\
+         WrapStyle: 2\nScaledBorderAndShadow: yes\nYCbCr Matrix: None\nKerning: no\n\n\
+         [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, \
+         Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, \
+         Alignment, MarginL, MarginR, MarginV, Encoding\n\
+         Style: D,{},100,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        font.family
+    );
+    for p in place(doc, font, w, h) {
+        event(&mut out, &p, &doc.style);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Caption;
+
+    #[test]
+    fn times_and_escaping() {
+        assert_eq!(time(3661.239), "1:01:01.24");
+        assert_eq!(time(59.999), "0:01:00.00");
+        assert_eq!(escape("a{b}\\N"), "a\\{b\\}\\\u{2060}N");
+    }
+
+    #[test]
+    fn colour_order_and_two_events() {
+        let mut d = Doc::default();
+        let s = d.speaker_index("K");
+        d.speakers[s].color = [0x11, 0x22, 0x33];
+        d.captions.push(Caption {
+            id: 1, speaker: s, text: "hi".into(), start: Some(0.0), end: Some(1.0), pos: None, scale: None, check: false,
+        });
+        let a = script(&d, &Font::bundled(), 1920, 1080);
+        assert_eq!(a.matches("Dialogue:").count(), 2);
+        assert!(a.contains("\\1c&H332211&"));
+        d.style.shadow = false;
+        assert_eq!(script(&d, &Font::bundled(), 1920, 1080).matches("Dialogue:").count(), 1);
+    }
+}

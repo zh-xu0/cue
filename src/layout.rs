@@ -1,0 +1,193 @@
+//! The single place where caption size, wrapping, position and animation are
+//! worked out. Preview and export both use it.
+use crate::font::Font;
+use crate::model::{Doc, Style};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    pub index: usize,
+    pub lines: Vec<String>,
+    /// Centre, in video pixels.
+    pub x: f32,
+    pub y: f32,
+    /// ASS font size, which is also the height of one line.
+    pub fs: f32,
+    pub width: f32,
+    pub color: [u8; 3],
+    pub start: f64,
+    pub end: f64,
+}
+
+impl Placed {
+    pub fn height(&self) -> f32 {
+        self.fs * self.lines.len() as f32
+    }
+}
+
+fn wrap(text: &str, max: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    let greedy = |limit: f32| {
+        let mut lines: Vec<String> = Vec::new();
+        for para in text.split('\n') {
+            let mut cur = String::new();
+            for word in para.split_whitespace() {
+                let next = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+                if !cur.is_empty() && measure(&next) > limit {
+                    lines.push(std::mem::replace(&mut cur, word.to_string()));
+                } else {
+                    cur = next;
+                }
+            }
+            if !cur.is_empty() {
+                lines.push(cur);
+            }
+        }
+        lines
+    };
+    let lines = greedy(max);
+    if lines.len() < 2 {
+        return lines;
+    }
+    // Even out the lines: the narrowest limit that needs no extra line.
+    let (mut lo, mut hi) = (max * 0.3, max);
+    for _ in 0..10 {
+        let mid = (lo + hi) / 2.0;
+        let l = greedy(mid);
+        if l.len() <= lines.len() && l.iter().all(|x| measure(x) <= max) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    greedy(hi)
+}
+
+/// Lays out every timed caption. Order follows start time.
+pub fn place(doc: &Doc, font: &Font, w: u32, h: u32) -> Vec<Placed> {
+    let (wf, hf) = (w as f32, h as f32);
+    let face = font.face();
+    let st = &doc.style;
+    let mut order: Vec<usize> =
+        (0..doc.captions.len()).filter(|&i| doc.captions[i].span().is_some()).collect();
+    order.sort_by(|&a, &b| {
+        doc.captions[a].start.partial_cmp(&doc.captions[b].start).unwrap().then(a.cmp(&b))
+    });
+    let mut out: Vec<Placed> = Vec::new();
+    // Captions at an automatic position, which later ones must not cover.
+    let mut auto: Vec<usize> = Vec::new();
+    for i in order {
+        let c = &doc.captions[i];
+        let sp = &doc.speakers[c.speaker];
+        let (start, end) = c.span().unwrap();
+        let fs = (st.size * wf.min(hf) * c.scale.or(sp.scale).unwrap_or(1.0)).max(4.0);
+        let lines = wrap(&c.text, st.max_width * wf, |s| font.width(&face, s, fs));
+        if lines.is_empty() {
+            continue;
+        }
+        let width = lines.iter().map(|l| font.width(&face, l, fs)).fold(0.0, f32::max);
+        let [px, py] = c.pos.or(sp.pos).unwrap_or(st.pos);
+        let mut p = Placed { index: i, lines, x: px * wf, y: py * hf, fs, width, color: sp.color, start, end };
+        if c.pos.is_none() {
+            // The anchor is the bottom line, so wrapped text grows upwards.
+            p.y -= (p.height() - fs) / 2.0;
+            let gap = (st.stack_gap - 1.0).max(0.0) * fs;
+            let mut busy: Vec<&Placed> = auto
+                .iter()
+                .map(|&k| &out[k])
+                .filter(|o| o.end > start + 0.001 && o.start < end)
+                .filter(|o| (o.x - p.x).abs() < (o.width + p.width) / 2.0)
+                .collect();
+            busy.sort_by(|a, b| b.y.partial_cmp(&a.y).unwrap());
+            for o in busy {
+                let need = (o.height() + p.height()) / 2.0 + gap;
+                if (o.y - p.y).abs() < need - 0.01 {
+                    p.y = o.y - need;
+                }
+            }
+            auto.push(out.len());
+        }
+        out.push(p);
+    }
+    out
+}
+
+/// Pop-in scale `t` seconds after a caption appears.
+pub fn pop_scale(st: &Style, t: f64) -> f32 {
+    if !st.pop {
+        return 1.0;
+    }
+    let ms = (t * 1000.0) as f32;
+    let (g, s) = (st.grow_ms as f32, st.settle_ms as f32);
+    if ms < 0.0 {
+        0.0
+    } else if ms < g {
+        st.overshoot * ms / g
+    } else if ms < g + s {
+        st.overshoot + (1.0 - st.overshoot) * (ms - g) / s
+    } else {
+        1.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Caption;
+
+    fn doc(items: &[(&str, &str, f64, f64)]) -> Doc {
+        let mut d = Doc::default();
+        for (i, (who, text, a, b)) in items.iter().enumerate() {
+            let speaker = d.speaker_index(who);
+            d.captions.push(Caption {
+                id: i as u64, speaker, text: text.to_string(), start: Some(*a), end: Some(*b),
+                pos: None, scale: None, check: false,
+            });
+        }
+        d
+    }
+
+    #[test]
+    fn overlapping_captions_stack_and_slots_are_reused() {
+        let d = doc(&[("A", "30K", 0.0, 3.0), ("B", "yo", 1.0, 5.0), ("C", "me", 2.0, 2.5), ("A", "next", 3.0, 4.0)]);
+        let p = place(&d, &Font::bundled(), 1920, 1080);
+        assert!(p[1].y < p[0].y && p[2].y < p[1].y);
+        assert!((p[0].y - p[1].y - p[0].fs * 1.2).abs() < 0.1);
+        assert_eq!(p[3].y, p[0].y, "the bottom slot is free again");
+        // No two visible at once may overlap.
+        for a in &p {
+            for b in &p {
+                if a.index < b.index && a.start < b.end && b.start < a.end {
+                    assert!((a.y - b.y).abs() >= (a.height() + b.height()) / 2.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn long_text_wraps_inside_the_frame_and_grows_up() {
+        let d = doc(&[("A", "this is quite a long sentence that cannot fit on one line", 0.0, 1.0), ("A", "short", 2.0, 3.0)]);
+        let p = place(&d, &Font::bundled(), 1080, 1920);
+        assert!(p[0].lines.len() > 1);
+        assert!(p[0].width <= 1080.0 * d.style.max_width);
+        let bottom = |q: &Placed| q.y + q.height() / 2.0;
+        assert!((bottom(&p[0]) - bottom(&p[1])).abs() < 0.1);
+    }
+
+    #[test]
+    fn overrides_win_and_blank_or_untimed_lines_are_left_out() {
+        let mut d = doc(&[("A", "x", 0.0, 1.0), ("A", "  ", 0.0, 1.0), ("A", "z", 0.0, 1.0)]);
+        d.speakers[0].pos = Some([0.2, 0.2]);
+        d.captions[0].pos = Some([0.25, 0.5]);
+        d.captions[2].end = None;
+        let p = place(&d, &Font::bundled(), 1000, 500);
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].x, p[0].y), (250.0, 250.0));
+    }
+
+    #[test]
+    fn pop_curve() {
+        let s = Style::default();
+        assert_eq!(pop_scale(&s, 0.0), 0.0);
+        assert!((pop_scale(&s, 0.067) - 1.2).abs() < 0.01);
+        assert_eq!(pop_scale(&s, 0.2), 1.0);
+    }
+}
