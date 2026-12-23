@@ -73,4 +73,14 @@ The tests render real clips with ffmpeg and check that the preview and the expor
 
 ## Licence
 
-[MIT](LICENSE). The bundled Anton font is under the [SIL Open Font License](assets/Anton-OFL.txt). The Windows zip also contains ffmpeg (GPL) and whisper.cpp (MIT), with their licences.
+[MIT](LICENSE), Copyright (c) 2026 Zachary Xu.
+
+## Credits
+
+- **Theme:** [Catppuccin](https://github.com/catppuccin/catppuccin) Macchiato, by Catppuccin (MIT)
+- **Speech recognition:** [Whisper](https://github.com/openai/whisper) by OpenAI (MIT), run by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) by the ggml authors (MIT)
+- **Fonts:** [Anton](https://github.com/googlefonts/AntonFont) (SIL OFL 1.1), Ubuntu Light (Ubuntu Font Licence 1.0), [Hack](https://github.com/source-foundry/Hack) (MIT and Bitstream Vera) and [emoji-icon-font](https://github.com/jslegers/emoji-icon-font) (MIT). Impact is used if it is on your computer and is not included.
+- **Video:** [FFmpeg](https://ffmpeg.org) (GPL in the Windows zip), with libass and x264
+- **Interface:** [egui](https://github.com/emilk/egui) (MIT or Apache 2.0)
+
+[CREDITS.md](CREDITS.md) has the full list. [THIRD-PARTY-LICENCES.txt](THIRD-PARTY-LICENCES.txt) has the licence texts. After changing dependencies, run `./third-party.py` to update both.

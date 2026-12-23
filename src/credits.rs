@@ -1,0 +1,75 @@
+//! Everyone whose work CUE uses. Shown in the app; CREDITS.md lists the same.
+
+pub struct Credit {
+    pub name: &'static str,
+    pub by: &'static str,
+    pub used_for: &'static str,
+    pub licence: &'static str,
+    pub url: &'static str,
+}
+
+const fn c(
+    name: &'static str, by: &'static str, used_for: &'static str, licence: &'static str, url: &'static str,
+) -> Credit {
+    Credit { name, by, used_for, licence, url }
+}
+
+pub const CREDITS: &[(&str, &[Credit])] = &[
+    ("Theme", &[
+        c("Catppuccin Macchiato", "Catppuccin", "the colours of the interface", "MIT", "https://github.com/catppuccin/catppuccin"),
+    ]),
+    ("Speech recognition", &[
+        c("Whisper", "OpenAI", "the speech models used by Auto-time", "MIT", "https://github.com/openai/whisper"),
+        c("whisper.cpp", "the ggml authors", "running Whisper on your computer, and the converted models", "MIT", "https://github.com/ggml-org/whisper.cpp"),
+    ]),
+    ("Fonts", &[
+        c("Anton", "The Anton Project Authors", "the CUE title, and captions when Impact is missing", "SIL Open Font License 1.1", "https://github.com/googlefonts/AntonFont"),
+        c("Ubuntu Light", "Canonical Ltd.", "the text of the interface", "Ubuntu Font Licence 1.0", "https://design.ubuntu.com/font"),
+        c("Hack", "Source Foundry Authors, with Bitstream Vera by Bitstream Inc.", "the time display", "MIT and Bitstream Vera License", "https://github.com/source-foundry/Hack"),
+        c("emoji-icon-font", "John Slegers", "a few symbols that come with egui", "MIT", "https://github.com/jslegers/emoji-icon-font"),
+        c("Impact", "Geoffrey Lee, Monotype", "captions, using the copy already on your computer. It is not included with CUE", "proprietary", "https://learn.microsoft.com/typography/font-list/impact"),
+    ]),
+    ("Video", &[
+        c("FFmpeg", "the FFmpeg developers", "reading, playing and exporting video", "GPL 3 (the Windows build in the CUE zip)", "https://ffmpeg.org"),
+        c("libass", "the libass contributors", "drawing captions in exports, inside FFmpeg", "ISC", "https://github.com/libass/libass"),
+        c("x264", "the x264 project", "encoding exported videos, inside FFmpeg", "GPL 2 or later", "https://www.videolan.org/developers/x264.html"),
+        c("FFmpeg-Builds", "BtbN and contributors", "the ready-made Windows build of FFmpeg", "MIT (build scripts)", "https://github.com/BtbN/FFmpeg-Builds"),
+    ]),
+    ("App", &[
+        c("egui and eframe", "Emil Ernerfeldt and contributors", "the interface", "MIT or Apache 2.0", "https://github.com/emilk/egui"),
+        c("cpal", "the RustAudio contributors", "playing sound", "Apache 2.0", "https://github.com/RustAudio/cpal"),
+        c("rfd", "the rfd contributors", "file windows", "MIT", "https://github.com/PolyMeilex/rfd"),
+        c("ttf-parser", "the ttf-parser authors", "reading fonts", "MIT or Apache 2.0", "https://github.com/harfbuzz/ttf-parser"),
+        c("ab_glyph", "Alex Butler and contributors", "drawing captions in the preview", "Apache 2.0", "https://github.com/alexheretic/ab-glyph"),
+        c("serde", "David Tolnay, Erick Tryzelaar and contributors", "saving projects", "MIT or Apache 2.0", "https://serde.rs"),
+        c("ureq", "Martin Algesten and contributors", "downloading the speech models", "MIT or Apache 2.0", "https://github.com/algesten/ureq"),
+    ]),
+];
+
+/// Full licence texts of everything compiled into CUE. Made by third-party.py.
+pub const LICENCES: &str = include_str!("../THIRD-PARTY-LICENCES.txt");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credits_file_matches_the_app() {
+        let md = include_str!("../CREDITS.md");
+        for (_, list) in CREDITS {
+            for c in *list {
+                for part in [c.name, c.by, c.licence, c.url] {
+                    assert!(md.contains(part), "CREDITS.md is missing \"{part}\"");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn licence_file_covers_the_named_parts() {
+        for s in ["Copyright (c) 2021 Catppuccin", "Copyright (c) 2022 OpenAI", "The ggml authors", "The Anton Project Authors",
+            "UBUNTU FONT LICENCE", "Source Foundry Authors", "John Slegers", "egui 0.38", "cpal 0.18"] {
+            assert!(LICENCES.contains(s), "missing: {s}");
+        }
+    }
+}

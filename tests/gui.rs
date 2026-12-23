@@ -134,6 +134,13 @@ fn landscape_flow() {
     });
     let mut h = build(true);
     shot(&mut h, "1-welcome");
+    click(&mut h, "Credits and licences");
+    shot(&mut h, "11-credits");
+    click(&mut h, "Show all licence texts");
+    shot(&mut h, "12-licences");
+    click(&mut h, "Back to credits");
+    click(&mut h, "Close");
+    assert_eq!(app(&mut h).dialog, None);
     load(&mut h, &video);
     shot(&mut h, "2-transcript");
     click(&mut h, "Use this transcript");
@@ -233,7 +240,7 @@ fn vertical_tap_to_time() {
     wait(&mut h, "playback", |a| a.player.is_some() && a.t > 4.6);
     h.key_down(Key::Space);
     h.run_steps(2);
-    let pressed = app(&mut h).t;
+    let pressed = app(&mut h).tap.as_ref().unwrap().pressed.expect("key is down");
     wait(&mut h, "half a second", |a| a.t > pressed + 0.5);
     shot(&mut h, "9-vertical-tap");
     h.step();
@@ -241,7 +248,7 @@ fn vertical_tap_to_time() {
     h.key_up(Key::Space);
     h.run_steps(2);
     let (a, b) = app(&mut h).doc.captions[3].span().expect("timed by tapping");
-    assert!((a - (pressed - 0.12)).abs() < 0.1 && (b - released).abs() < 0.15, "{pressed} {released}: {a} {b}");
+    assert!((a - (pressed - 0.12)).abs() < 1e-6 && b >= released && b - released < 0.5, "{pressed} {released}: {a} {b}");
     h.key_press(Key::Backspace);
     h.run_steps(2);
     assert!(app(&mut h).doc.captions[3].span().is_none(), "redo clears the line");
@@ -268,6 +275,20 @@ fn playback_keeps_real_time() {
     assert!((real - 2.0).abs() < 0.25, "2 s of video took {real:.2} s");
     wait(&mut h, "stops at the end", |a| a.player.is_none());
     app(&mut h).error.is_none().then_some(()).unwrap();
+}
+
+/// The tests use a stand-in clipboard, so make sure the real one is built in.
+#[test]
+fn system_clipboard_and_links_are_built_in() {
+    let out = Command::new(env!("CARGO"))
+        .args(["tree", "--offline", "-e", "normal", "--prefix", "none"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    let tree = String::from_utf8_lossy(&out.stdout);
+    for lib in ["arboard ", "webbrowser "] {
+        assert!(tree.contains(lib), "missing {lib}");
+    }
 }
 
 #[test]

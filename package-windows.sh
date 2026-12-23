@@ -35,8 +35,21 @@ unzip -qjo "$cache/$name.zip" "$name/LICENSE.txt" -d "$out/licences"
 mv "$out/licences/LICENSE.txt" "$out/licences/ffmpeg-GPL.txt"
 unzip -qjo "$whisper" "Release/whisper-cli.exe" "Release/whisper.dll" "Release/ggml*.dll" -d "$out/tools"
 cp LICENSE "$out/licences/CUE-MIT.txt"
-cp assets/Anton-OFL.txt "$out/licences/"
-cp assets/whisper-MIT.txt "$out/licences/"
+cp CREDITS.md "$out/licences/CREDITS.txt"
+cp THIRD-PARTY-LICENCES.txt licences/*.txt "$out/licences/"
+# The GPL asks for a pointer to the exact source of the ffmpeg that is included.
+version="$(LC_ALL=C grep -aoE 'n9\.1[-.0-9a-z]*-[0-9]{8}' "$out/tools/avutil-61.dll" | head -1)"
+[ -n "$version" ] || { echo "could not read the ffmpeg version" >&2; exit 1; }
+cat > "$out/licences/ffmpeg-source.txt" <<TXT
+FFmpeg $version, by the FFmpeg developers, under the GNU GPL version 3.
+It is an unmodified copy of $name from
+https://github.com/BtbN/FFmpeg-Builds
+
+FFmpeg source code:             https://github.com/FFmpeg/FFmpeg (the code after "g" above is the commit)
+Build scripts and library list: https://github.com/BtbN/FFmpeg-Builds
+The build also contains libass, x264 and other libraries, each under its own
+licence. The build scripts give the source and exact version of each one.
+TXT
 sed 's/$/\r/' assets/windows-readme.txt > "$out/READ ME.txt"
 (cd dist && bsdtar --format zip -cf CUE-windows.zip CUE)
 ls -lh dist/CUE-windows.zip

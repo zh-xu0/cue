@@ -7,13 +7,29 @@ pub mod timeline;
 use crate::app::{App, Dialog};
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, RichText, Stroke};
 
-pub const ACCENT: Color32 = Color32::from_rgb(255, 207, 51);
-pub const INK: Color32 = Color32::from_rgb(20, 20, 23);
-pub const PANEL: Color32 = Color32::from_rgb(29, 29, 33);
-pub const RAISED: Color32 = Color32::from_rgb(44, 44, 50);
-pub const TEXT: Color32 = Color32::from_rgb(228, 228, 232);
-pub const MUTED: Color32 = Color32::from_rgb(152, 152, 162);
-pub const WARN: Color32 = Color32::from_rgb(255, 160, 90);
+/// Catppuccin Macchiato (https://catppuccin.com), MIT, Copyright (c) 2021 Catppuccin.
+mod macchiato {
+    use eframe::egui::Color32;
+    pub const PINK: Color32 = Color32::from_rgb(0xf5, 0xbd, 0xe6);
+    pub const PEACH: Color32 = Color32::from_rgb(0xf5, 0xa9, 0x7f);
+    pub const TEXT: Color32 = Color32::from_rgb(0xca, 0xd3, 0xf5);
+    pub const SUBTEXT0: Color32 = Color32::from_rgb(0xa5, 0xad, 0xcb);
+    pub const SURFACE2: Color32 = Color32::from_rgb(0x5b, 0x60, 0x78);
+    pub const SURFACE1: Color32 = Color32::from_rgb(0x49, 0x4d, 0x64);
+    pub const SURFACE0: Color32 = Color32::from_rgb(0x36, 0x3a, 0x4f);
+    pub const BASE: Color32 = Color32::from_rgb(0x24, 0x27, 0x3a);
+    pub const CRUST: Color32 = Color32::from_rgb(0x18, 0x19, 0x26);
+}
+
+pub const ACCENT: Color32 = macchiato::PINK;
+pub const INK: Color32 = macchiato::CRUST;
+pub const PANEL: Color32 = macchiato::BASE;
+pub const RAISED: Color32 = macchiato::SURFACE0;
+pub const TEXT: Color32 = macchiato::TEXT;
+pub const MUTED: Color32 = macchiato::SUBTEXT0;
+pub const WARN: Color32 = macchiato::PEACH;
+/// Pink at a quarter strength over the panel colour, behind selected things.
+const PICKED: Color32 = Color32::from_rgb(0x58, 0x4d, 0x65);
 
 pub fn clock(t: f64) -> String {
     let cs = (t.max(0.0) * 100.0).round() as u64;
@@ -36,14 +52,26 @@ pub fn theme(ctx: &egui::Context) {
         v.panel_fill = PANEL;
         v.window_fill = PANEL;
         v.extreme_bg_color = INK;
-        v.window_stroke = Stroke::new(1.0, Color32::from_rgb(62, 62, 70));
-        v.selection.bg_fill = Color32::from_rgb(92, 76, 22);
+        v.faint_bg_color = macchiato::SURFACE0;
+        v.window_stroke = Stroke::new(1.0, macchiato::SURFACE1);
+        v.selection.bg_fill = PICKED;
         v.selection.stroke = Stroke::new(1.0, ACCENT);
+        v.hyperlink_color = ACCENT;
+        v.warn_fg_color = WARN;
         v.widgets.noninteractive.fg_stroke.color = TEXT;
-        v.widgets.noninteractive.bg_stroke.color = Color32::from_rgb(50, 50, 57);
-        v.widgets.inactive.weak_bg_fill = RAISED;
-        v.widgets.inactive.bg_fill = RAISED;
-        v.widgets.inactive.fg_stroke.color = TEXT;
+        v.widgets.noninteractive.bg_stroke.color = macchiato::SURFACE0;
+        for (w, fill) in [
+            (&mut v.widgets.inactive, macchiato::SURFACE0),
+            (&mut v.widgets.hovered, macchiato::SURFACE1),
+            (&mut v.widgets.active, macchiato::SURFACE2),
+            (&mut v.widgets.open, macchiato::SURFACE1),
+        ] {
+            w.weak_bg_fill = fill;
+            w.bg_fill = fill;
+            w.fg_stroke.color = TEXT;
+        }
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+        v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
         for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
             w.corner_radius = CornerRadius::same(5);
         }
@@ -107,6 +135,10 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.add_space(6.0);
         note(ui, "or drop a video here. You will add the transcript next.");
+        ui.add_space(22.0);
+        if ui.link("Credits and licences").clicked() {
+            app.dialog = Some(Dialog::Credits);
+        }
     });
 }
 
@@ -143,6 +175,10 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
                 app.job = None;
                 app.check_nvenc();
                 app.dialog = Some(Dialog::Export);
+            }
+            if ui.add_enabled(!locked && app.tap.is_none(), egui::Button::new("Credits")).clicked() {
+                app.stop();
+                app.dialog = Some(Dialog::Credits);
             }
             ui.add(egui::Label::new(RichText::new(&app.message).color(MUTED)).truncate());
         });

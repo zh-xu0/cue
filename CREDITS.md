@@ -1,0 +1,53 @@
+# Credits
+
+CUE is made by Zachary Xu and is under the [MIT licence](LICENSE). It is built on the work of the people below. Thank you.
+
+## Theme
+
+| Name | By | Used for | Licence |
+|---|---|---|---|
+| [Catppuccin Macchiato](https://github.com/catppuccin/catppuccin) | Catppuccin | the colours of the interface | MIT |
+
+## Speech recognition
+
+| Name | By | Used for | Licence |
+|---|---|---|---|
+| [Whisper](https://github.com/openai/whisper) | OpenAI | the speech models used by Auto-time | MIT |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | the ggml authors | running Whisper on your computer, and the converted models | MIT |
+
+## Fonts
+
+| Name | By | Used for | Licence |
+|---|---|---|---|
+| [Anton](https://github.com/googlefonts/AntonFont) | The Anton Project Authors | the CUE title, and captions when Impact is missing | SIL Open Font License 1.1 |
+| [Ubuntu Light](https://design.ubuntu.com/font) | Canonical Ltd. | the text of the interface | Ubuntu Font Licence 1.0 |
+| [Hack](https://github.com/source-foundry/Hack) | Source Foundry Authors, with Bitstream Vera by Bitstream Inc. | the time display | MIT and Bitstream Vera License |
+| [emoji-icon-font](https://github.com/jslegers/emoji-icon-font) | John Slegers | a few symbols that come with egui | MIT |
+| [Impact](https://learn.microsoft.com/typography/font-list/impact) | Geoffrey Lee, Monotype | captions, using the copy already on your computer. It is not included with CUE | proprietary |
+
+## Video
+
+| Name | By | Used for | Licence |
+|---|---|---|---|
+| [FFmpeg](https://ffmpeg.org) | the FFmpeg developers | reading, playing and exporting video | GPL 3 (the Windows build in the CUE zip) |
+| [libass](https://github.com/libass/libass) | the libass contributors | drawing captions in exports, inside FFmpeg | ISC |
+| [x264](https://www.videolan.org/developers/x264.html) | the x264 project | encoding exported videos, inside FFmpeg | GPL 2 or later |
+| [FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) | BtbN and contributors | the ready-made Windows build of FFmpeg | MIT (build scripts) |
+
+## App
+
+| Name | By | Used for | Licence |
+|---|---|---|---|
+| [egui and eframe](https://github.com/emilk/egui) | Emil Ernerfeldt and contributors | the interface | MIT or Apache 2.0 |
+| [cpal](https://github.com/RustAudio/cpal) | the RustAudio contributors | playing sound | Apache 2.0 |
+| [rfd](https://github.com/PolyMeilex/rfd) | the rfd contributors | file windows | MIT |
+| [ttf-parser](https://github.com/harfbuzz/ttf-parser) | the ttf-parser authors | reading fonts | MIT or Apache 2.0 |
+| [ab_glyph](https://github.com/alexheretic/ab-glyph) | Alex Butler and contributors | drawing captions in the preview | Apache 2.0 |
+| [serde](https://serde.rs) | David Tolnay, Erick Tryzelaar and contributors | saving projects | MIT or Apache 2.0 |
+| [ureq](https://github.com/algesten/ureq) | Martin Algesten and contributors | downloading the speech models | MIT or Apache 2.0 |
+
+## Everything else
+
+CUE also uses 287 Rust libraries in total, counting the ones above and the libraries they need. They are all listed, with full licence texts, in [THIRD-PARTY-LICENCES.txt](THIRD-PARTY-LICENCES.txt).
+
+CUE is an independent project. It is not made or endorsed by any of the projects or companies named here.

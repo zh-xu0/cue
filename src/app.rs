@@ -26,6 +26,7 @@ pub enum Dialog {
     Colours,
     Timing,
     Export,
+    Credits,
 }
 
 pub enum Picked {
@@ -67,6 +68,7 @@ pub struct App {
     pub nvenc_ok: Arc<OnceLock<bool>>,
     pub message: String,
     pub error: Option<String>,
+    pub show_licences: bool,
 
     pub masks: HashMap<ui::preview::MaskKey, ui::preview::Masks>,
     pub drag: Option<ui::preview::Drag>,
@@ -119,6 +121,7 @@ impl App {
             nvenc_ok: Arc::default(),
             message: String::new(),
             error: None,
+            show_licences: false,
             masks: HashMap::new(),
             drag: None,
             stage: egui::Rect::ZERO,

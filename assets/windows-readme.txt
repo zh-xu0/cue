@@ -33,5 +33,7 @@ Ctrl+scroll    zoom the timeline
 
 Your work saves by itself next to the video, in a file ending .cue.json.
 
-ffmpeg is included under the GPL. Its source code is at https://ffmpeg.org
-and the build comes from https://github.com/BtbN/FFmpeg-Builds
+Credits
+CUE is made by Zachary Xu. Its colours are Catppuccin Macchiato, and Auto-time
+uses Whisper by OpenAI through whisper.cpp. The Credits button in the app and
+the "licences" folder list everyone whose work is included.

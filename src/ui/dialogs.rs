@@ -1,6 +1,7 @@
 //! Transcript, colours, timing, export and error windows.
 use super::{clock, heading, note, primary, MUTED, WARN};
 use crate::app::{App, Dialog};
+use crate::credits::{CREDITS, LICENCES};
 use crate::export::{Kind, State};
 use crate::timing::{Model, Status};
 use crate::{tools, transcript};
@@ -35,6 +36,7 @@ pub fn show(app: &mut App, root: &mut egui::Ui) {
         Dialog::Colours => colours(app, ui),
         Dialog::Timing => timing(app, ui),
         Dialog::Export => export(app, ui),
+        Dialog::Credits => credits(app, ui),
     });
     // A long job must be stopped with its own button, not a stray click.
     let outside = m.should_close() && !busy && d != Dialog::Transcript;
@@ -256,6 +258,52 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
         note(ui, format!("{}x{}, {:.2} frames per second, {}", i.width, i.height, i.fps, clock(i.duration)));
     }
     ui.button("Close").clicked()
+}
+
+fn credits(app: &mut App, ui: &mut egui::Ui) -> bool {
+    ui.set_width(620.0);
+    let height = (ui.ctx().content_rect().height() - 220.0).max(200.0);
+    if app.show_licences {
+        heading(ui, "Licence texts");
+        let lines: Vec<&str> = LICENCES.lines().collect();
+        let row = ui.text_style_height(&egui::TextStyle::Small);
+        egui::ScrollArea::both().id_salt("texts").max_height(height).auto_shrink(false).show_rows(
+            ui,
+            row,
+            lines.len(),
+            |ui, range| {
+                for l in &lines[range] {
+                    ui.add(egui::Label::new(RichText::new(*l).small()).extend());
+                }
+            },
+        );
+    } else {
+        heading(ui, "Credits");
+        note(ui, "CUE (Captioning Utility Engine) is made by Zachary Xu, under the MIT licence. It is built on the work of these people. Thank you.");
+        egui::ScrollArea::vertical().id_salt("credits").max_height(height).min_scrolled_height(height).auto_shrink(false).show(ui, |ui| {
+            for (group, list) in CREDITS {
+                ui.add_space(6.0);
+                heading(ui, group);
+                for c in *list {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        ui.hyperlink_to(c.name, c.url);
+                        ui.label(format!("by {}", c.by));
+                    });
+                    note(ui, format!("For {}. Licence: {}.", c.used_for, c.licence));
+                }
+            }
+        });
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let other = if app.show_licences { "Back to credits" } else { "Show all licence texts" };
+        if ui.button(other).clicked() {
+            app.show_licences = !app.show_licences;
+        }
+        ui.add(primary("Close")).clicked()
+    })
+    .inner
 }
 
 fn reveal(p: &Path) {

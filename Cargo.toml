@@ -15,7 +15,7 @@ name = "cue"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts", "system_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "links", "glow", "wayland", "x11", "default_fonts", "system_fonts"] }
 rfd = "0.18"
 cpal = "0.18"
 serde = { version = "1", features = ["derive"] }
