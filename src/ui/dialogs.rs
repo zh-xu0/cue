@@ -3,7 +3,7 @@ use super::{clock, heading, note, primary, muted, warn};
 use crate::app::{App, Dialog};
 use crate::credits::{CREDITS, LICENCES};
 use crate::export::{Kind, State};
-use crate::timing::{Model, Status};
+use crate::timing::{Model, Status, LANGUAGES};
 use crate::{tools, transcript};
 use eframe::egui::{self, vec2, Id, RichText};
 use std::path::Path;
@@ -67,10 +67,10 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
             ui.label(RichText::new("Copied. Paste it into an AI chat, then add your rough transcript after it.").color(muted()));
         }
     });
-    let edit = egui::ScrollArea::vertical().id_salt("draft").max_height(300.0).show(ui, |ui| {
+    let edit = egui::ScrollArea::vertical().id_salt("draft").max_height(220.0).show(ui, |ui| {
         ui.add(
             egui::TextEdit::multiline(&mut app.draft)
-                .desired_rows(15)
+                .desired_rows(11)
                 .desired_width(f32::INFINITY)
                 .hint_text("[00:13.50 - 00:14.40] Kai: guys we haven't-\nZach: no such thing"),
         )
@@ -100,6 +100,22 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
             }
         });
     }
+    ui.separator();
+    heading(ui, "No transcript?");
+    note(ui, "CUE can listen to the video on this computer and write the captions with their times. Expect to fix some words, above all where people shout or talk over each other. It cannot tell voices apart, so you mark who said each line afterwards.");
+    ui.horizontal(|ui| {
+        if ui.add_enabled(can_listen(app), egui::Button::new("Write captions from the video")).clicked() {
+            app.start_whisper(true);
+        }
+        language(app, ui);
+    });
+    if app.whisper_model.ready() {
+        why_not(app, ui);
+    } else {
+        note(ui, format!("The first time, this downloads a speech model. {}.", app.whisper_model.label()));
+        why_not(app, ui);
+    }
+    ui.separator();
     if !app.doc.captions.is_empty() {
         note(ui, "This replaces the captions you have now. Undo brings them back.");
     }
@@ -112,14 +128,40 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
     close
 }
 
+fn can_listen(app: &App) -> bool {
+    tools::available("whisper-cli") && app.info.as_ref().is_some_and(|i| i.audio_codec.is_some())
+}
+
+fn why_not(app: &App, ui: &mut egui::Ui) {
+    if !tools::available("whisper-cli") {
+        ui.label(RichText::new("whisper-cli was not found next to CUE, so this is switched off.").color(warn()));
+    } else if !can_listen(app) {
+        ui.label(RichText::new("This video has no sound.").color(warn()));
+    }
+}
+
+fn language(app: &mut App, ui: &mut egui::Ui) {
+    let now = LANGUAGES.iter().find(|l| l.0 == app.language).map_or("", |l| l.1);
+    egui::ComboBox::from_id_salt("language").selected_text(now).show_ui(ui, |ui| {
+        for (code, name) in LANGUAGES {
+            ui.selectable_value(&mut app.language, code, *name);
+        }
+    });
+}
+
 fn colours(app: &mut App, ui: &mut egui::Ui) -> bool {
     ui.set_width(460.0);
     heading(ui, "Pick a colour for each person");
+    if app.writing {
+        note(ui, "Add everyone who speaks. Next, click a caption and press 1, 2, 3 and so on to say who said it. CUE then moves to the next one.");
+    }
     note(ui, "CUE remembers these by name for your next video.");
     ui.add_space(4.0);
     egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| super::panels::speakers(app, ui, true));
+    super::panels::add_person(app, ui);
     ui.add_space(6.0);
     if ui.add(primary("Continue")).clicked() {
+        app.writing = false;
         if app.doc.untimed() > 0 {
             app.dialog = Some(Dialog::Timing);
             return false;
@@ -135,7 +177,7 @@ fn colours(app: &mut App, ui: &mut egui::Ui) -> bool {
 fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
     ui.set_width(480.0);
     if let Some(l) = &app.listener {
-        heading(ui, "Auto-time");
+        heading(ui, if app.writing { "Writing captions" } else { "Auto-time" });
         let s = l.status.lock().unwrap().clone();
         if let Status::Working(what, f) = s {
             ui.label(what);
@@ -180,16 +222,13 @@ fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
         let label = if m.ready() { m.label().split(" (").next().unwrap() } else { m.label() };
         ui.radio_value(&mut app.whisper_model, m, label);
     }
-    let sound = app.info.as_ref().is_some_and(|i| i.audio_codec.is_some());
-    let tool = tools::available("whisper-cli");
-    if ui.add_enabled(any && sound && tool, primary("Auto-time")).clicked() {
-        app.start_whisper();
-    }
-    if !tool {
-        ui.label(RichText::new("whisper-cli was not found next to CUE, so this is switched off.").color(warn()));
-    } else if !sound {
-        ui.label(RichText::new("This video has no sound.").color(warn()));
-    }
+    ui.horizontal(|ui| {
+        if ui.add_enabled(any && can_listen(app), primary("Auto-time")).clicked() {
+            app.start_whisper(false);
+        }
+        language(app, ui);
+    });
+    why_not(app, ui);
     ui.separator();
     ui.button("Close").clicked()
 }

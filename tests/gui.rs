@@ -300,6 +300,40 @@ fn playback_keeps_real_time() {
     app(&mut h).error.is_none().then_some(()).unwrap();
 }
 
+#[test]
+fn written_captions_and_number_keys() {
+    let tmp = TempDir::new().unwrap();
+    let video = clip(tmp.path(), "v.mp4", "640x360", 8);
+    let mut h = start();
+    app(&mut h).open_video(&video);
+    h.run_steps(4);
+    shot(&mut h, "16-no-transcript");
+    let word = |t: &str, s: f64| cue::timing::Word { text: t.into(), joined: false, start: s, end: s + 0.3 };
+    let words = [word("No", 1.0), word("way!", 1.3), word("Go", 3.0), word("on.", 3.3), word("Okay.", 5.0)];
+    app(&mut h).writing = true;
+    app(&mut h).write_captions(&words, "en");
+    h.run_steps(3);
+    assert_eq!(app(&mut h).dialog, Some(Dialog::Colours));
+    for _ in 0..2 {
+        h.get_all_by_label("+ Add person").last().unwrap().click();
+        h.run_steps(4);
+    }
+    shot(&mut h, "17-people");
+    h.get_all_by_label("Remove").last().unwrap().click();
+    h.run_steps(4);
+    assert_eq!(app(&mut h).doc.speakers.len(), 2);
+    click(&mut h, "Continue");
+    assert_eq!(app(&mut h).dialog, None);
+    let texts: Vec<_> = app(&mut h).doc.captions.iter().map(|c| c.text.clone()).collect();
+    assert_eq!(texts, ["no way!", "go on", "okay"]);
+    for k in [Key::Num2, Key::Num1, Key::Num2, Key::Num7] {
+        h.key_press(k);
+        h.run_steps(3);
+    }
+    let who: Vec<_> = app(&mut h).doc.captions.iter().map(|c| c.speaker).collect();
+    assert_eq!(who, [1, 0, 1]);
+}
+
 /// The tests use a stand-in clipboard, so make sure the real one is built in.
 #[test]
 fn system_clipboard_and_links_are_built_in() {

@@ -77,12 +77,21 @@ fn swatches(ui: &mut egui::Ui, color: &mut [u8; 3]) {
 
 /// Name, picker and quick colours for every person.
 pub fn speakers(app: &mut App, ui: &mut egui::Ui, wide: bool) {
+    let mut remove = None;
     for i in 0..app.doc.speakers.len() {
         ui.push_id(i, |ui| {
-            let row = |ui: &mut egui::Ui, app: &mut App| {
+            let unused = app.doc.speakers.len() > 1 && !app.doc.captions.iter().any(|c| c.speaker == i);
+            let mut row = |ui: &mut egui::Ui, app: &mut App| {
+                if i < 9 {
+                    let tip = format!("Press {} to give the selected caption to this person", i + 1);
+                    ui.label(RichText::new((i + 1).to_string()).color(muted())).on_hover_text(tip);
+                }
                 let s = &mut app.doc.speakers[i];
                 ui.color_edit_button_srgb(&mut s.color).on_hover_text("Pick any colour");
                 ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(110.0));
+                if unused && ui.button("Remove").on_hover_text("This person has no captions").clicked() {
+                    remove = Some(i);
+                }
             };
             if wide {
                 ui.horizontal(|ui| {
@@ -96,6 +105,16 @@ pub fn speakers(app: &mut App, ui: &mut egui::Ui, wide: bool) {
                 ui.add_space(4.0);
             }
         });
+    }
+    if let Some(k) = remove {
+        app.remove_speaker(k);
+    }
+}
+
+pub fn add_person(app: &mut App, ui: &mut egui::Ui) {
+    if ui.button("+ Add person").clicked() {
+        let n = app.doc.speakers.len() + 1;
+        app.doc.speaker_index(&format!("Speaker {n}"));
     }
 }
 
@@ -111,9 +130,9 @@ pub fn inspector(app: &mut App, ui: &mut egui::Ui) {
         ui.separator();
         heading(ui, "People");
         speakers(app, ui, false);
-        if ui.button("+ Add person").clicked() {
-            let n = app.doc.speakers.len() + 1;
-            app.doc.speaker_index(&format!("Person {n}"));
+        add_person(app, ui);
+        if app.doc.speakers.len() > 1 {
+            note(ui, "Press 1, 2, 3 and so on to give the selected caption to that person and move to the next.");
         }
         ui.separator();
         style(app, ui);

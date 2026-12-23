@@ -58,6 +58,8 @@ impl Tap {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Word {
     pub text: String,
+    /// Written straight after the previous word, as in Chinese or Thai.
+    pub joined: bool,
     pub start: f64,
     pub end: f64,
 }
@@ -234,7 +236,7 @@ impl Model {
 #[derive(Clone, Debug)]
 pub enum Status {
     Working(String, Option<f32>),
-    Heard(Vec<Word>),
+    Heard(Vec<Word>, String),
     Cancelled,
     Failed(String),
 }
@@ -250,7 +252,7 @@ impl Drop for Listener {
     }
 }
 
-pub fn listen(info: &VideoInfo, model: Model, wake: impl Fn() + Send + Sync + 'static) -> Listener {
+pub fn listen(info: &VideoInfo, model: Model, language: &'static str, wake: impl Fn() + Send + Sync + 'static) -> Listener {
     let status = Arc::new(Mutex::new(Status::Working("Starting".into(), None)));
     let cancel = Arc::new(AtomicBool::new(false));
     let l = Listener { status: status.clone(), cancel: cancel.clone() };
@@ -264,11 +266,11 @@ pub fn listen(info: &VideoInfo, model: Model, wake: impl Fn() + Send + Sync + 's
             if !model.ready() {
                 download(model, &cancel, |f| say("Downloading the speech model (only needed once)", Some(f)))?;
             }
-            transcribe(&info.path, &model.path(), model, info.duration, &cancel, say)
+            transcribe(&info.path, &model.path(), model, language, info.duration, &cancel, say)
         })();
         let end = match r {
             _ if cancel.load(Ordering::Relaxed) => Status::Cancelled,
-            Ok(w) => Status::Heard(w),
+            Ok((w, l)) => Status::Heard(w, l),
             Err(e) => Status::Failed(e),
         };
         *status.lock().unwrap() = end;
@@ -343,8 +345,8 @@ fn run(mut c: std::process::Command, cancel: &AtomicBool, name: &str) -> Result<
 }
 
 pub fn transcribe(
-    video: &Path, file: &Path, model: Model, duration: f64, cancel: &AtomicBool, say: impl Fn(&str, Option<f32>),
-) -> Result<Vec<Word>, String> {
+    video: &Path, file: &Path, model: Model, language: &str, duration: f64, cancel: &AtomicBool, say: impl Fn(&str, Option<f32>),
+) -> Result<(Vec<Word>, String), String> {
     let tmp = TempDir::new().map_err(|e| e.to_string())?;
     say("Reading the sound", None);
     let mut c = tools::command("ffmpeg");
@@ -359,22 +361,80 @@ pub fn transcribe(
     c.current_dir(tmp.path())
         .arg("-m")
         .arg(tools::absolute(file))
-        .args(["-f", "audio.wav", "-l", "auto", "-mc", "0", "-ojf", "-of", "words", "-t", &threads])
+        .args(["-f", "audio.wav", "-l", language, "-mc", "0", "-ojf", "-of", "words", "-t", &threads])
         // Aligned word times; Whisper's ordinary ones can be a second or more early.
         .args(["--dtw", model.preset(), "-nfa"]);
     run(c, cancel, "whisper-cli")?;
     let json = std::fs::read(tmp.path().join("words.json")).map_err(|e| format!("Whisper gave no result: {e}"))?;
-    // Whisper can cut a multi-byte character in half between words.
-    parse_words(&String::from_utf8_lossy(&json))
+    parse_words(&json)
 }
 
 /// Aligned times trail the first sound of a word slightly.
 const LAG: f64 = 0.15;
 
-fn parse_words(json: &str) -> Result<Vec<Word>, String> {
-    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+/// Languages offered in the app, with Whisper's codes.
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("auto", "Detect language"), ("en", "English"), ("ar", "Arabic"), ("zh", "Chinese"), ("nl", "Dutch"),
+    ("tl", "Filipino"), ("fr", "French"), ("de", "German"), ("hi", "Hindi"), ("id", "Indonesian"), ("it", "Italian"),
+    ("ja", "Japanese"), ("ko", "Korean"), ("ms", "Malay"), ("pl", "Polish"), ("pt", "Portuguese"), ("ru", "Russian"),
+    ("es", "Spanish"), ("th", "Thai"), ("tr", "Turkish"), ("uk", "Ukrainian"), ("vi", "Vietnamese"),
+];
+
+// Whisper can cut a multi-byte character in half between two tokens. Stray
+// bytes are carried through as private-use characters until the halves meet.
+const STRAY: u32 = 0xF700;
+
+fn keep_strays(mut bytes: &[u8]) -> String {
+    let mut out = String::new();
+    loop {
+        match std::str::from_utf8(bytes) {
+            Ok(s) => {
+                out.push_str(s);
+                return out;
+            }
+            Err(e) => {
+                let (good, bad) = bytes.split_at(e.valid_up_to());
+                out.push_str(std::str::from_utf8(good).unwrap());
+                out.push(char::from_u32(STRAY + bad[0] as u32).unwrap());
+                bytes = &bad[1..];
+            }
+        }
+    }
+}
+
+fn is_stray(c: char) -> bool {
+    (STRAY..STRAY + 256).contains(&(c as u32))
+}
+
+fn mend(s: &str) -> String {
+    let mut bytes = Vec::new();
+    for c in s.chars() {
+        if is_stray(c) {
+            bytes.push((c as u32 - STRAY) as u8);
+        } else {
+            bytes.extend(c.encode_utf8(&mut [0; 4]).bytes());
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Letters from scripts that do not put spaces between words.
+fn spaceless(c: char) -> bool {
+    matches!(c as u32, 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF | 0x3040..=0x30FF | 0x3400..=0x9FFF | 0x20000..=0x3FFFF)
+}
+/// Vowel signs and tone marks that belong to the letter before them.
+fn attached(c: char) -> bool {
+    matches!(c as u32, 0x0E31 | 0x0E33..=0x0E3A | 0x0E47..=0x0E4E)
+}
+
+fn parse_words(json: &[u8]) -> Result<(Vec<Word>, String), String> {
+    let v: serde_json::Value = serde_json::from_str(&keep_strays(json)).map_err(|e| e.to_string())?;
     let list = v["transcription"].as_array().ok_or("Whisper gave an unexpected result")?;
     let mut words: Vec<Word> = Vec::new();
+    let new_word = |w: &Word, text: &str| {
+        let whole = !w.text.chars().last().is_some_and(is_stray);
+        whole && text.chars().next().is_some_and(|c| spaceless(c) && !attached(c))
+    };
     for tok in list.iter().filter_map(|s| s["tokens"].as_array()).flatten() {
         let text = tok["text"].as_str().unwrap_or("");
         if text.starts_with("[_") {
@@ -388,12 +448,74 @@ fn parse_words(json: &str) -> Result<Vec<Word>, String> {
             w.end = t.clamp(w.start + 0.1, w.start + 0.8);
         }
         match words.last_mut() {
-            Some(w) if !text.starts_with(' ') => w.text.push_str(text),
-            _ => words.push(Word { text: text.trim().into(), start: t, end: t + 0.4 }),
+            Some(w) if !text.starts_with(' ') && !new_word(w, text) => w.text.push_str(text),
+            last => {
+                let joined = last.is_some() && !text.starts_with(' ');
+                words.push(Word { text: text.trim().into(), joined, start: t, end: t + 0.4 });
+            }
         }
     }
+    words.iter_mut().for_each(|w| w.text = mend(&w.text));
     words.retain(|w| w.text.chars().any(char::is_alphanumeric));
-    Ok(words)
+    Ok((words, v["result"]["language"].as_str().unwrap_or("").to_string()))
+}
+
+/// Turns heard words into short timed captions, broken at pauses and
+/// punctuation, in the relaxed lowercase style of the transcript prompt.
+pub fn phrases(words: &[Word]) -> Vec<(String, f64, f64)> {
+    let mut out: Vec<(String, f64, f64)> = Vec::new();
+    let (mut count, mut stop) = (0, true);
+    let mut aside = false; // inside (laughing) or [music]
+    for w in words {
+        let opens = w.text.starts_with(['(', '[', '♪']);
+        if opens || aside {
+            aside = !w.text.trim_end_matches(['.', ',', '!', '?']).ends_with([')', ']', '♪']);
+            stop = true;
+            continue;
+        }
+        let ends = |marks: &[char]| w.text.trim_end_matches(['"', '”', '」']).ends_with(marks);
+        let clean = w.text.trim_matches(['"', '“', '”', '「', '」']).trim_end_matches([',', '.', '、', '。', '，', '-', '—']);
+        let full = out.last().is_some_and(|(t, _, end)| {
+            let wide = t.chars().map(|c| if spaceless(c) { 2 } else { 1 }).sum::<usize>();
+            // Rather a slightly long line than one stranded last word.
+            let last = ends(&['.', '!', '?', '…', '。', '！', '？']);
+            let (most, widest) = if last { (7, 38) } else { (6, 30) };
+            (!w.joined && count >= most) || wide + clean.chars().count() > widest || w.start - end > 0.55
+        });
+        if stop || full {
+            // Only the first word of a sentence has a capital that means nothing.
+            let first = if stop { relax(clean) } else { clean.to_string() };
+            out.push((first, w.start, w.end));
+            count = 1;
+        } else if let Some((t, _, end)) = out.last_mut() {
+            if !w.joined {
+                t.push(' ');
+            }
+            t.push_str(clean);
+            *end = w.end;
+            count += 1;
+        }
+        let cut_off = w.text.ends_with("--") || w.text.ends_with('—');
+        stop = cut_off
+            || ends(&['.', '!', '?', '…', '。', '！', '？']) || (count >= 3 && ends(&[',', '，', '、']));
+    }
+    for i in 0..out.len() {
+        let next = out.get(i + 1).map_or(f64::MAX, |n| n.1);
+        let (_, start, end) = &mut out[i];
+        // Stay up long enough to read, but make way for the next line.
+        *end = end.max(*start + 0.6).min(next.max(*start + 0.2));
+    }
+    out.retain(|p| !p.0.is_empty());
+    out
+}
+
+fn relax(w: &str) -> String {
+    let shout = w.chars().filter(|c| c.is_alphabetic()).count() > 1 && !w.chars().any(char::is_lowercase);
+    if shout || w == "I" || w.starts_with("I'") || w.starts_with("I’") {
+        return w.to_string();
+    }
+    let mut c = w.chars();
+    c.next().map_or(String::new(), |f| f.to_lowercase().chain(c).collect())
 }
 
 #[cfg(test)]
@@ -409,7 +531,7 @@ mod tests {
     fn heard(s: &str) -> Vec<Word> {
         s.split_whitespace()
             .enumerate()
-            .map(|(i, w)| Word { text: w.into(), start: i as f64 * 0.5, end: i as f64 * 0.5 + 0.4 })
+            .map(|(i, w)| Word { text: w.into(), joined: false, start: i as f64 * 0.5, end: i as f64 * 0.5 + 0.4 })
             .collect()
     }
 
@@ -425,7 +547,7 @@ mod tests {
 
     #[test]
     fn stretched_words_match_and_stray_hits_are_ignored() {
-        let w = |t: &str, s: f64| Word { text: t.into(), start: s, end: s + 0.3 };
+        let w = |t: &str, s: f64| Word { text: t.into(), joined: false, start: s, end: s + 0.3 };
         let mut d = doc("A: yo go sell that\nB: ohhh okay");
         let ears = [w("Yo!", 1.0), w("gonna", 5.0), w("sell", 5.3), w("that.", 5.6), w("Oh,", 8.0), w("OK.", 8.3)];
         assert_eq!(align(&mut d, &ears, false).timed, 2);
@@ -466,9 +588,40 @@ mod tests {
     }
 
     #[test]
+    fn split_characters_are_mended() {
+        // "你好" with the second character cut between two tokens.
+        let mut j = br#"{"transcription":[{"tokens":[{"text":""#.to_vec();
+        j.extend("你".bytes());
+        j.extend(br#"","offsets":{"from":0}},{"text":""#);
+        j.extend(&"好".as_bytes()[..2]);
+        j.extend(br#"","offsets":{"from":300}},{"text":""#);
+        j.extend(&"好".as_bytes()[2..]);
+        j.extend(br#"","offsets":{"from":400}}]}]}"#);
+        let (w, _) = parse_words(&j).unwrap();
+        let all: String = w.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(all, "你好");
+        assert_eq!(phrases(&w)[0].0, "你好");
+    }
+
+    #[test]
+    fn phrases_break_at_pauses_and_punctuation() {
+        let p = phrases(&heard("Guys, we haven't really made money. I'm doing red! (laughing) OH my God, this is one two three four five six seven"));
+        let t: Vec<&str> = p.iter().map(|p| p.0.as_str()).collect();
+        assert_eq!(t[..4], ["guys we haven't really made money", "I'm doing red!", "OH my God", "this is one two three four"]);
+        assert!(p.windows(2).all(|w| w[0].2 <= w[1].1 + 1e-9 && w[0].1 < w[0].2));
+        let p = phrases(&heard("son of a-- You're next"));
+        assert_eq!((p[0].0.as_str(), p[1].0.as_str()), ("son of a", "you're next"));
+        let mut late = heard("wait what");
+        late[1].start += 2.0;
+        late[1].end += 2.0;
+        assert_eq!(phrases(&late).len(), 2);
+        assert!(phrases(&[]).is_empty());
+    }
+
+    #[test]
     fn whisper_json() {
-        let w = parse_words(
-            r#"{"transcription":[{"tokens":[
+        let (w, lang) = parse_words(
+            br#"{"result":{"language":"en"},"transcription":[{"tokens":[
                 {"text":"[_BEG_]","offsets":{"from":0},"t_dtw":-1},
                 {"text":" have","offsets":{"from":0},"t_dtw":100},
                 {"text":"n't","offsets":{"from":0},"t_dtw":120},
@@ -476,7 +629,7 @@ mod tests {
                 {"text":" yo","offsets":{"from":2000},"t_dtw":-1}]}]}"#,
         )
         .unwrap();
-        assert_eq!(w.len(), 2);
+        assert_eq!((w.len(), lang.as_str()), (2, "en"));
         assert_eq!(w[0].text, "haven't,");
         assert!((w[0].start - 0.85).abs() < 1e-9 && (w[0].end - 1.65).abs() < 1e-9);
         assert_eq!((w[1].text.as_str(), w[1].start), ("yo", 2.0));

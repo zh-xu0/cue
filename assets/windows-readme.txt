@@ -11,12 +11,16 @@ No proper transcript? In the transcript window, click "Copy AI prompt",
 paste it into ChatGPT, Claude or similar, and add your rough transcript
 after it. Paste the answer back into CUE.
 
+No transcript at all? Click "Write captions from the video". CUE listens and
+writes them. Then add everyone's name, and press 1, 2, 3 to say who said each
+line.
+
 Using it with DaVinci Resolve
 Export "Captions only", then put the .mov on the track above your edit,
 lined up with the start. If the caption edges look wrong, right-click the
 clip, choose Clip Attributes, and set the alpha mode to Straight.
 
-Auto-time downloads a speech model (488 MB) the first time. After that it
+Auto-time and writing captions download a speech model (488 MB) the first time. After that it
 works offline. Your videos never leave your computer.
 If Auto-time says whisper-cli stopped with an error, install the
 "Microsoft Visual C++ Redistributable (x64)" from
@@ -26,6 +30,7 @@ Shortcuts
 Space          play or pause (hold it while tapping along)
 Left / Right   one frame back or forward
 Up / Down      previous or next caption
+1 to 9         give the selected caption to that person, go to the next
 I / O          start or end the selected caption at the playhead
 Delete         delete the selected caption
 Ctrl+Z         undo (Ctrl+Shift+Z to redo)

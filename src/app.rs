@@ -62,6 +62,9 @@ pub struct App {
     pub tap: Option<Tap>,
     pub whisper_model: Model,
     pub retime_all: bool,
+    pub language: &'static str,
+    /// The current listening job writes new captions instead of timing old ones.
+    pub writing: bool,
     pub listener: Option<Listener>,
     pub job: Option<Job>,
     pub nvenc: bool,
@@ -122,6 +125,8 @@ impl App {
             tap: None,
             whisper_model: Model::Small,
             retime_all: false,
+            language: "auto",
+            writing: false,
             listener: None,
             job: None,
             nvenc: false,
@@ -493,12 +498,76 @@ impl App {
         }
     }
 
-    pub fn start_whisper(&mut self) {
+    pub fn start_whisper(&mut self, writing: bool) {
         self.stop();
+        self.writing = writing;
         if let Some(info) = &self.info {
             let ctx = self.ctx.clone();
-            self.listener = Some(timing::listen(info, self.whisper_model, move || ctx.request_repaint()));
+            self.listener = Some(timing::listen(info, self.whisper_model, self.language, move || ctx.request_repaint()));
             self.dialog = Some(Dialog::Timing);
+        }
+    }
+
+    fn after_writing_stopped(&mut self) {
+        if std::mem::take(&mut self.writing) {
+            self.dialog = Some(Dialog::Transcript);
+        }
+    }
+
+    /// Makes captions from what Whisper heard. Everything starts with the first
+    /// person, because Whisper cannot tell voices apart.
+    pub fn write_captions(&mut self, words: &[timing::Word], language: &str) {
+        let phrases = timing::phrases(words);
+        if phrases.is_empty() {
+            self.error = Some("No speech was heard in this video.".into());
+            return self.after_writing_stopped();
+        }
+        if self.doc.speakers.is_empty() {
+            self.doc.speaker_index("Speaker 1");
+        }
+        let max = self.duration();
+        self.doc.captions = phrases
+            .into_iter()
+            .enumerate()
+            .map(|(i, (text, start, end))| Caption {
+                id: i as u64 + 1,
+                speaker: 0,
+                text,
+                start: Some(start),
+                end: Some(end.min(max).max(start + 0.05)),
+                pos: None,
+                scale: None,
+                check: false,
+            })
+            .collect();
+        self.selected = Some(1);
+        self.reveal = true;
+        let name = timing::LANGUAGES.iter().find(|l| l.0 == language).map_or(language, |l| l.1);
+        self.message = format!("{} captions written. Language: {name}.", self.doc.captions.len());
+        self.dialog = Some(Dialog::Colours);
+    }
+
+    /// Gives the selected caption to a person and moves on to the next one.
+    pub fn assign(&mut self, speaker: usize) {
+        let Some(i) = self.selected.and_then(|id| self.doc.captions.iter().position(|c| c.id == id)) else { return };
+        if speaker >= self.doc.speakers.len() {
+            return;
+        }
+        self.doc.captions[i].speaker = speaker;
+        if let Some(next) = self.doc.captions.get(i + 1).map(|c| c.id) {
+            self.select(next, true);
+            self.reveal = true;
+        }
+    }
+
+    /// Removes a person who has no captions.
+    pub fn remove_speaker(&mut self, k: usize) {
+        if self.doc.captions.iter().any(|c| c.speaker == k) {
+            return;
+        }
+        self.doc.speakers.remove(k);
+        for c in &mut self.doc.captions {
+            c.speaker -= (c.speaker > k) as usize;
         }
     }
 
@@ -586,7 +655,11 @@ impl App {
         }
         let status = self.listener.as_ref().map(|l| l.status.lock().unwrap().clone());
         match status {
-            Some(Status::Heard(words)) => {
+            Some(Status::Heard(words, language)) if self.writing => {
+                self.listener = None;
+                self.write_captions(&words, &language);
+            }
+            Some(Status::Heard(words, _)) => {
                 self.listener = None;
                 let o = timing::align(&mut self.doc, &words, self.retime_all);
                 self.message = if o.unsure == 0 {
@@ -598,9 +671,13 @@ impl App {
             }
             Some(Status::Failed(e)) => {
                 self.listener = None;
+                self.after_writing_stopped();
                 self.error = Some(e);
             }
-            Some(Status::Cancelled) => self.listener = None,
+            Some(Status::Cancelled) => {
+                self.listener = None;
+                self.after_writing_stopped();
+            }
             _ => {}
         }
     }
@@ -648,6 +725,11 @@ impl App {
         let cmd = |m: Modifiers, k| self.ctx.input_mut(|i| i.consume_key(m, k));
         let redo = cmd(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || cmd(Modifiers::COMMAND, Key::Y);
         let undo = cmd(Modifiers::COMMAND, Key::Z);
+        const DIGITS: [Key; 9] =
+            [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+        if let Some(k) = DIGITS.into_iter().position(hit) {
+            self.assign(k);
+        }
         if space.contains(&true) {
             self.toggle_play();
         }

@@ -5,6 +5,7 @@ A small desktop app that adds colour-coded, animated captions to videos. Give it
 ## What it does
 
 - Reads a simple transcript format, SRT or VTT, and reports lines it cannot read by number.
+- Can write the captions itself: Whisper detects the language and listens on your own computer. It cannot tell voices apart, so you press 1, 2, 3 to say who said each line.
 - Includes an AI prompt that turns a rough transcript into the right format.
 - Gives each person a colour and remembers it by name for the next video.
 - Stacks captions when people talk over each other.
