@@ -2,12 +2,13 @@
 use crate::media::VideoInfo;
 use crate::model::Doc;
 use crate::tools::{self, TempDir};
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// People press a little after they hear the first sound.
 pub const REACTION: f64 = 0.12;
@@ -236,9 +237,65 @@ impl Model {
 #[derive(Clone, Debug)]
 pub enum Status {
     Working(String, Option<f32>),
+    Downloading(Download),
     Heard(Vec<Word>, String),
     Cancelled,
     Failed(String),
+}
+
+/// How far the speech model download is.
+#[derive(Clone, Debug)]
+pub struct Download {
+    pub got: u64,
+    pub total: u64,
+    /// Bytes per second over the last few seconds; none until it is known.
+    pub speed: Option<f64>,
+    /// When data last arrived.
+    pub at: Instant,
+}
+
+impl Download {
+    pub fn fraction(&self) -> f32 {
+        (self.got as f64 / self.total.max(1) as f64) as f32
+    }
+    pub fn stalled(&self) -> bool {
+        self.got < self.total && self.at.elapsed() > Duration::from_secs(4)
+    }
+    /// Such as "120 / 488 MB".
+    pub fn amount(&self) -> String {
+        format!("{} / {} MB", self.got / 1_000_000, (self.total as f64 / 1e6).round())
+    }
+    /// Such as "5.2 MB/s, about 2 min left".
+    pub fn pace(&self) -> String {
+        if self.stalled() {
+            return "Waiting for the internet connection".into();
+        }
+        let Some(speed) = self.speed.filter(|s| *s >= 1.0) else { return "Measuring the speed".into() };
+        let rate = if speed >= 999_500.0 { format!("{:.1} MB/s", speed / 1e6) } else { format!("{:.0} KB/s", speed / 1e3) };
+        let secs = self.total.saturating_sub(self.got) as f64 / speed;
+        let left = match secs {
+            s if s < 55.0 => format!("{} sec", ((s / 5.0).ceil() * 5.0).max(5.0)),
+            s if s < 3570.0 => format!("{} min", (s / 60.0).round().max(1.0)),
+            s => format!("{:.1} hours", s / 3600.0),
+        };
+        format!("{rate}, about {left} left")
+    }
+}
+
+/// Download speed over the last few seconds, so the number does not jump about.
+#[derive(Default)]
+struct Speed(VecDeque<(Instant, u64)>);
+
+impl Speed {
+    fn add(&mut self, now: Instant, got: u64) -> Option<f64> {
+        self.0.push_back((now, got));
+        while self.0.len() > 2 && now - self.0[1].0 >= Duration::from_secs(4) {
+            self.0.pop_front();
+        }
+        let (then, before) = self.0[0];
+        let secs = (now - then).as_secs_f64();
+        (secs >= 0.5).then(|| (got - before) as f64 / secs)
+    }
 }
 
 pub struct Listener {
@@ -264,7 +321,12 @@ pub fn listen(info: &VideoInfo, model: Model, language: &'static str, wake: impl
         };
         let r = (|| {
             if !model.ready() {
-                download(model, &cancel, |f| say("Downloading the speech model (only needed once)", Some(f)))?;
+                say("Connecting to download the speech model", None);
+                let url = format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{}", model.file());
+                download(&url, &model.path(), &cancel, |d| {
+                    *status.lock().unwrap() = Status::Downloading(d);
+                    wake();
+                })?;
             }
             transcribe(&info.path, &model.path(), model, language, info.duration, &cancel, say)
         })();
@@ -279,17 +341,18 @@ pub fn listen(info: &VideoInfo, model: Model, language: &'static str, wake: impl
     l
 }
 
-fn download(model: Model, cancel: &AtomicBool, progress: impl Fn(f32)) -> Result<(), String> {
-    let url = format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{}", model.file());
+fn download(url: &str, path: &Path, cancel: &AtomicBool, progress: impl Fn(Download)) -> Result<(), String> {
     let oops = |e: &dyn std::fmt::Display| format!("The speech model could not be downloaded: {e}");
-    let mut res = ureq::get(&url).call().map_err(|e| oops(&e))?;
+    let mut res = ureq::get(url).call().map_err(|e| oops(&e))?;
     let total = res.body().content_length().ok_or("The speech model could not be downloaded: unknown size")?;
-    let path = model.path();
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| oops(&e))?;
     let part = path.with_extension("part");
     let mut file = std::fs::File::create(&part).map_err(|e| oops(&e))?;
     let mut body = res.body_mut().as_reader();
     let (mut buf, mut got) = (vec![0u8; 1 << 17], 0u64);
+    let (mut meter, mut shown) = (Speed::default(), Instant::now());
+    meter.add(shown, 0);
+    progress(Download { got, total, speed: None, at: shown });
     let result = loop {
         if cancel.load(Ordering::Relaxed) {
             break Err("cancelled".to_string());
@@ -302,14 +365,18 @@ fn download(model: Model, cancel: &AtomicBool, progress: impl Fn(f32)) -> Result
                     break Err(oops(&e));
                 }
                 got += n as u64;
-                progress(got as f32 / total as f32);
+                let at = Instant::now();
+                if at - shown >= Duration::from_millis(250) || got == total {
+                    shown = at;
+                    progress(Download { got, total, speed: meter.add(at, got), at });
+                }
             }
             Err(e) => break Err(oops(&e)),
         }
     };
     drop(file);
     match result {
-        Ok(()) => std::fs::rename(&part, &path).map_err(|e| oops(&e)),
+        Ok(()) => std::fs::rename(&part, path).map_err(|e| oops(&e)),
         Err(e) => {
             let _ = std::fs::remove_file(&part);
             Err(e)
@@ -533,6 +600,95 @@ mod tests {
             .enumerate()
             .map(|(i, w)| Word { text: w.into(), joined: false, start: i as f64 * 0.5, end: i as f64 * 0.5 + 0.4 })
             .collect()
+    }
+
+    #[test]
+    fn download_progress_reads_well() {
+        let mut d = Download { got: 20_400_000, total: 487_601_967, speed: None, at: Instant::now() };
+        assert_eq!((d.amount().as_str(), d.pace().as_str()), ("20 / 488 MB", "Measuring the speed"));
+        d.speed = Some(5_240_000.0);
+        assert_eq!(d.pace(), "5.2 MB/s, about 1 min left");
+        d.speed = Some(300_000.0);
+        assert_eq!(d.pace(), "300 KB/s, about 26 min left");
+        d.speed = Some(20_000_000.0);
+        assert_eq!(d.pace(), "20.0 MB/s, about 25 sec left");
+        d.at -= Duration::from_secs(5);
+        assert_eq!(d.pace(), "Waiting for the internet connection");
+    }
+
+    #[test]
+    fn speed_follows_the_last_few_seconds() {
+        let (mut s, t) = (Speed::default(), Instant::now());
+        assert_eq!(s.add(t, 0), None);
+        let mut last = None;
+        // 10 seconds at 1000 a second, then 10 at 100.
+        for i in 1..=20u64 {
+            last = s.add(t + Duration::from_secs(i), i.min(10) * 1000 + i.saturating_sub(10) * 100);
+            if i == 10 {
+                assert_eq!(last, Some(1000.0));
+            }
+        }
+        assert_eq!(last, Some(100.0));
+    }
+
+    /// Serves `sent` of a promised `size` bytes, slowly, once.
+    fn serve(size: usize, sent: usize) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/m.bin", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let _ = c.read(&mut [0; 4096]);
+            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n");
+            for part in vec![7u8; sent].chunks(sent.div_ceil(10)) {
+                let _ = c.write_all(part);
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn download_reports_progress_and_leaves_no_partial_file() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("models/m.bin");
+        let seen = Mutex::new(Vec::new());
+        download(&serve(2_000_000, 2_000_000), &path, &AtomicBool::new(false), |d| seen.lock().unwrap().push(d)).unwrap();
+        let seen = seen.into_inner().unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 2_000_000);
+        assert_eq!((seen[0].got, seen.last().unwrap().got), (0, 2_000_000));
+        assert!(seen.len() > 2 && seen.windows(2).all(|w| w[0].got <= w[1].got), "{seen:?}");
+        assert!(seen.last().unwrap().speed.is_some_and(|s| s > 100_000.0));
+
+        let cut = tmp.path().join("models/cut.bin");
+        assert!(download(&serve(2_000_000, 500_000), &cut, &AtomicBool::new(false), |_| ()).is_err());
+        assert!(!cut.exists() && !cut.with_extension("part").exists());
+    }
+
+    /// Fetches the real 148 MB model: `XDG_DATA_HOME=/some/empty/folder cargo test --lib real_download -- --ignored --nocapture`
+    #[test]
+    #[ignore = "uses the internet"]
+    fn real_download() {
+        let info = VideoInfo {
+            path: "missing.mp4".into(),
+            width: 0,
+            height: 0,
+            duration: 1.0,
+            fps: 30.0,
+            fps_text: "30".into(),
+            pix_fmt: String::new(),
+            audio_codec: None,
+        };
+        let l = listen(&info, Model::Base, "auto", || ());
+        loop {
+            let s = l.status.lock().unwrap().clone();
+            match s {
+                Status::Downloading(d) => println!("{}  {}", d.amount(), d.pace()),
+                Status::Working(what, _) => println!("{what}"),
+                _ => break,
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        assert!(Model::Base.ready());
     }
 
     #[test]

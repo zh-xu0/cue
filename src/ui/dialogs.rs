@@ -179,6 +179,16 @@ fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
     if let Some(l) = &app.listener {
         heading(ui, if app.writing { "Writing captions" } else { "Auto-time" });
         let s = l.status.lock().unwrap().clone();
+        if let Status::Downloading(d) = &s {
+            ui.label("Downloading the speech model (only needed once)");
+            ui.add(egui::ProgressBar::new(d.fraction()).show_percentage());
+            ui.horizontal(|ui| {
+                ui.label(d.amount());
+                ui.label(RichText::new(d.pace()).color(muted()));
+            });
+            // Nothing wakes the window while the connection is stuck.
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        }
         if let Status::Working(what, f) = s {
             ui.label(what);
             match f {

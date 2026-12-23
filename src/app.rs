@@ -816,7 +816,7 @@ impl App {
             let listening = self
                 .listener
                 .as_ref()
-                .is_some_and(|l| matches!(*l.status.lock().unwrap(), Status::Working(..)));
+                .is_some_and(|l| matches!(*l.status.lock().unwrap(), Status::Working(..) | Status::Downloading(_)));
             if !self.exporting() && !listening {
                 break;
             }

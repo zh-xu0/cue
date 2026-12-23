@@ -336,6 +336,25 @@ fn written_captions_and_number_keys() {
 
 /// The tests use a stand-in clipboard, so make sure the real one is built in.
 #[test]
+fn model_download_shows_amount_and_speed() {
+    use cue::timing::{Download, Listener, Status};
+    let mut h = start();
+    let dir = TempDir::new().unwrap();
+    let video = clip(dir.path(), "v.mp4", "640x360", 3);
+    load(&mut h, &video);
+    let at = Instant::now() + Duration::from_secs(60);
+    let d = Download { got: 120_000_000, total: 487_601_967, speed: Some(5_200_000.0), at };
+    let status = std::sync::Arc::new(std::sync::Mutex::new(Status::Downloading(d)));
+    let a = app(&mut h);
+    a.listener = Some(Listener { status, cancel: Default::default() });
+    a.dialog = Some(Dialog::Timing);
+    settle(&mut h);
+    h.get_by_label("120 / 488 MB");
+    h.get_by_label("5.2 MB/s, about 1 min left");
+    shot(&mut h, "18-download");
+}
+
+#[test]
 fn system_clipboard_and_links_are_built_in() {
     let out = Command::new(env!("CARGO"))
         .args(["tree", "--offline", "-e", "normal", "--prefix", "none"])
