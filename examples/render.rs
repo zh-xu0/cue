@@ -10,7 +10,7 @@ fn main() {
     let parsed = transcript::parse(&std::fs::read_to_string(script).unwrap());
     parsed.warnings.iter().for_each(|w| eprintln!("{w}"));
     transcript::apply(&parsed, &mut doc);
-    let kind = if out.ends_with(".mov") { export::Kind::Overlay } else { export::Kind::Burned { nvenc: false } };
+    let kind = if out.ends_with(".mov") { export::Kind::Overlay } else { export::Kind::Burned(Default::default()) };
     let (font, note) = Font::resolve(None);
     note.iter().for_each(|n| eprintln!("{n}"));
     export::run(&doc, &font, &info, kind, Path::new(out), &Default::default(), |_| {}).unwrap();

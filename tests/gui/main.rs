@@ -263,8 +263,16 @@ fn landscape_flow() {
     click(&mut h, "Export");
     settle(&mut h);
     shot(&mut h, "7-export");
+    click(&mut h, "MOV (ProRes)");
+    assert!(h.query_by_label("Smaller file").is_none(), "ProRes has one quality");
+    shot(&mut h, "7-export-prores");
+    click(&mut h, "MP4 (H.265)");
+    click(&mut h, "Smaller file");
+    shot(&mut h, "7-export-h265");
+    let v = app(&mut h).settings.export;
+    assert_eq!((v.format, v.small), (cue::export::Format::H265, true));
     let out = tmp.path().join("done.mp4");
-    app(&mut h).start_export(cue::export::Kind::Burned { nvenc: false }, &out);
+    app(&mut h).start_export(cue::export::Kind::Burned(Default::default()), &out);
     wait(&mut h, "export", |a| !a.exporting());
     assert_eq!(app(&mut h).job.as_ref().unwrap().state(), cue::export::State::Done(out.clone()));
     assert!(out.is_file());

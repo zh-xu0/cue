@@ -105,8 +105,8 @@ pub struct App {
     pub writing: bool,
     pub listener: Option<Listener>,
     pub job: Option<Job>,
-    pub nvenc: bool,
-    pub nvenc_ok: Arc<OnceLock<bool>>,
+    /// Whether the NVIDIA card can make H.264, and 10-bit H.265.
+    pub nvenc_ok: Arc<OnceLock<[bool; 2]>>,
     message: String,
     message_at: Option<Instant>,
     /// Set when the AI prompt was copied.
@@ -182,7 +182,6 @@ impl App {
             writing: false,
             listener: None,
             job: None,
-            nvenc: false,
             nvenc_ok: Arc::default(),
             message: String::new(),
             message_at: None,
@@ -452,11 +451,14 @@ impl App {
         let (cell, ctx) = (self.nvenc_ok.clone(), self.ctx.clone());
         ONCE.call_once(|| {
             std::thread::spawn(move || {
-                let ok = tools::command("ffmpeg")
-                    .args(["-v", "quiet", "-nostdin", "-f", "lavfi", "-i", "color=s=640x360:d=0.1", "-c:v", "h264_nvenc", "-f", "null", "-"])
-                    .stdin(std::process::Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success());
+                let ok = [("h264_nvenc", "yuv420p"), ("hevc_nvenc", "p010le")].map(|(codec, pixels)| {
+                    tools::command("ffmpeg")
+                        .args(["-v", "quiet", "-nostdin", "-f", "lavfi", "-i", "color=s=640x360:d=0.1"])
+                        .args(["-pix_fmt", pixels, "-c:v", codec, "-f", "null", "-"])
+                        .stdin(std::process::Stdio::null())
+                        .status()
+                        .is_ok_and(|s| s.success())
+                });
                 let _ = cell.set(ok);
                 ctx.request_repaint();
             });

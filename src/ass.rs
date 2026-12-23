@@ -91,7 +91,7 @@ fn drawing<'a>(spot: &Spot, shapes: impl IntoIterator<Item = &'a Shape>) -> Stri
     out
 }
 
-fn event(out: &mut String, p: &Placed, font: &Font, st: &Style) {
+fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u8; 3]) -> [u8; 3]) {
     let (a, b) = (time(p.start), time(p.end));
     if a == b {
         return;
@@ -101,15 +101,18 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style) {
         font.emoji(&p.lines, p.fs).into_iter().map(|s| { let shapes = emoji::shapes(s.glyph); (s, shapes) }).collect();
     let pop = pop_tags(st);
     if let Some((w, h, r)) = p.back(st) {
-        let [r8, g, b8] = st.back_color;
+        let [r8, g, b8] = tone(st.back_color);
         let _ = writeln!(
             out,
             "Dialogue: 0,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\1c&H{b8:02X}{g:02X}{r8:02X}&\\1a&H{:02X}&{pop}\\p4}}{}",
             p.x, p.y, alpha(st.back_opacity), rectangle(w, h, r)
         );
     }
-    let border = |[r, g, b]: [u8; 3]| match st.outline {
-        true => format!("\\bord{:.2}\\3c&H{b:02X}{g:02X}{r:02X}&", st.outline_width * p.fs),
+    let border = |c: [u8; 3]| match st.outline {
+        true => {
+            let [r, g, b] = tone(c);
+            format!("\\bord{:.2}\\3c&H{b:02X}{g:02X}{r:02X}&", st.outline_width * p.fs)
+        }
         false => String::new(),
     };
     if st.shadow {
@@ -129,7 +132,7 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style) {
             );
         }
     }
-    let [r, g, bl] = p.color;
+    let [r, g, bl] = tone(p.color);
     let _ = writeln!(
         out,
         "Dialogue: 2,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}{}\\1c&H{bl:02X}{g:02X}{r:02X}&{pop}}}{text}",
@@ -138,17 +141,20 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style) {
     for (spot, shapes) in &emoji {
         let at = format!("Dialogue: 2,{a},{b},D,,0,0,0,,{{\\an7\\pos({:.2},{:.2})", p.x, p.y);
         if st.outline {
-            let [r, g, b] = st.outline_color;
+            let [r, g, b] = tone(st.outline_color);
             let _ = writeln!(out, "{at}{}\\1c&H{b:02X}{g:02X}{r:02X}&{pop}\\p4}}{}", border(st.outline_color), drawing(spot, shapes));
         }
         for shape in shapes {
             let [r, g, b, a] = shape.color;
+            let [r, g, b] = tone([r, g, b]);
             let _ = writeln!(out, "{at}\\1c&H{b:02X}{g:02X}{r:02X}&\\1a&H{:02X}&{pop}\\p4}}{}", 255 - a, drawing(spot, [shape]));
         }
     }
 }
 
-pub fn script(doc: &Doc, font: &Font, w: u32, h: u32) -> String {
+/// `hdr` is the brightness curve of the video that is written, if it is HDR.
+pub fn script(doc: &Doc, font: &Font, w: u32, h: u32, hdr: Option<&str>) -> String {
+    let tone = |c| hdr.map_or(c, |curve| crate::media::to_hdr(curve, c));
     let mut out = format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nLayoutResX: {w}\nLayoutResY: {h}\n\
          WrapStyle: 2\nScaledBorderAndShadow: yes\nYCbCr Matrix: None\nKerning: no\n\n\
@@ -160,7 +166,7 @@ pub fn script(doc: &Doc, font: &Font, w: u32, h: u32) -> String {
         font.family, -(font.bold as i32), -(font.italic as i32)
     );
     for p in place(doc, font, w, h) {
-        event(&mut out, &p, font, &doc.style);
+        event(&mut out, &p, font, &doc.style, &tone);
     }
     out
 }
@@ -185,10 +191,10 @@ mod tests {
         d.captions.push(Caption {
             id: 1, speaker: s, text: "hi".into(), start: Some(0.0), end: Some(1.0), pos: None, scale: None, check: false,
         });
-        let a = script(&d, &Font::bundled(), 1920, 1080);
+        let a = script(&d, &Font::bundled(), 1920, 1080, None);
         assert_eq!(a.matches("Dialogue:").count(), 2);
         assert!(a.contains("\\1c&H332211&"));
         d.style.shadow = false;
-        assert_eq!(script(&d, &Font::bundled(), 1920, 1080).matches("Dialogue:").count(), 1);
+        assert_eq!(script(&d, &Font::bundled(), 1920, 1080, None).matches("Dialogue:").count(), 1);
     }
 }

@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
-use cue::export::{run, Kind};
+use cue::export::{run, Format, Kind, Video};
 use cue::font::Font;
 use cue::layout::place;
 use cue::media::{probe, VideoInfo};
@@ -74,7 +74,7 @@ fn preview_matches_with(w: u32, h: u32, font: Font, tolerance: f32, outline: boo
     d.style.outline = outline;
     d.style.outline_color = [255; 3];
     let out = tmp.path().join("out: 日本.mp4".replace(':', ""));
-    assert_eq!(run(&d, &font, &info, Kind::Burned { nvenc: false }, &out, &AtomicBool::new(false), |_| {}), Ok(Some(out.clone())));
+    assert_eq!(run(&d, &font, &info, Kind::Burned(Default::default()), &out, &AtomicBool::new(false), |_| {}), Ok(Some(out.clone())));
     let px = frame(&out, 0.6, w, h);
     let real = bounds(w as usize, (w * h) as usize, |i| px[i * 4 + 1] > 128);
 
@@ -133,7 +133,7 @@ fn unusual_videos_can_be_exported() {
         assert_eq!(info.hdr.is_some(), name == "hdr");
         assert!(cue::media::grab(&info, 0.0).is_some(), "{name}: no preview");
         let d = doc("[00:00.00 - 00:00.30] Kai: hi", &info);
-        let out = probe(&render(&d, &info, Kind::Burned { nvenc: false }, tmp.path().join(format!("{name}.mp4")))).unwrap();
+        let out = probe(&render(&d, &info, Kind::Burned(Default::default()), tmp.path().join(format!("{name}.mp4")))).unwrap();
         assert_eq!((out.width, out.height, out.pix_fmt.as_str(), out.hdr), (320, 240, "yuv420p", None), "{name}");
     }
 }
@@ -146,7 +146,7 @@ fn a_blocked_name_gets_a_number() {
     let d = doc("[00:00.00 - 00:00.30] Kai: hi", &info);
     let out = tmp.path().join("o.mp4");
     std::fs::create_dir_all(out.join("in the way")).unwrap();
-    let made = run(&d, &Font::bundled(), &info, Kind::Burned { nvenc: false }, &out, &AtomicBool::new(false), |_| {});
+    let made = run(&d, &Font::bundled(), &info, Kind::Burned(Default::default()), &out, &AtomicBool::new(false), |_| {});
     assert_eq!(made, Ok(Some(tmp.path().join("o (2).mp4"))));
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 3, "leftover files");
 }
@@ -157,7 +157,7 @@ fn burned_export_keeps_format_sound_and_colours() {
     let info = clip(tmp.path(), "in.mp4", 1280, 720, 1.0, "gray");
     let mut d = doc("[00:00.00 - 00:01.00] Kai: MMMM", &info);
     d.speakers[0].color = [0, 255, 0];
-    let out = probe(&render(&d, &info, Kind::Burned { nvenc: false }, tmp.path().join("o.mp4"))).unwrap();
+    let out = probe(&render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("o.mp4"))).unwrap();
     assert_eq!((out.width, out.height, out.fps_text.as_str()), (1280, 720, "60/1"));
     assert!((out.duration - info.duration).abs() < 0.05);
     assert_eq!(out.audio_codec.as_deref(), Some("aac"));
@@ -203,7 +203,7 @@ fn background_box_matches_preview() {
     let corner = (want.1 as usize + 3) * w + want.0 as usize + 3;
     let centre = (want.1 as usize + 3) * w + w / 2;
     let burned = |d: &Doc, name: &str| {
-        let out = render(d, &info, Kind::Burned { nvenc: false }, tmp.path().join(name));
+        let out = render(d, &info, Kind::Burned(Default::default()), tmp.path().join(name));
         frame(&out, 0.5, w as u32, h as u32)
     };
 
@@ -238,7 +238,7 @@ fn refuses_to_overwrite_the_source_and_cancels_cleanly() {
     let info = clip(tmp.path(), "in.mp4", 320, 240, 0.5, "gray");
     let d = doc("[00:00.10 - 00:00.40] Kai: hi", &info);
     let font = Font::bundled();
-    let kind = Kind::Burned { nvenc: false };
+    let kind = Kind::Burned(Default::default());
     assert!(run(&d, &font, &info, kind, &info.path, &AtomicBool::new(false), |_| {}).is_err());
     let out = tmp.path().join("o.mp4");
     assert_eq!(run(&d, &font, &info, kind, &out, &AtomicBool::new(true), |_| {}), Ok(None));
@@ -277,7 +277,7 @@ fn preview_matches_export_emoji() {
         d.style.shadow = false;
         d.style.outline = outline;
         let p = place(&d, &font, w, h).remove(0);
-        let kind = if outline { Kind::Overlay } else { Kind::Burned { nvenc: false } };
+        let kind = if outline { Kind::Overlay } else { Kind::Burned(Default::default()) };
         let out = tmp.path().join(format!("out.{}", kind.extension()));
         run(&d, &font, &info, kind, &out, &AtomicBool::new(false), |_| {}).unwrap();
         let px = frame(&out, 0.6, w, h);
@@ -307,4 +307,55 @@ fn preview_matches_export_emoji() {
         }
         assert!(seen > 300 && far * 20 < seen, "{far} of {seen} blocks differ ({})", font.family);
     }
+}
+
+/// H.265 and ProRes keep 10 bits and HDR, and captions keep their colour there.
+#[test]
+fn other_formats_keep_the_colours() {
+    let tmp = TempDir::new().unwrap();
+    for (name, size, pix, curve) in [
+        ("odd", "321x241", "yuv444p", "bt709"), ("ten", "320x240", "yuv420p10le", "bt709"),
+        ("pq", "320x240", "yuv420p10le", "smpte2084"), ("hlg", "320x240", "yuv420p10le", "arib-std-b67"),
+    ] {
+        let path = tmp.path().join(format!("{name}.mkv"));
+        let (prim, space) = if curve == "bt709" { ("bt709", "bt709") } else { ("bt2020", "bt2020nc") };
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", &format!("color=black:s={size}:d=0.3"), "-f", "lavfi", "-i", "sine=d=0.3"])
+            .args(["-vf", &format!("format={pix},setparams=color_primaries={prim}:color_trc={curve}:colorspace={space}:range=tv")])
+            .args(["-c:v", "libx264", "-c:a", "libopus"])
+            .arg(&path)
+            .status();
+        assert!(made.unwrap().success());
+        let info = probe(&path).unwrap();
+        let mut d = doc("[00:00.00 - 00:00.30] Kai: hello", &info);
+        d.style.pop = false;
+        d.style.back = true;
+        d.style.back_opacity = 1.0;
+        d.style.back_color = [250, 120, 30];
+        d.style.back_pad = 1.0;
+        for (format, small) in [(Format::H265, false), (Format::H265, true), (Format::ProRes, false)] {
+            let kind = Kind::Burned(Video { format, small, nvenc: false });
+            let file = render(&d, &info, kind, tmp.path().join(format!("{name}.{}", kind.extension())));
+            let out = probe(&file).unwrap();
+            let want = match format {
+                Format::ProRes => "yuv422p10le",
+                _ if name == "odd" => "yuv420p",
+                _ => "yuv420p10le",
+            };
+            assert_eq!((out.width, out.height, out.pix_fmt.as_str(), out.hdr), (320, 240, want, info.hdr), "{name} {format:?}");
+            assert!((out.duration - 0.3).abs() < 0.05 && out.audio_codec.is_some());
+            assert!(cue::media::grab(&out, 0.1).is_some());
+            let box_colour = info.hdr.map_or(d.style.back_color, |c| cue::media::to_hdr(c, d.style.back_color));
+            let px = frame(&file, 0.1, 320, 240);
+            let same = px.chunks(4).filter(|p| (0..3).all(|i| p[i].abs_diff(box_colour[i]) <= 8)).count();
+            assert!(same > 500, "{name} {format:?}: {same} pixels of {box_colour:?}");
+        }
+    }
+}
+
+#[test]
+fn white_in_hdr_is_as_bright_as_text_should_be() {
+    assert_eq!(cue::media::to_hdr("smpte2084", [255; 3]), [148; 3]);
+    assert_eq!(cue::media::to_hdr("arib-std-b67", [255; 3]), [191; 3]);
+    assert_eq!(cue::media::to_hdr("smpte2084", [0; 3]), [0; 3]);
 }

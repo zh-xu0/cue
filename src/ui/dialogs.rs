@@ -2,7 +2,7 @@
 use super::{accent, card, clock, heading, muted, named, note, plain, primary, small_heading, switch, tabs, warn};
 use crate::app::{App, Dialog, Tab};
 use crate::credits::{CREDITS, LICENCES};
-use crate::export::{Kind, State};
+use crate::export::{Format, Kind, State, Video};
 use crate::timing::{Model, Status, LANGUAGES};
 use crate::{tools, transcript};
 use eframe::egui::{self, vec2, Id, RichText};
@@ -274,7 +274,7 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
             State::Done(out) => {
                 heading(ui, "Export finished");
                 ui.label(out.file_name().unwrap_or_default().to_string_lossy());
-                if out.extension().is_some_and(|e| e == "mov") {
+                if job.kind == Kind::Overlay {
                     note(ui, "In DaVinci Resolve, put it on the track above your edit. If the edges look wrong, right-click it, choose Clip Attributes, and set Alpha Mode to Straight.");
                 }
                 let mut close = false;
@@ -305,15 +305,28 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
     let mut pick = None;
     card(ui, |ui| {
         small_heading(ui, "Finished video");
-        note(ui, "An .mp4 with the captions in it, ready to upload.");
-        if app.nvenc_ok.get() == Some(&true) {
-            ui.horizontal(|ui| {
-                switch(ui, &mut app.nvenc, "Use the NVIDIA card");
-                ui.label("Use the NVIDIA card (faster, slightly larger file)");
-            });
+        let hdr = app.info.as_ref().is_some_and(|i| i.hdr.is_some());
+        let v = &mut app.settings.export;
+        tabs(ui, &mut v.format, &[(Format::H264, "MP4"), (Format::H265, "MP4 (H.265)"), (Format::ProRes, "MOV (ProRes)")]);
+        note(ui, match v.format {
+            Format::H264 if hdr => "Plays everywhere. This video is HDR and becomes ordinary colour. H.265 keeps HDR.",
+            Format::H264 => "Plays everywhere. Best for uploading and sharing.",
+            Format::H265 => "Keeps HDR, and can make the smallest files. Takes longer, and some apps cannot open it.",
+            Format::ProRes => "For more editing in DaVinci Resolve. Top quality, but a very large file.",
+        });
+        let can = app.nvenc_ok.get().is_some_and(|ok| ok[(v.format == Format::H265) as usize]);
+        if v.format != Format::ProRes {
+            tabs(ui, &mut v.small, &[(false, "Best quality"), (true, "Smaller file")]);
+            if can {
+                ui.horizontal(|ui| {
+                    switch(ui, &mut v.nvenc, "Use the NVIDIA card");
+                    ui.label("Use the NVIDIA card (much faster, larger file)");
+                });
+            }
         }
+        let v = Video { nvenc: v.nvenc && can, ..*v };
         if ui.add(primary("Export video")).clicked() {
-            pick = Some(Kind::Burned { nvenc: app.nvenc && app.nvenc_ok.get() == Some(&true) });
+            pick = Some(Kind::Burned(v));
         }
     });
     card(ui, |ui| {

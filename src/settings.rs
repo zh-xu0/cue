@@ -30,6 +30,8 @@ pub struct Settings {
     pub wide: Option<Style>,
     pub tall: Option<Style>,
     pub sizes: Sizes,
+    /// The kind of finished video made last.
+    pub export: crate::export::Video,
 }
 
 const FRIENDS: usize = 60;

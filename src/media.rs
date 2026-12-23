@@ -76,15 +76,48 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
 }
 
 impl VideoInfo {
+    /// Whether it has more than the usual 8 bits per colour.
+    pub fn deep(&self) -> bool {
+        let depth = self.pix_fmt.trim_end_matches("le").trim_end_matches("be");
+        self.hdr.is_some() || ["p10", "p12", "p14", "p16", "p010", "p012", "p016", "p210"].iter().any(|d| depth.ends_with(d))
+    }
+
     /// ffmpeg filters that turn an HDR picture into an ordinary one.
     pub fn flatten(&self) -> String {
         self.hdr.map_or(String::new(), |curve| {
             format!(
                 "zscale=tin={curve}:min=2020_ncl:pin=2020:t=linear:npl=100,format=gbrpf32le,zscale=p=709,\
-                 tonemap=hable:desat=0,zscale=t=709:m=709:r=limited,format=yuv420p,"
+                 tonemap=hable:desat=0,zscale=t=709:m=709:r=limited,format=yuv420p,\
+                 sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA,sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL,"
             )
         })
     }
+}
+
+/// An ordinary colour as it has to be stored in an HDR video. Otherwise white
+/// captions would be as bright as the screen can go.
+pub fn to_hdr(curve: &str, rgb: [u8; 3]) -> [u8; 3] {
+    let [r, g, b] = rgb.map(|v| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    });
+    // From the colours of ordinary video to the wider ones of HDR (BT.2087).
+    let wide = [
+        0.6274 * r + 0.3293 * g + 0.0433 * b,
+        0.0691 * r + 0.9195 * g + 0.0114 * b,
+        0.0164 * r + 0.0880 * g + 0.8956 * b,
+    ];
+    wide.map(|v| {
+        // White becomes 203 nits, the usual level for text (BT.2408).
+        let code = if curve == "smpte2084" {
+            let p = (v * 203.0 / 10_000.0).max(0.0).powf(0.159_301_76);
+            ((0.835_937_5 + 18.851_563 * p) / (1.0 + 18.6875 * p)).powf(78.84375)
+        } else {
+            let v = v * 0.265;
+            if v <= 1.0 / 12.0 { (3.0 * v).sqrt() } else { 0.178_832_77 * (12.0 * v - 0.284_668_92).ln() + 0.559_910_7 }
+        };
+        (code.clamp(0.0, 1.0) * 255.0).round() as u8
+    })
 }
 
 pub struct Frame {

@@ -20,6 +20,13 @@ Lines without a time? Click "without a time" at the top, then "Start tapping".
 Hold Space while each line is spoken. Backspace redoes the last line, P pauses,
 and Esc stops.
 
+Which export?
+MP4            plays everywhere. Best for uploading and sharing
+MP4 (H.265)    keeps HDR, and can make the smallest files. Takes longer, and some
+               apps cannot open it
+MOV (ProRes)   for more editing. Top quality, but very large
+Captions only  a see-through .mov to lay over your edit
+
 Using it with DaVinci Resolve
 Export "Captions only", then put the .mov on the track above your edit,
 lined up with the start. If the caption edges look wrong, right-click the
