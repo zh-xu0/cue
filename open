@@ -5,7 +5,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export CARGO_TARGET_DIR="$here/target"
 cargo build --release --manifest-path "$here/Cargo.toml"
 
-# Auto-time needs whisper-cli. Fetch a ready-made copy once if it is not installed.
+# Other languages than English need whisper-cli. Fetch a ready-made copy once if it is not installed.
 tools="$here/target/release/tools"
 if ! command -v whisper-cli >/dev/null && [ ! -x "$tools/whisper-cli" ] && [ "$(uname -m)" = x86_64 ]; then
     tmp="$(mktemp -d)"
@@ -16,7 +16,18 @@ if ! command -v whisper-cli >/dev/null && [ ! -x "$tools/whisper-cli" ] && [ "$(
         mkdir -p "$tools"
         cp -P "$tmp"/whisper-bin-ubuntu-x64/{whisper-cli,libggml*,libwhisper*} "$tools/"
     else
-        echo "Could not fetch whisper-cli. Everything except Auto-time will still work." >&2
+        echo "Could not fetch whisper-cli. Everything except listening to other languages will still work." >&2
+    fi
+fi
+# English is heard by transcribe-cli, which has no ready-made copy, so build it once.
+if [ ! -x "$tools/transcribe-cli" ] && ! command -v transcribe-cli >/dev/null; then
+    if command -v cmake >/dev/null; then
+        echo "Building the program that listens to English. This happens only once and takes a minute or two."
+        mkdir -p "$here/dist/cache"
+        "$here/build-listener.sh" linux "$here/dist/cache" "$tools" ||
+            echo "Could not build it. Everything except listening to English will still work." >&2
+    else
+        echo "Install cmake to let CUE listen to English. Everything else works without it." >&2
     fi
 fi
 "$here/target/release/cue" "$@"

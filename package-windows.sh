@@ -58,6 +58,14 @@ if [ ! -f "$speech/done" ]; then
     touch "$speech/done"
 fi
 
+# English has a better program of its own.
+listener="$cache/transcribe-0.6.0"
+if [ ! -f "$listener/done" ]; then
+    rm -rf "$listener"
+    ./build-listener.sh windows "$cache" "$listener"
+    touch "$listener/done"
+fi
+
 # The shared build keeps ffmpeg and ffprobe from each carrying their own copy.
 # Builds from the last day of a month stay available for two years.
 name=ffmpeg-n9.1-7-gb19b76de55-win64-gpl-shared-9.1
@@ -72,6 +80,9 @@ unzip -qjo "$cache/$name.zip" "$name/bin/ffmpeg.exe" "$name/bin/ffprobe.exe" "$n
 unzip -qjo "$cache/$name.zip" "$name/LICENSE.txt" -d "$out/licences"
 mv "$out/licences/LICENSE.txt" "$out/licences/ffmpeg-GPL.txt"
 cp "$speech/whisper-cli.exe" "$speech/"*.dll "$out/tools/"
+# In a folder of its own, because both programs have a ggml.dll.
+mkdir "$out/tools/transcribe-cli"
+cp "$listener/transcribe-cli.exe" "$listener/"*.dll "$out/tools/transcribe-cli/"
 cp LICENSE "$out/licences/CUE-GPL.txt"
 # The GPL also asks for a pointer to the source of CUE itself.
 [ -z "$(git status --porcelain)" ] || echo "Warning: uncommitted changes, so CUE-source.txt will not match this build" >&2
@@ -100,7 +111,7 @@ sed 's/$/\r/' assets/windows-readme.txt > "$out/READ ME.txt"
 ls -lh dist/CUE-windows.zip
 
 # Nothing may need a file that Windows itself does not have.
-missing="$(for f in "$out/CUE.exe" "$out"/tools/*; do
+missing="$(for f in "$out/CUE.exe" "$out"/tools/*.* "$out"/tools/transcribe-cli/*; do
     x86_64-w64-mingw32-objdump -p "$f" | awk '/DLL Name/ { print tolower($3) }'
 done | sort -u | grep -E '^(msvcp|vcruntime|vcomp|libgcc|libstdc|libwinpthread)' || true)"
 [ -z "$missing" ] || { echo "The app needs files that are not in the zip: $missing" >&2; exit 1; }

@@ -35,8 +35,9 @@ Export "Captions only", then put the .mov on the track above your edit,
 lined up with the start. If the caption edges look wrong, right-click the
 clip, choose Clip Attributes, and set the alpha mode to Straight.
 
-Auto-time and writing captions download a speech model (488 MB) the first time. After that it
-works offline. Your videos never leave your computer.
+Auto-time and writing captions download a speech model the first time: 335 MB
+for English, up to 488 MB for other languages. After that it works offline.
+Your videos never leave your computer.
 CUE needs Windows 10 or 11, 64-bit. Nothing else has to be installed.
 
 Fonts
@@ -83,6 +84,7 @@ Credits
 CUE is made by Zachary Xu. It is free software under the GNU GPL, version 3 or
 later, with no warranty. The code is at https://github.com/zh-xu0/cue
 Its colours are Catppuccin Macchiato and Latte,
-and Auto-time uses Whisper by OpenAI through whisper.cpp. The emoji are
+and Auto-time uses Cohere Transcribe by Cohere through transcribe.cpp for
+English, and Whisper by OpenAI through whisper.cpp for other languages. The emoji are
 Twemoji by Twitter, Inc and other contributors (CC BY 4.0). Credits in the app's menu and
 the "licences" folder list everyone whose work is included.

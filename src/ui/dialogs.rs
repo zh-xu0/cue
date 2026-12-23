@@ -198,12 +198,13 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
         note(ui, "CUE can listen and write the captions for you. Expect to fix some words and to mark who said each line.");
         ui.horizontal(|ui| {
             if ui.add_enabled(can_listen(app), plain("Write captions from the video")).clicked() {
-                app.start_whisper(true);
+                app.start_listening(true);
             }
             language(app, ui);
         });
-        if !app.whisper_model.ready() {
-            note(ui, format!("Downloads a speech model the first time ({} MB).", app.whisper_model.megabytes()));
+        let m = app.speech_model();
+        if !m.ready() {
+            note(ui, format!("Downloads a speech model the first time ({} MB).", m.megabytes()));
         }
         why_not(app, ui);
     });
@@ -222,12 +223,12 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
 }
 
 fn can_listen(app: &App) -> bool {
-    tools::available("whisper-cli") && app.info.as_ref().is_some_and(|i| i.audio_codec.is_some())
+    tools::available(app.speech_model().program()) && app.info.as_ref().is_some_and(|i| i.audio_codec.is_some())
 }
 
 fn why_not(app: &App, ui: &mut egui::Ui) {
-    if !tools::available("whisper-cli") {
-        ui.label(RichText::new("whisper-cli was not found next to CUE, so this is switched off.").color(warn()));
+    if !tools::available(app.speech_model().program()) {
+        ui.label(RichText::new(format!("{} was not found next to CUE, so this is switched off.", app.speech_model().program())).color(warn()));
     } else if app.info.is_none() {
         note(ui, "Open a video first.");
     } else if !can_listen(app) {
@@ -349,15 +350,22 @@ fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
     card(ui, |ui| {
     small_heading(ui, "Auto-time");
     note(ui, "CUE listens and finds the times. Captions it is unsure about are left for you.");
-    tabs(ui, &mut app.whisper_model, &[(Model::Small, "Accurate"), (Model::Base, "Quick")]);
-    let m = app.whisper_model;
-    let about = if m == Model::Small { "Best for most videos." } else { "Faster, but misses shouting." };
-    let size = if m.ready() { String::new() } else { format!(" Downloads {} MB the first time.", m.megabytes()) };
-    note(ui, format!("{about}{size}"));
+    let mut about = String::new();
+    if app.speech_model() != Model::Nano {
+        tabs(ui, &mut app.whisper_model, &[(Model::Small, "Accurate"), (Model::Base, "Quick")]);
+        about += if app.whisper_model == Model::Small { "Best for most videos. " } else { "Faster, but misses shouting. " };
+    }
+    let m = app.speech_model();
+    if !m.ready() {
+        about += &format!("Downloads {} MB the first time.", m.megabytes());
+    }
+    if !about.is_empty() {
+        note(ui, about.trim_end());
+    }
     ui.horizontal(|ui| {
         let b = ui.add_enabled(any && can_listen(app), primary("Auto-time"));
         if b.on_disabled_hover_text("Nothing is left to time").clicked() {
-            app.start_whisper(false);
+            app.start_listening(false);
         }
         language(app, ui);
     });

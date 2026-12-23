@@ -13,13 +13,13 @@ Older versions and what changed are on the [releases page](https://github.com/zh
 ## What it does
 
 - Reads a simple transcript format, SRT, VTT, a transcript copied from YouTube, or an answer from an AI chat, and reports lines it cannot read by number.
-- Can write the captions itself: Whisper detects the language and listens on your own computer. It cannot tell voices apart, so you press 1, 2, 3 to say who said each line.
+- Can write the captions itself: it listens on your own computer, best in English and in 20 other languages too. It cannot tell voices apart, so you press 1, 2, 3 to say who said each line.
 - Includes an AI prompt that turns a rough transcript into the right format.
 - Gives each person a colour, and remembers your friends, your style and your recent videos.
 - Can outline the letters, and shows what phone apps cover when you move a caption on a vertical video.
 - Can put a box behind the captions, in any colour, see-through or solid, with square or round corners.
 - Stacks captions when people talk over each other, upwards at the bottom of the video and downwards at the top.
-- Fills in missing times: hold Space while each caption is spoken, for everyone or one person at a time, or let Whisper match the words on your own computer.
+- Fills in missing times: hold Space while each caption is spoken, for everyone or one person at a time, or let CUE listen and match the words on your own computer.
 - Lets you fix the words: double-click a caption and type, split or join captions, or find and replace.
 - Shows the sound on the timeline, and can repeat one caption while you adjust it.
 - Moves, deletes or hands over several captions at once. Click a name on the timeline to select everything that person says.
@@ -52,7 +52,7 @@ Needs Rust, a C compiler, `ffmpeg` (with libass) and the ALSA development files.
 ./open video.mp4 transcript.txt
 ```
 
-The first run also fetches `whisper-cli` for automatic timing if it is not installed.
+For automatic timing, the first run also builds `transcribe-cli` (this needs `cmake` and takes a minute or two) and fetches `whisper-cli`, unless they are installed.
 
 ## Build the Windows version
 
@@ -70,7 +70,7 @@ Then:
 ./package-windows.sh
 ```
 
-The first time, this also builds `whisper-cli`, which takes a few minutes. It makes `dist/CUE-windows.zip`. Unzip it on the Windows computer and open `CUE.exe`; nothing needs installing.
+The first time, this also builds `transcribe-cli` and `whisper-cli`, which takes about ten minutes. It makes `dist/CUE-windows.zip`. Unzip it on the Windows computer and open `CUE.exe`; nothing needs installing.
 
 ## Make a release
 
@@ -95,7 +95,7 @@ The tests render real clips with ffmpeg and check that the preview and the expor
 | `src/layout.rs` | caption size, wrapping, stacking and animation, for both preview and export |
 | `src/ass.rs`, `src/export.rs` | the final render, through ffmpeg and libass |
 | `src/raster.rs`, `src/ui/preview.rs` | the live preview |
-| `src/timing/` | tapping along, the speech models, running Whisper and matching its words |
+| `src/timing/` | tapping along, the speech models, listening and matching the words |
 | `src/settings.rs` | what CUE remembers between videos |
 | `src/media.rs` | video details and playback |
 
@@ -110,7 +110,7 @@ This covers the app, not the videos you make with it.
 ## Credits
 
 - **Theme:** [Catppuccin](https://github.com/catppuccin/catppuccin) Macchiato (dark) and Latte (light), by Catppuccin (MIT)
-- **Speech recognition:** [Whisper](https://github.com/openai/whisper) by OpenAI (MIT), run by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) by the ggml authors (MIT)
+- **Speech recognition:** [Cohere Transcribe 2.0 nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) by Cohere (Apache 2.0) for English, run by [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) by its authors (MIT). [Whisper](https://github.com/openai/whisper) by OpenAI (MIT) for other languages, run by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) by the ggml authors (MIT)
 - **Fonts:** [Anton](https://github.com/googlefonts/AntonFont) and [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) (both SIL OFL 1.1), Ubuntu Light (Ubuntu Font Licence 1.0), [Hack](https://github.com/source-foundry/Hack) (MIT and Bitstream Vera) and [emoji-icon-font](https://github.com/jslegers/emoji-icon-font) (MIT). Emoji are [Twemoji](https://github.com/jdecked/twemoji) by Twitter, Inc and other contributors ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), converted into a font with `emoji-font.sh`. Impact is used if it is on your computer and is not included.
 - **Video:** [FFmpeg](https://ffmpeg.org) (GPL in the Windows zip), with libass and x264
 - **Interface:** [egui](https://github.com/emilk/egui) (MIT or Apache 2.0)

@@ -46,7 +46,7 @@ for p in sorted(pkgs.values(), key=lambda p: (p["name"], p["version"])):
         missing.append(f"{who}  |  {p['license']}  |  by {re.sub(r' *<[^>]*>', '', ', '.join(p['authors'])) or 'its contributors'}")
 
 for name, who in (("Catppuccin-MIT", "Catppuccin (theme colours)"), ("Whisper-OpenAI-MIT", "Whisper (speech models)"),
-                  ("whisper.cpp-MIT", "whisper.cpp"), ("mingw-w64-runtime", "mingw-w64 runtime (Windows only)"), ("Anton-OFL", "Anton (font)"), ("Noto-OFL", "Noto Sans (font)"),
+                  ("whisper.cpp-MIT", "whisper.cpp"), ("transcribe.cpp-MIT", "transcribe.cpp and what it includes"), ("mingw-w64-runtime", "mingw-w64 runtime (Windows only)"), ("Anton-OFL", "Anton (font)"), ("Noto-OFL", "Noto Sans (font)"),
                   ("Twemoji-CC-BY-4.0", "Twemoji (emoji in captions)"),
                   ("egui-MIT", "egui, eframe and the other egui libraries"), ("BSL-1.0", "clipboard-win")):
     add((root / "licences" / f"{name}.txt").read_text("utf-8"), who)
@@ -58,7 +58,7 @@ out = ["Licences of the software, fonts and other work used in CUE", "",
        f"{line}\nRust libraries compiled into CUE\n{line}", *index,
        "Rust standard library  |  MIT OR Apache-2.0  |  https://github.com/rust-lang/rust",
        "mingw-w64 runtime (Windows only)  |  permissive, text below  |  https://www.mingw-w64.org",
-       "GCC runtime libraries (in whisper-cli, Windows only)  |  GPL 3 or later with the GCC Runtime Library Exception  |  https://gcc.gnu.org", "",
+       "GCC runtime libraries (in whisper-cli and transcribe-cli, Windows only)  |  GPL 3 or later with the GCC Runtime Library Exception  |  https://gcc.gnu.org", "",
        f"{line}\nPublished without a licence file. Their stated licence and authors are:\n{line}", *missing, ""]
 for text, who in texts.values():
     out += [line, "Applies to: " + ", ".join(dict.fromkeys(who)), line, text, ""]

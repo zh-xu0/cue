@@ -19,7 +19,9 @@ pub const CREDITS: &[(&str, &[Credit])] = &[
         c("Catppuccin", "Catppuccin", "the colours of the interface: Macchiato (dark) and Latte (light)", "MIT", "https://github.com/catppuccin/catppuccin"),
     ]),
     ("Speech recognition", &[
-        c("Whisper", "OpenAI", "the speech models used by Auto-time", "MIT", "https://github.com/openai/whisper"),
+        c("Cohere Transcribe 2.0 nano", "Cohere", "the speech model for English", "Apache 2.0", "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano"),
+        c("transcribe.cpp", "the transcribe.cpp authors", "running that model on your computer, and the converted model", "MIT", "https://github.com/handy-computer/transcribe.cpp"),
+        c("Whisper", "OpenAI", "the speech models for other languages", "MIT", "https://github.com/openai/whisper"),
         c("whisper.cpp", "the ggml authors", "running Whisper on your computer, and the converted models", "MIT", "https://github.com/ggml-org/whisper.cpp"),
     ]),
     ("Fonts", &[
@@ -70,7 +72,7 @@ mod tests {
 
     #[test]
     fn licence_file_covers_the_named_parts() {
-        for s in ["Copyright (c) 2021 Catppuccin", "Copyright (c) 2022 OpenAI", "The ggml authors", "The Anton Project Authors",
+        for s in ["Copyright (c) 2021 Catppuccin", "Copyright (c) 2022 OpenAI", "The transcribe.cpp authors", "Silero", "miniz", "The ggml authors", "The Anton Project Authors",
             "UBUNTU FONT LICENCE", "Source Foundry Authors", "John Slegers", "Twitter, Inc", "egui 0.38", "cpal 0.18"] {
             assert!(LICENCES.contains(s), "missing: {s}");
         }

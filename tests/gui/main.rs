@@ -638,6 +638,28 @@ fn background_can_be_switched_on() {
 }
 
 #[test]
+fn english_has_its_own_speech_model() {
+    use cue::timing::Model;
+    let mut h = start();
+    let dir = TempDir::new().unwrap();
+    let video = clip(dir.path(), "v.mp4", "640x360", 3);
+    load(&mut h, &video);
+    app(&mut h).dialog = Some(Dialog::Timing);
+    settle(&mut h);
+    assert_eq!(app(&mut h).speech_model(), Model::Nano);
+    assert!(h.query_by_label("Quick").is_none(), "there is only one model for English");
+    shot(&mut h, "18-english");
+    app(&mut h).language = "fr";
+    settle(&mut h);
+    assert_eq!(app(&mut h).speech_model(), Model::Small);
+    click(&mut h, "Quick");
+    assert_eq!(app(&mut h).speech_model(), Model::Base);
+    shot(&mut h, "18-french");
+    app(&mut h).language = "en";
+    assert_eq!(app(&mut h).speech_model(), Model::Nano);
+}
+
+#[test]
 fn model_download_shows_amount_and_speed() {
     use cue::timing::{Download, Listener, Status};
     let mut h = start();

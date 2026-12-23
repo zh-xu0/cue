@@ -225,7 +225,7 @@ impl App {
             holding: false,
             whisper_model: Model::Small,
             retime_all: false,
-            language: "auto",
+            language: "en",
             writing: false,
             listener: None,
             job: None,
@@ -1076,13 +1076,18 @@ impl App {
         }
     }
 
-    pub fn start_whisper(&mut self, writing: bool) {
+    /// The model that hears the chosen language best.
+    pub fn speech_model(&self) -> Model {
+        if self.language == "en" { Model::Nano } else { self.whisper_model }
+    }
+
+    pub fn start_listening(&mut self, writing: bool) {
         self.stop();
         self.writing = writing;
         let task = if writing { Task::Write } else { Task::Time { doc: self.doc.clone(), all: self.retime_all } };
         if let Some(info) = &self.info {
             let ctx = self.ctx.clone();
-            self.listener = Some(timing::listen(info, self.whisper_model, self.language, task, move || ctx.request_repaint()));
+            self.listener = Some(timing::listen(info, self.speech_model(), self.language, task, move || ctx.request_repaint()));
             self.dialog = Some(Dialog::Timing);
         }
     }
@@ -1093,8 +1098,8 @@ impl App {
         }
     }
 
-    /// Makes captions from what Whisper heard. Everything starts with the first
-    /// person, because Whisper cannot tell voices apart.
+    /// Makes captions from what was heard. Everything starts with the first
+    /// person, because CUE cannot tell voices apart.
     pub fn write_captions(&mut self, words: &[timing::Word], language: &str) {
         let phrases = timing::phrases(words);
         if phrases.is_empty() {

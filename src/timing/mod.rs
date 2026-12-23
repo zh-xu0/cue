@@ -1,9 +1,9 @@
-//! Finding out when lines are spoken: tapping along and Whisper.
+//! Finding out when lines are spoken: tapping along, or listening.
 mod align;
+mod hear;
 mod model;
 mod phrases;
 mod tap;
-mod whisper;
 
 pub use align::{align, Outcome};
 pub use model::{Download, Model};
@@ -68,12 +68,12 @@ pub fn listen(info: &VideoInfo, model: Model, language: &'static str, task: Task
         let say = |s: &str| set(Status::Working(s.into()));
         let work = || {
             // Better to find out now than after a long download.
-            whisper::check()?;
+            hear::check(model.program())?;
             if !model.ready() {
                 say("Connecting to download the speech model");
                 model.fetch(&cancel, |d| set(Status::Downloading(d)))?;
             }
-            let (words, language) = whisper::transcribe(&info.path, model, language, info.duration, &cancel, say)?;
+            let (words, language) = hear::transcribe(&info.path, model, language, info.duration, &cancel, say)?;
             Ok(match task {
                 Task::Write => Status::Heard(words, language),
                 Task::Time { mut doc, all } => {

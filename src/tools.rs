@@ -1,4 +1,4 @@
-//! Locating and launching the helper programs (ffmpeg, ffprobe, whisper-cli).
+//! Locating and launching the helper programs (ffmpeg, ffprobe, and the two that listen).
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -6,7 +6,9 @@ pub fn find(name: &str) -> PathBuf {
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            for p in [dir.join(&file), dir.join("tools").join(&file)] {
+            // Some have a folder of their own, because their libraries share names.
+            let tools = dir.join("tools");
+            for p in [dir.join(&file), tools.join(&file), tools.join(name).join(&file)] {
                 if p.is_file() {
                     return p;
                 }
@@ -61,7 +63,7 @@ pub fn available(name: &str) -> bool {
             .is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(&p).is_file()))
 }
 
-/// Per-user folder for the Whisper model and everything CUE remembers.
+/// Per-user folder for the speech models and everything CUE remembers.
 pub fn data_dir() -> PathBuf {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let base = if cfg!(windows) {
@@ -122,7 +124,7 @@ pub fn clean_up() {
             let name = name.to_string_lossy();
             if kind.is_dir() && ours(&name) {
                 let _ = std::fs::remove_dir_all(e.path());
-            } else if kind.is_file() && name.starts_with("ggml-") && name.ends_with(".part") {
+            } else if kind.is_file() && name.ends_with(".part") {
                 let _ = std::fs::remove_file(e.path());
             }
         }

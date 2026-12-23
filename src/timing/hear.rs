@@ -1,4 +1,4 @@
-//! Runs Whisper and reads what it heard.
+//! Runs the program that listens to speech, and reads what it heard.
 use super::{attached, spaceless, Model, Word};
 use crate::tools::{self, TempDir};
 use std::io::Read;
@@ -8,8 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Runs a helper to completion, stopping early if cancelled.
-fn run(mut c: std::process::Command, cancel: &AtomicBool, name: &str) -> Result<(), String> {
-    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+fn run(c: std::process::Command, cancel: &AtomicBool, name: &str) -> Result<(), String> {
+    run_into(c, cancel, name, Stdio::null())
+}
+
+fn run_into(mut c: std::process::Command, cancel: &AtomicBool, name: &str, output: Stdio) -> Result<(), String> {
+    c.stdin(Stdio::null()).stdout(output).stderr(Stdio::piped());
     let mut child = c.spawn().map_err(|e| format!("Could not start {name}: {e}"))?;
     tools::tie(&child);
     let mut err = child.stderr.take().unwrap();
@@ -35,24 +39,26 @@ fn run(mut c: std::process::Command, cancel: &AtomicBool, name: &str) -> Result<
     }
 }
 
-/// Whether whisper-cli can start at all on this computer.
-pub fn check() -> Result<(), String> {
-    let out = tools::command("whisper-cli").arg("--help").stdin(Stdio::null()).output();
+/// Whether the listening program works at all on this computer.
+pub fn check(program: &str) -> Result<(), String> {
+    // Listing devices also loads the part made for this processor.
+    let ask = if program == "transcribe-cli" { "--list-devices" } else { "--help" };
+    let out = tools::command(program).arg(ask).stdin(Stdio::null()).output();
     match out {
         Ok(o) if o.status.success() => Ok(()),
         Ok(o) => Err(format!(
-            "The listening program (whisper-cli) does not work on this computer ({}).\n{}",
+            "The listening program ({program}) does not work on this computer ({}).\n{}",
             o.status,
             tools::tail(&String::from_utf8_lossy(&o.stderr))
         )),
-        Err(e) => Err(format!("The listening program (whisper-cli) could not be started: {e}")),
+        Err(e) => Err(format!("The listening program ({program}) could not be started: {e}")),
     }
 }
 
 pub fn transcribe(
     video: &Path, model: Model, language: &str, duration: f64, cancel: &AtomicBool, say: impl Fn(&str),
 ) -> Result<(Vec<Word>, String), String> {
-    // whisper-cli cannot open a path with letters foreign to this copy of
+    // These programs cannot open a path with letters foreign to this copy of
     // Windows, such as a user name. So it runs beside the models, and is
     // given a path that starts from there.
     let work = tools::data_dir().join("work");
@@ -64,20 +70,45 @@ pub fn transcribe(
     c.current_dir(tmp.path())
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(tools::absolute(video))
-        .args(["-map", "0:a:0", "-af", crate::media::IN_STEP, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "audio.wav"]);
+        .args(["-map", "0:a:0", "-af", &format!("{},{HISS}", crate::media::IN_STEP), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "audio.wav"]);
     run(c, cancel, "ffmpeg")?;
     say(&format!("Listening to {} of speech", crate::ui::clock(duration)));
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)).to_string();
-    let mut c = tools::command("whisper-cli");
-    c.current_dir(tmp.path())
-        .arg("-m")
-        .arg(file)
-        .args(["-f", "audio.wav", "-l", language, "-mc", "0", "-ojf", "-of", "words", "-t", &threads])
+    // One for each real core. Using the second half of every core as well makes
+    // both programs two to four times slower.
+    let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 8)).to_string();
+    let mut c = tools::command(model.program());
+    c.current_dir(tmp.path()).arg("-m").arg(file).args(["-l", language]);
+    let Some(preset) = model.preset() else {
+        c.args(["--timestamps", "word", "--backend", "cpu", "--threads", &threads, "audio.wav"]);
+        let heard = std::fs::File::create(tmp.path().join("words.txt")).map_err(|e| e.to_string())?;
+        let ended = run_into(c, cancel, model.program(), heard.into());
+        let words = parse_list(&std::fs::read(tmp.path().join("words.txt")).unwrap_or_default());
+        // Speech that was only partly understood is still worth having.
+        return if words.is_empty() { ended.map(|()| (words, language.into())) } else { Ok((words, language.into())) };
+    };
+    c.args(["-f", "audio.wav", "-mc", "0", "-ojf", "-of", "words", "-t", &threads])
         // Aligned word times; Whisper's ordinary ones can be a second or more early.
-        .args(["--dtw", model.preset(), "-nfa"]);
-    run(c, cancel, "whisper-cli")?;
+        .args(["--dtw", preset, "-nfa"]);
+    run(c, cancel, model.program())?;
     let json = std::fs::read(tmp.path().join("words.json")).map_err(|e| format!("Whisper gave no result: {e}"))?;
     parse_words(&json)
+}
+
+/// A hiss far too faint to hear. In perfect silence, Cohere's model makes up
+/// sentences and repeats them.
+const HISS: &str = "aeval=val(0)+(random(0)-0.5)*0.001:c=same";
+
+/// Reads lines such as "  [   0.69 ->    0.87] We" under the heading "words: 142".
+fn parse_list(out: &[u8]) -> Vec<Word> {
+    let out = String::from_utf8_lossy(out);
+    let list = out.lines().skip_while(|l| !l.starts_with("words: ")).skip(1);
+    let word = |l: &str| {
+        let (times, text) = l.trim_start().strip_prefix('[')?.split_once(']')?;
+        let (start, end) = times.split_once("->")?;
+        let (start, end) = (start.trim().parse::<f64>().ok()?, end.trim().parse::<f64>().ok()?);
+        Some(Word { text: text.trim().into(), joined: false, start, end: end.max(start + 0.05) })
+    };
+    list.map_while(word).filter(|w| w.text.chars().any(char::is_alphanumeric)).collect()
 }
 
 /// Aligned times trail the first sound of a word slightly.
@@ -173,6 +204,33 @@ mod tests {
         let all: String = w.iter().map(|w| w.text.as_str()).collect();
         assert_eq!(all, "你好");
         assert_eq!(phrases(&w)[0].0, "你好");
+    }
+
+    /// Listens to a real video in English. Needs both helper programs and models:
+    /// `VIDEO=some.mp4 cargo test --lib real_listening -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs a video and the speech models"]
+    fn real_listening() {
+        let video = std::env::var_os("VIDEO").expect("set VIDEO");
+        for (model, language) in [(Model::Nano, "en"), (Model::Small, "auto")] {
+            check(model.program()).unwrap();
+            let clock = std::time::Instant::now();
+            let (words, found) = transcribe(Path::new(&video), model, language, 0.0, &AtomicBool::new(false), |_| ()).unwrap();
+            println!("{model:?}: {} words in {:?}", words.len(), clock.elapsed());
+            phrases(&words).iter().for_each(|(t, a, b)| println!("{a:.2} {b:.2} {t}"));
+            assert!(!words.is_empty() && found == "en");
+        }
+    }
+
+    #[test]
+    fn a_list_of_words() {
+        let w = parse_list(
+            b"run: ok\ntext: We haven't... 5\nsegments: 1\n  [   0.00 ->   32.70] We haven't... 5\nwords: 4\n  [   0.69 ->    0.87] We\n  [   0.88 ->    1.31] haven't\n  [   1.31 ->    1.31] ...\n  [ 3600.10 -> 3600.10] 5\n  realtime:   3x\n",
+        );
+        let t: Vec<_> = w.iter().map(|w| (w.text.as_str(), w.start)).collect();
+        assert_eq!(t, [("We", 0.69), ("haven't", 0.88), ("5", 3600.1)]);
+        assert!(w.iter().all(|w| w.end > w.start));
+        assert!(parse_list(b"run: ok\ntext: (empty)\nwords: 0\n").is_empty() && parse_list(b"").is_empty());
     }
 
     #[test]
