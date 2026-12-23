@@ -226,7 +226,9 @@ mod tests {
 
     #[test]
     fn an_hour_of_speech_is_matched_quickly() {
-        let all: Vec<String> = (0..6000).map(|i| format!("w{}x{}", i * 7 % 900, i % 13)).collect();
+        // A build without optimisation is many times slower, so it gets less.
+        let words = if cfg!(debug_assertions) { 1500 } else { 6000 };
+        let all: Vec<String> = (0..words).map(|i| format!("w{}x{}", i * 7 % 900, i % 13)).collect();
         let text: Vec<String> = all.chunks(6).map(|c| format!("A: {}", c.join(" "))).collect();
         let mut d = doc(&text.join("\n"));
         let clock = std::time::Instant::now();

@@ -255,6 +255,8 @@ mod tests {
         let clock = std::time::Instant::now();
         grow(&big, 45.0);
         println!("{}x{}: {:?}", big.w, big.h, clock.elapsed());
-        assert!(clock.elapsed().as_millis() < 700);
+        // A build without optimisation is many times slower.
+        let limit = if cfg!(debug_assertions) { 10 } else { 1 } * 700;
+        assert!(clock.elapsed().as_millis() < limit);
     }
 }

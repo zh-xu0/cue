@@ -146,6 +146,7 @@ fn hold_here_starts_the_video_before_it_times_anything() {
     h.drop_at(at);
     h.run_steps(3);
     assert_eq!(app(&mut h).doc.captions[0].span(), None);
+    let before = app(&mut h).t;
     h.drag_at(at);
     h.run_steps(2);
     let from = app(&mut h).t;
@@ -153,7 +154,8 @@ fn hold_here_starts_the_video_before_it_times_anything() {
     h.drop_at(at);
     h.run_steps(3);
     let (a, b) = app(&mut h).doc.captions[0].span().expect("timed");
-    assert!((a - from).abs() < 0.3 && b > from + 0.35, "{from}: {a} {b}");
+    // The press came between these two, less the time it takes to react.
+    assert!(a > before - 0.13 && a < from && b > from + 0.35, "{before} {from}: {a} {b}");
 }
 
 #[test]

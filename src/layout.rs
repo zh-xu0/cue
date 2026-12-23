@@ -364,7 +364,9 @@ mod tests {
         let clock = std::time::Instant::now();
         let second = place_with(&d, &font, 1080, 1920, &mut wraps);
         println!("one more time: {:?}", clock.elapsed());
-        assert!(clock.elapsed().as_millis() < 150);
+        // A build without optimisation is many times slower.
+        let limit = if cfg!(debug_assertions) { 10 } else { 1 } * 150;
+        assert!(clock.elapsed().as_millis() < limit);
         assert_eq!((first.len(), &first[9]), (second.len(), &second[9]));
         assert_eq!(place(&d, &font, 1080, 1920), second);
     }
