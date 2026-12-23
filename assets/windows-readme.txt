@@ -26,7 +26,7 @@ If Auto-time says whisper-cli stopped with an error, install the
 "Microsoft Visual C++ Redistributable (x64)" from
 https://aka.ms/vc14/vc_redist.x64.exe and try again.
 
-Shortcuts (also in the app: click "Shortcuts" or press F1)
+Shortcuts (also in the app: click the keyboard icon or press F1)
 Space          play or pause (hold it while tapping along)
 Left / Right   one frame back or forward
 Shift+Left / Right  one second back or forward
@@ -45,5 +45,5 @@ Credits
 CUE is made by Zachary Xu. It is free software under the GNU GPL, version 3 or
 later, with no warranty. The code is at https://github.com/zh-xu0/cue
 Its colours are Catppuccin Macchiato and Latte,
-and Auto-time uses Whisper by OpenAI through whisper.cpp. The Credits button in the app and
+and Auto-time uses Whisper by OpenAI through whisper.cpp. Credits in the app's menu and
 the "licences" folder list everyone whose work is included.

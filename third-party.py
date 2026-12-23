@@ -46,7 +46,7 @@ for p in sorted(pkgs.values(), key=lambda p: (p["name"], p["version"])):
         missing.append(f"{who}  |  {p['license']}  |  by {re.sub(r' *<[^>]*>', '', ', '.join(p['authors'])) or 'its contributors'}")
 
 for name, who in (("Catppuccin-MIT", "Catppuccin (theme colours)"), ("Whisper-OpenAI-MIT", "Whisper (speech models)"),
-                  ("whisper.cpp-MIT", "whisper.cpp"), ("Anton-OFL", "Anton (font)"),
+                  ("whisper.cpp-MIT", "whisper.cpp"), ("Anton-OFL", "Anton (font)"), ("Noto-OFL", "Noto Sans (font)"),
                   ("egui-MIT", "egui, eframe and the other egui libraries"), ("BSL-1.0", "clipboard-win")):
     add((root / "licences" / f"{name}.txt").read_text("utf-8"), who)
 

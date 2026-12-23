@@ -30,6 +30,14 @@ pub enum Dialog {
     Shortcuts,
 }
 
+/// What the panel on the right shows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tab {
+    Caption,
+    People,
+    Style,
+}
+
 pub enum Picked {
     Video(PathBuf),
     Transcript(PathBuf),
@@ -60,6 +68,10 @@ pub struct App {
     pub edit_text: bool,
     pub scope: Scope,
     pub dialog: Option<Dialog>,
+    pub tab: Tab,
+    pub sizes: ui::Sizes,
+    /// Where each visible row of the caption list was last drawn.
+    pub rows: Vec<(u64, egui::Rect)>,
     pub draft: String,
     pub parsed: Parsed,
     pub tap: Option<Tap>,
@@ -124,6 +136,9 @@ impl App {
             edit_text: false,
             scope: Scope::Caption,
             dialog: None,
+            tab: Tab::Caption,
+            sizes: Default::default(),
+            rows: Vec::new(),
             draft: String::new(),
             parsed: Parsed::default(),
             tap: None,
@@ -421,6 +436,7 @@ impl App {
         let showing = self.caption(id).and_then(|c| c.span()).is_some_and(|(a, b)| a <= self.t && self.t < b);
         self.select(id, !showing);
         self.edit_text = true;
+        self.tab = Tab::Caption;
     }
 
     pub fn select(&mut self, id: u64, go: bool) {

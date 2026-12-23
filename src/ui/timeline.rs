@@ -1,10 +1,13 @@
 //! Transport controls and the caption blocks, one row per person.
-use super::{edge, is_light, name_colour, clock, rgb, accent, ink, muted, raised};
+use super::icons::Icon;
+use super::{accent, clock, edge, icon_button, icons, ink, is_light, line, muted, name_colour, on_colour, rgb};
 use crate::app::App;
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, PointerButton, Rect, Sense, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, Align2, FontId, PointerButton, Rect, Sense, Stroke, StrokeKind};
 
-const ROW: f32 = 26.0;
-const RULER: f32 = 20.0;
+/// Height of a row to start with, and the most it grows to.
+const ROW: f32 = 28.0;
+const TALL: f32 = 64.0;
+const RULER: f32 = 22.0;
 const NAMES: f32 = 84.0;
 /// Height of the scroll bar and the gap above it.
 const BAR: f32 = 14.0;
@@ -71,19 +74,19 @@ impl Default for Timeline {
 }
 
 pub fn height(app: &App) -> f32 {
-    72.0 + BAR + ROW * app.doc.speakers.len().clamp(2, 6) as f32
+    RULER + 72.0 + BAR + ROW * app.doc.speakers.len().clamp(2, 6) as f32
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     transport(app, ui);
     let rows = app.doc.speakers.len().max(1);
     let visible = ui.available_height() - RULER - BAR - 4.0;
-    let row = (visible / rows as f32).clamp(9.0, ROW);
+    let row = (visible / rows as f32).clamp(9.0, TALL);
     let (rect, resp) = ui.allocate_exact_size(ui.available_size() - vec2(0.0, BAR), Sense::click_and_drag());
     let lane = Rect::from_min_max(pos2(rect.left() + NAMES, rect.bottom() + 4.0), pos2(rect.right(), rect.bottom() + BAR));
     let bar = ui.interact(lane, ui.scope_id().with("scroll"), Sense::click_and_drag());
     let paint = ui.painter_at(rect);
-    paint.rect_filled(rect, 4.0, ink());
+    paint.rect_filled(rect, 12.0, ink());
     let track = Rect::from_min_max(pos2(rect.left() + NAMES, rect.top()), rect.max);
     let total = app.duration().max(0.1);
     let fit = track.width() / total as f32;
@@ -125,10 +128,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     while n * step <= scroll + span {
         let x = x_of(n * step);
         if x >= track.left() {
-            paint.line_segment([pos2(x, rect.top() + 14.0), pos2(x, rect.bottom())], Stroke::new(1.0, raised()));
+            paint.line_segment([pos2(x, rect.top() + 14.0), pos2(x, rect.bottom())], Stroke::new(1.0, line()));
             let label = clock(n * step);
             let label = if step >= 1.0 { &label[..label.len() - 3] } else { &label };
-            paint.text(pos2(x + 3.0, rect.top() + 2.0), Align2::LEFT_TOP, label, FontId::proportional(10.5), muted());
+            paint.text(pos2(x + 3.0, rect.top() + 4.0), Align2::LEFT_TOP, label, FontId::proportional(10.5), muted());
         }
         n += 1.0;
     }
@@ -142,14 +145,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     for (i, s) in app.doc.speakers.iter().enumerate() {
         let y = top + row * i as f32;
         ui.painter_at(Rect::from_min_max(rect.min, pos2(track.left() - 4.0, rect.bottom()))).text(
-            pos2(rect.left() + if is_light() { 13.0 } else { 8.0 }, y + row / 2.0),
+            pos2(rect.left() + if is_light() { 16.0 } else { 12.0 }, y + row / 2.0),
             Align2::LEFT_CENTER,
             &s.name,
-            FontId::proportional((row * 0.55).min(12.5)),
+            FontId::proportional((row * 0.55).min(13.0)),
             name_colour(s.color),
         );
         if is_light() {
-            let dot = Rect::from_min_size(pos2(rect.left() + 3.0, y + row * 0.25), vec2(5.0, row * 0.5));
+            let dot = Rect::from_min_size(pos2(rect.left() + 7.0, y + row * 0.25), vec2(5.0, row * 0.5));
             paint.rect_filled(dot, 1.5, rgb(s.color));
             paint.rect_stroke(dot, 1.5, edge(), StrokeKind::Outside);
         }
@@ -158,26 +161,25 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     for c in &app.doc.captions {
         let Some((a, b)) = c.span() else { continue };
         let y = top + row * c.speaker as f32;
-        let r = Rect::from_min_max(pos2(x_of(a), y + 1.5), pos2(x_of(b).max(x_of(a) + 3.0), y + row - 1.5));
+        let r = Rect::from_min_max(pos2(x_of(a), y + 2.0), pos2(x_of(b).max(x_of(a) + 3.0), y + row - 2.0));
         if r.right() < track.left() || r.left() > track.right() {
             continue;
         }
         app.timeline.blocks.push((c.id, r));
         let col = rgb(app.doc.speakers[c.speaker].color);
         let sel = app.selected == Some(c.id);
-        clip.rect_filled(r, 3.0, col.gamma_multiply(if sel { 1.0 } else { 0.72 }));
-        clip.rect_stroke(r, 3.0, edge(), StrokeKind::Inside);
+        clip.rect_filled(r, 7.0, col.gamma_multiply(if sel { 1.0 } else { 0.72 }));
+        clip.rect_stroke(r, 7.0, edge(), StrokeKind::Inside);
         if sel {
-            clip.rect_stroke(r, 3.0, Stroke::new(2.0, accent()), StrokeKind::Outside);
+            clip.rect_stroke(r, 7.0, Stroke::new(2.0, accent()), StrokeKind::Outside);
         }
         if r.width() > 24.0 && row > 14.0 {
-            let lum = 0.3 * col.r() as f32 + 0.59 * col.g() as f32 + 0.11 * col.b() as f32;
-            let ink = if lum > 110.0 { Color32::BLACK } else { Color32::WHITE };
+            let ink = on_colour(app.doc.speakers[c.speaker].color);
             clip.with_clip_rect(r.shrink(3.0).intersect(track)).text(
-                r.left_center() + vec2(5.0, 0.0),
+                r.left_center() + vec2(8.0, 0.0),
                 Align2::LEFT_CENTER,
                 &c.text,
-                FontId::proportional(11.5),
+                FontId::proportional((row * 0.42).clamp(11.5, 15.0)),
                 ink,
             );
         }
@@ -194,7 +196,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     let x = x_of(app.t);
-    clip.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.5, accent()));
+    clip.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(2.0, accent()));
+    clip.rect_filled(Rect::from_center_size(pos2(x, rect.top() + 5.0), vec2(10.0, 10.0)), 4.0, accent());
 
     if app.tap.is_some() {
         return;
@@ -340,50 +343,67 @@ fn drag_block(app: &mut App, id: u64, grip: Grip, from: (f64, f64), by: f64, rea
 }
 
 fn transport(app: &mut App, ui: &mut egui::Ui) {
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        let label = if app.player.is_some() { "Pause" } else { "Play" };
-        if ui.add(egui::Button::new(label).min_size(vec2(84.0, 0.0))).on_hover_text("Space").clicked() {
-            app.toggle_play();
-        }
-        ui.monospace(format!("{} / {}", clock(app.t), clock(app.duration())));
-        ui.separator();
-        for (s, label) in [(0.5, "0.5x"), (0.75, "0.75x"), (1.0, "1x")] {
-            if ui.selectable_label(app.speed == s, label).clicked() && app.speed != s {
-                app.speed = s;
-                if app.player.is_some() {
-                    app.play();
-                }
-            }
-        }
-        ui.separator();
-        ui.label("Volume");
-        let r = ui.add(egui::Slider::new(&mut app.volume, 0.0..=1.0).show_value(false));
-        if (r.drag_stopped() || (r.changed() && !r.dragged())) && app.player.is_some() {
-            app.play();
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if app.tap.is_some() {
-                return;
-            }
-            if ui.button("+ Add caption here").clicked() {
-                app.add_caption();
-            }
-            if ui.button("Fit").on_hover_text("Show the whole video").clicked() {
-                app.timeline.zoom = 0.0;
-            }
-            for (label, f) in [("+", 1.6f32), ("–", 1.0 / 1.6)] {
-                if ui.button(label).on_hover_text("Zoom the timeline (Ctrl+scroll)").clicked() {
-                    let fit = (app.timeline.width / app.duration().max(0.1) as f32).max(0.01);
-                    let old = app.timeline.zoom.max(fit);
-                    let new = (old * f).clamp(fit, 600.0f32.max(fit));
-                    // Keep the playhead still on screen, or the middle if it is out of view.
-                    let tl = &mut app.timeline;
-                    let still = if tl.shows(app.t) { app.t } else { tl.scroll + tl.span / 2.0 };
-                    tl.scroll = still - (still - tl.scroll) * (old / new) as f64;
-                    app.timeline.zoom = new;
-                }
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    let layout = |right: bool| {
+        let l = egui::Align::Center;
+        egui::UiBuilder::new().max_rect(r).layout(if right { egui::Layout::right_to_left(l) } else { egui::Layout::left_to_right(l) })
+    };
+    // Play sits in the middle of the window, under the video.
+    let middle = Rect::from_center_size(r.center(), vec2(40.0, 40.0));
+    let play = ui.interact(middle, ui.scope_id().with("play"), Sense::click());
+    let (icon, name) = if app.player.is_some() { (Icon::Pause, "Pause") } else { (Icon::Play, "Play") };
+    play.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
+    ui.painter().circle_filled(middle.center(), if play.hovered() { 20.0 } else { 18.5 }, accent());
+    icons::draw(ui.painter(), middle.center(), 21.0, icon, super::ON_ACCENT);
+    if play.on_hover_text("Space").clicked() {
+        app.toggle_play();
+    }
+    ui.scope_builder(layout(false), |ui| {
+        ui.add_space(4.0);
+        ui.monospace(clock(app.t));
+        ui.label(egui::RichText::new(format!("/ {}", clock(app.duration()))).color(muted()));
+        ui.add_space(4.0);
+        let now = app.speed;
+        egui::ComboBox::from_id_salt("speed").width(62.0).selected_text(format!("{now}x")).show_ui(ui, |ui| {
+            for s in [0.5, 0.75, 1.0] {
+                ui.selectable_value(&mut app.speed, s, format!("{s}x"));
             }
         });
+        if app.speed != now && app.player.is_some() {
+            app.play();
+        }
     });
+    ui.scope_builder(layout(true), |ui| {
+        if app.tap.is_none() {
+            if icon_button(ui, Icon::Fit, "Show the whole video").clicked() {
+                app.timeline.zoom = 0.0;
+            }
+            for (icon, tip, f) in [(Icon::Plus, "Zoom in (Ctrl+scroll)", 1.6f32), (Icon::Minus, "Zoom out (Ctrl+scroll)", 1.0 / 1.6)] {
+                if icon_button(ui, icon, tip).clicked() {
+                    zoom(app, f);
+                }
+            }
+            ui.add_space(8.0);
+        }
+        ui.spacing_mut().slider_width = 80.0;
+        ui.spacing_mut().interact_size.y = 24.0;
+        ui.visuals_mut().selection.bg_fill = accent();
+        let v = ui.add(egui::Slider::new(&mut app.volume, 0.0..=1.0).show_value(false)).on_hover_text("Volume");
+        if (v.drag_stopped() || (v.changed() && !v.dragged())) && app.player.is_some() {
+            app.play();
+        }
+        let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+        icons::draw(ui.painter(), r.center(), 18.0, Icon::Sound, muted());
+    });
+}
+
+fn zoom(app: &mut App, f: f32) {
+    let fit = (app.timeline.width / app.duration().max(0.1) as f32).max(0.01);
+    let old = app.timeline.zoom.max(fit);
+    let new = (old * f).clamp(fit, 600.0f32.max(fit));
+    // Keep the playhead still on screen, or the middle if it is out of view.
+    let tl = &mut app.timeline;
+    let still = if tl.shows(app.t) { app.t } else { tl.scroll + tl.span / 2.0 };
+    tl.scroll = still - (still - tl.scroll) * (old / new) as f64;
+    tl.zoom = new;
 }

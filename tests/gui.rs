@@ -107,6 +107,11 @@ fn click(h: &mut H, label: &str) {
     h.run_steps(4);
 }
 
+fn menu(h: &mut H, label: &str) {
+    click(h, "Menu");
+    click(h, label);
+}
+
 fn drag(h: &mut H, a: Pos2, b: Pos2) {
     h.hover_at(a);
     h.step();
@@ -179,7 +184,7 @@ fn landscape_flow() {
 
     // Switching the theme is remembered and leaves the project alone.
     let doc = app(&mut h).doc.clone();
-    click(&mut h, "Light");
+    menu(&mut h, "Light theme");
     assert!(app(&mut h).light && app(&mut h).doc == doc);
     assert!(App::new(&egui::Context::default()).light);
     cue::ui::theme(&app(&mut h).ctx.clone(), true);
@@ -194,7 +199,7 @@ fn landscape_flow() {
     shot(&mut h, "14-light-export");
     app(&mut h).dialog = None;
     h.run_steps(2);
-    click(&mut h, "Dark");
+    menu(&mut h, "Dark theme");
     assert!(!app(&mut h).light);
 
     assert_eq!(app(&mut h).doc.style, cue::model::Style::default(), "looking must not edit");
@@ -335,7 +340,7 @@ fn written_captions_and_number_keys() {
     h.run_steps(3);
     assert_eq!(app(&mut h).dialog, Some(Dialog::Colours));
     for _ in 0..2 {
-        h.get_all_by_label("+ Add person").last().unwrap().click();
+        h.get_all_by_label("Add person").last().unwrap().click();
         h.run_steps(4);
     }
     shot(&mut h, "17-people");
@@ -413,7 +418,8 @@ fn text_can_be_edited_from_anywhere() {
 
     // Its row in the list.
     settle(&mut h);
-    double(&mut h, pos2(100.0, 155.0));
+    let at = app(&mut h).rows[1].1.center();
+    double(&mut h, at);
     type_in(&mut h, "!");
     assert_eq!(app(&mut h).doc.captions[1].text, "30K!!!!!!!!");
 }
@@ -448,6 +454,58 @@ fn shortcuts_are_listed() {
 }
 
 #[test]
+fn panels_can_be_resized() {
+    let mut h = start();
+    let dir = TempDir::new().unwrap();
+    let video = clip(dir.path(), "v.mp4", "1280x720", 6);
+    load(&mut h, &video);
+    click(&mut h, "Use this transcript");
+    app(&mut h).dialog = None;
+    app(&mut h).seek(2.0);
+    settle(&mut h);
+    click(&mut h, "Menu");
+    shot(&mut h, "27-menu");
+    h.key_press(Key::Escape);
+    click(&mut h, "People");
+    shot(&mut h, "28-people");
+    h.get_all_by_label("Change colour").next().unwrap().click();
+    settle(&mut h);
+    shot(&mut h, "29-colour");
+    h.key_press(Key::Escape);
+    click(&mut h, "Style");
+    click(&mut h, "Shadow settings");
+    shot(&mut h, "30-style");
+
+    let window = egui::Rect::from_min_size(Pos2::ZERO, vec2(1360.0, 860.0));
+    let now = |h: &mut H| cue::ui::places(app(h), window);
+    let (a, picture) = (now(&mut h), app(&mut h).stage);
+    let edge = a.timeline.center_top() - vec2(0.0, 5.0);
+    drag(&mut h, edge, edge - vec2(0.0, 250.0));
+    let b = now(&mut h);
+    assert!((b.timeline.height() - a.timeline.height() - 250.0).abs() < 3.0, "the timeline grows upwards");
+    assert!(app(&mut h).stage.height() < picture.height(), "the video makes room");
+    settle(&mut h);
+    shot(&mut h, "31-tall-timeline");
+
+    for (from, by) in [(a.left.right() + 5.0, 60.0), (a.right.left() - 5.0, -60.0)] {
+        drag(&mut h, pos2(from, 300.0), pos2(from + by, 300.0));
+    }
+    let c = now(&mut h);
+    assert!((c.left.width() - a.left.width() - 60.0).abs() < 3.0 && (c.right.width() - a.right.width() - 60.0).abs() < 3.0);
+
+    // Pulled far too far, everything still fits.
+    let top = c.timeline.center_top() - vec2(0.0, 5.0);
+    drag(&mut h, top, pos2(top.x, 0.0));
+    let d = now(&mut h);
+    assert!(d.middle.height() >= 200.0 && d.middle.width() >= 250.0);
+    h.set_size(vec2(960.0, 620.0));
+    settle(&mut h);
+    let small = cue::ui::places(app(&mut h), egui::Rect::from_min_size(Pos2::ZERO, vec2(960.0, 620.0)));
+    assert!(small.middle.width() >= 250.0 && small.middle.height() >= 200.0);
+    shot(&mut h, "32-small");
+}
+
+#[test]
 fn timeline_scrolls() {
     let mut h = start();
     let dir = TempDir::new().unwrap();
@@ -463,7 +521,7 @@ fn timeline_scrolls() {
     let near = |a: f64, b: f64| (a - b).abs() < 0.5;
     assert!(near(view(&mut h).0, 0.0) && near(view(&mut h).1, 60.0));
     for _ in 0..4 {
-        click(&mut h, "+");
+        click(&mut h, "Zoom in");
     }
     let (a, b) = view(&mut h);
     assert!(b - a < 10.0, "zoomed in to {a}..{b}");
@@ -541,10 +599,11 @@ fn background_can_be_switched_on() {
     cue::transcript::apply(&cue::transcript::parse(text), &mut a.doc);
     a.t = 1.0;
     settle(&mut h);
+    click(&mut h, "Style");
     click(&mut h, "Background");
     let st = &app(&mut h).doc.style;
     assert!(st.back && st.back_color == [0, 0, 0] && st.back_opacity == 0.6);
-    h.get_by_label("Pop-in animation");
+    h.get_by_label("Pop-in");
     shot(&mut h, "19-background");
     let st = &mut app(&mut h).doc.style;
     (st.back_color, st.back_round, st.back_opacity) = ([60, 20, 120], 0.6, 0.8);

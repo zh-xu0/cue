@@ -24,8 +24,9 @@ pub const CREDITS: &[(&str, &[Credit])] = &[
     ]),
     ("Fonts", &[
         c("Anton", "The Anton Project Authors", "the CUE title, and captions when Impact is missing", "SIL Open Font License 1.1", "https://github.com/googlefonts/AntonFont"),
-        c("Ubuntu Light", "Canonical Ltd.", "the text of the interface", "Ubuntu Font Licence 1.0", "https://design.ubuntu.com/font"),
-        c("Hack", "Source Foundry Authors, with Bitstream Vera by Bitstream Inc.", "the time display", "MIT and Bitstream Vera License", "https://github.com/source-foundry/Hack"),
+        c("Noto Sans", "The Noto Project Authors", "the text of the interface", "SIL Open Font License 1.1", "https://github.com/notofonts/latin-greek-cyrillic"),
+        c("Ubuntu Light", "Canonical Ltd.", "characters missing from Noto Sans", "Ubuntu Font Licence 1.0", "https://design.ubuntu.com/font"),
+        c("Hack", "Source Foundry Authors, with Bitstream Vera by Bitstream Inc.", "a spare font that comes with egui", "MIT and Bitstream Vera License", "https://github.com/source-foundry/Hack"),
         c("emoji-icon-font", "John Slegers", "a few symbols that come with egui", "MIT", "https://github.com/jslegers/emoji-icon-font"),
         c("Impact", "Geoffrey Lee, Monotype", "captions, using the copy already on your computer. It is not included with CUE", "proprietary", "https://learn.microsoft.com/typography/font-list/impact"),
     ]),

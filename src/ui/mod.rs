@@ -1,15 +1,24 @@
 //! The window.
 pub mod dialogs;
+pub mod icons;
 pub mod panels;
 pub mod preview;
 pub mod timeline;
+pub mod widgets;
 
 use crate::app::{App, Dialog};
-use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, RichText, Stroke};
+use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Rect, RichText, Sense, Stroke, TextStyle};
+use icons::Icon;
+pub use widgets::*;
 
 /// The colours of one theme, by what they are used for.
 struct Colours {
+    /// Behind everything.
+    back: Color32,
     panel: Color32,
+    /// A group of controls on a panel, and its outline.
+    card: Color32,
+    line: Color32,
     /// The deepest background: around the video, text boxes, the timeline.
     ink: Color32,
     raised: Color32,
@@ -32,7 +41,10 @@ const fn hex(v: u32) -> Color32 {
 // Both themes are from Catppuccin (https://catppuccin.com), MIT, Copyright (c)
 // 2021 Catppuccin. Values marked "mix" blend two of its colours.
 const MACCHIATO: Colours = Colours {
+    back: hex(0x1a1b29),        // mix: mantle and crust
     panel: hex(0x24273a),       // base
+    card: hex(0x2c2f44),        // mix: base and surface0
+    line: hex(0x3a3e54),        // mix: surface0 and surface1
     ink: hex(0x181926),         // crust
     raised: hex(0x363a4f),      // surface0
     hover: hex(0x494d64),       // surface1
@@ -45,7 +57,10 @@ const MACCHIATO: Colours = Colours {
     picked: hex(0x584d65),      // mix: pink and base
 };
 const LATTE: Colours = Colours {
+    back: hex(0xdfe2ea),        // mix: mantle and crust
     panel: hex(0xeff1f5),       // base
+    card: hex(0xf8f9fb),        // mix: base and white
+    line: hex(0xd2d6df),        // mix: crust and surface0
     ink: hex(0xdce0e8),         // crust
     raised: hex(0xccd0da),      // surface0
     hover: hex(0xbcc0cc),       // surface1
@@ -82,6 +97,18 @@ pub fn ink() -> Color32 {
 pub fn panel() -> Color32 {
     colours().panel
 }
+pub fn card_fill() -> Color32 {
+    colours().card
+}
+pub fn line() -> Color32 {
+    colours().line
+}
+pub fn hover() -> Color32 {
+    colours().hover
+}
+pub fn picked() -> Color32 {
+    colours().picked
+}
 pub fn raised() -> Color32 {
     colours().raised
 }
@@ -117,10 +144,28 @@ pub fn rgb(c: [u8; 3]) -> Color32 {
 
 pub fn fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    let anton = egui::FontData::from_static(include_bytes!("../../assets/Anton-Regular.ttf"));
-    fonts.font_data.insert("anton".into(), anton.into());
-    fonts.families.insert(FontFamily::Name("title".into()), vec!["anton".into()]);
+    // Kept as spares, for symbols that Noto Sans does not have.
+    let spare = fonts.families[&FontFamily::Proportional].clone();
+    let title = FontFamily::Name("title".into());
+    for (name, data, family) in [
+        ("noto", &include_bytes!("../../assets/NotoSans-Medium.ttf")[..], FontFamily::Proportional),
+        ("noto-bold", &include_bytes!("../../assets/NotoSans-Bold.ttf")[..], bold_family()),
+        ("anton", &include_bytes!("../../assets/Anton-Regular.ttf")[..], title),
+    ] {
+        fonts.font_data.insert(name.into(), egui::FontData::from_static(data).into());
+        fonts.families.insert(family, [vec![name.to_string()], spare.clone()].concat());
+    }
+    // All digits of Noto Sans are equally wide, so times do not jump about.
+    fonts.families.insert(FontFamily::Monospace, [vec!["noto".to_string()], spare].concat());
     ctx.set_fonts(fonts);
+}
+
+fn bold_family() -> FontFamily {
+    FontFamily::Name("bold".into())
+}
+
+pub fn bold(text: impl Into<String>, size: f32) -> RichText {
+    RichText::new(text).font(FontId::new(size, bold_family()))
 }
 
 pub fn theme(ctx: &egui::Context, light: bool) {
@@ -150,59 +195,145 @@ pub fn theme(ctx: &egui::Context, light: bool) {
             w.weak_bg_fill = fill;
             w.bg_fill = fill;
             w.fg_stroke.color = c.text;
-            w.corner_radius = CornerRadius::same(5);
+            w.corner_radius = CornerRadius::same(10);
         }
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, c.accent);
-        v.widgets.active.bg_stroke = Stroke::new(1.0, c.accent);
-        s.spacing.button_padding = egui::vec2(10.0, 5.0);
-        s.spacing.item_spacing = egui::vec2(8.0, 7.0);
-        s.spacing.interact_size.y = 26.0;
+        // Ticks and slider rails, which must show up on a card too.
+        v.widgets.inactive.bg_fill = c.hover;
+        v.widgets.hovered.bg_fill = c.press;
+        v.menu_corner_radius = CornerRadius::same(14);
+        v.window_corner_radius = CornerRadius::same(18);
+        v.slider_trailing_fill = true;
+        v.handle_shape = egui::style::HandleShape::Circle;
+        s.spacing.button_padding = vec2(14.0, 6.0);
+        s.spacing.item_spacing = vec2(8.0, 8.0);
+        s.spacing.interact_size.y = 30.0;
+        s.spacing.slider_rail_height = 5.0;
+        s.spacing.menu_margin = egui::Margin::same(8);
+        s.text_styles = [
+            (TextStyle::Small, FontId::proportional(11.0)),
+            (TextStyle::Body, FontId::proportional(13.5)),
+            (TextStyle::Button, FontId::proportional(13.5)),
+            (TextStyle::Monospace, FontId::monospace(13.5)),
+            (TextStyle::Heading, FontId::new(18.0, bold_family())),
+        ]
+        .into();
     });
 }
 
-fn theme_button(app: &mut App, ui: &mut egui::Ui) {
-    let (label, tip) = if app.light { ("Dark", "Catppuccin Macchiato") } else { ("Light", "Catppuccin Latte") };
-    if ui.button(label).on_hover_text(format!("Switch to {tip}")).clicked() {
-        app.set_light(!app.light);
+pub const GAP: f32 = 10.0;
+const BAR: f32 = 56.0;
+
+/// A rounded panel. Its contents get their own area inside it.
+fn sheet(root: &mut egui::Ui, name: &str, area: Rect, fill: Color32, pad: f32, add: impl FnOnce(&mut egui::Ui)) {
+    root.painter().rect_filled(area, 16.0, fill);
+    let inner = area.shrink(pad);
+    let mut ui = root.new_child(egui::UiBuilder::new().id_salt(name).max_rect(inner));
+    ui.set_clip_rect(inner.expand(3.0).intersect(root.clip_rect()));
+    add(&mut ui);
+}
+
+/// The gap between two panels, which can be dragged. Returns how far it moved
+/// along `x` or `y`, and whether it was double-clicked to go back to normal.
+fn splitter(root: &mut egui::Ui, name: &str, area: Rect, sideways: bool) -> (f32, bool) {
+    let r = root.interact(area, root.scope_id().with(name), Sense::click_and_drag());
+    let hot = r.hovered() || r.dragged();
+    if hot {
+        root.ctx().set_cursor_icon(if sideways { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical });
     }
+    let grip = if sideways { vec2(4.0, 36.0) } else { vec2(48.0, 4.0) };
+    root.painter().rect_filled(Rect::from_center_size(area.center(), grip), 2.0, if hot { accent() } else { hover() });
+    let d = r.drag_delta();
+    (if sideways { d.x } else { d.y }, r.double_clicked())
 }
 
-pub fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(4.0);
-    ui.label(RichText::new(text).size(15.0).strong());
+/// Sizes of the panels, once they have been dragged.
+#[derive(Default)]
+pub struct Sizes {
+    pub left: Option<f32>,
+    pub right: Option<f32>,
+    pub timeline: Option<f32>,
 }
 
-pub fn note(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.add(egui::Label::new(RichText::new(text).color(muted()).size(12.5)).wrap());
+/// Where each panel goes.
+pub struct Places {
+    pub left: Rect,
+    pub middle: Rect,
+    pub right: Rect,
+    pub timeline: Rect,
 }
 
-pub fn primary(text: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text.to_string()).color(ON_ACCENT).strong()).fill(accent())
+pub fn places(app: &App, all: Rect) -> Places {
+    let s = &app.sizes;
+    let room = Rect::from_min_max(pos2(all.left() + GAP, all.top() + BAR), all.max - vec2(GAP, GAP));
+    let tall = s.timeline.unwrap_or(timeline::height(app)).clamp(130.0, (room.height() - 230.0).max(130.0));
+    let bottom = room.bottom() - tall - GAP;
+    let wide = room.width() - 2.0 * GAP - 280.0;
+    let left = s.left.unwrap_or(270.0).clamp(180.0, (wide - 270.0).max(180.0));
+    let right = s.right.unwrap_or(310.0).clamp(270.0, (wide - left).max(270.0));
+    let column = |a: f32, b: f32| Rect::from_min_max(pos2(a, room.top()), pos2(b, bottom));
+    Places {
+        left: column(room.left(), room.left() + left),
+        middle: column(room.left() + left + GAP, room.right() - right - GAP),
+        right: column(room.right() - right, room.right()),
+        timeline: Rect::from_min_max(pos2(room.left(), bottom + GAP), room.max),
+    }
 }
 
 pub fn draw(app: &mut App, root: &mut egui::Ui) {
+    let all = root.max_rect();
+    root.painter().rect_filled(all, 0.0, colours().back);
     if app.info.is_none() {
-        egui::CentralPanel::default().show(root, |ui| welcome(app, ui));
-    } else {
-        let locked = app.exporting() || app.listener.is_some();
-        egui::Panel::top("bar").exact_size(48.0).show(root, |ui| top_bar(app, ui, locked));
-        egui::Panel::bottom("timeline").exact_size(timeline::height(app)).show(root, |ui| {
-            ui.add_enabled_ui(!locked, |ui| timeline::show(app, ui));
-        });
-        egui::Panel::left("captions").default_size(300.0).show(root, |ui| {
-            ui.add_enabled_ui(!locked && app.tap.is_none(), |ui| panels::captions(app, ui));
-        });
-        egui::Panel::right("inspector").default_size(300.0).show(root, |ui| {
-            ui.add_enabled_ui(!locked && app.tap.is_none(), |ui| panels::inspector(app, ui));
-        });
-        let frame = egui::Frame::new().fill(ink()).inner_margin(12);
-        egui::CentralPanel::default().frame(frame).show(root, |ui| {
-            if app.tap.is_some() {
-                egui::Panel::bottom("tap").show(ui, |ui| panels::tap(app, ui));
-            }
-            preview::show(app, ui, !locked);
-        });
+        root.scope_builder(egui::UiBuilder::new().max_rect(all), |ui| welcome(app, ui));
+        dialogs::show(app, root);
+        return;
     }
+    let locked = app.exporting() || app.listener.is_some();
+    let tapping = app.tap.is_some();
+
+    let p = places(app, all);
+    let gap = |a: Rect, b: Rect| Rect::from_min_max(pos2(a.right(), a.top()), pos2(b.left(), b.bottom()));
+    let above = Rect::from_min_max(pos2(p.timeline.left(), p.timeline.top() - GAP), p.timeline.right_top());
+    let (by, reset) = splitter(root, "split-timeline", above, false);
+    if by != 0.0 {
+        app.sizes.timeline = Some(p.timeline.height() - by);
+    }
+    if reset {
+        app.sizes.timeline = None;
+    }
+    let (by, reset) = splitter(root, "split-left", gap(p.left, p.middle), true);
+    if by != 0.0 {
+        app.sizes.left = Some(p.left.width() + by);
+    }
+    if reset {
+        app.sizes.left = None;
+    }
+    let (by, reset) = splitter(root, "split-right", gap(p.middle, p.right), true);
+    if by != 0.0 {
+        app.sizes.right = Some(p.right.width() - by);
+    }
+    if reset {
+        app.sizes.right = None;
+    }
+
+    let p = places(app, all);
+    let bar = Rect::from_min_max(all.min + vec2(GAP + 4.0, 0.0), pos2(all.right() - GAP, all.top() + BAR));
+    sheet(root, "bar", bar, Color32::TRANSPARENT, 0.0, |ui| top_bar(app, ui, locked));
+    sheet(root, "timeline", p.timeline, panel(), 10.0, |ui| {
+        ui.add_enabled_ui(!locked, |ui| timeline::show(app, ui));
+    });
+    sheet(root, "captions", p.left, panel(), 10.0, |ui| {
+        ui.add_enabled_ui(!locked && !tapping, |ui| panels::captions(app, ui));
+    });
+    sheet(root, "inspector", p.right, panel(), 12.0, |ui| {
+        ui.add_enabled_ui(!locked && !tapping, |ui| panels::inspector(app, ui));
+    });
+    let mut stage = p.middle;
+    if tapping {
+        stage.max.y -= panels::TAP + GAP;
+        let strip = Rect::from_min_max(pos2(stage.left(), stage.bottom() + GAP), p.middle.max);
+        sheet(root, "tap", strip, panel(), 12.0, |ui| panels::tap(app, ui));
+    }
+    sheet(root, "stage", stage, ink(), 10.0, |ui| preview::show(app, ui, !locked));
     dialogs::show(app, root);
 }
 
@@ -212,69 +343,97 @@ fn title(ui: &mut egui::Ui, size: f32) {
 
 fn welcome(app: &mut App, ui: &mut egui::Ui) {
     ui.vertical_centered(|ui| {
-        ui.add_space((ui.available_height() * 0.3).max(20.0));
-        title(ui, 84.0);
-        ui.label(RichText::new("Captioning Utility Engine").color(muted()));
-        ui.add_space(26.0);
-        if ui.add(primary("Open a video").min_size(egui::vec2(190.0, 40.0))).clicked() {
+        ui.add_space((ui.available_height() * 0.28).max(20.0));
+        title(ui, 96.0);
+        ui.label(bold("Captioning Utility Engine", 16.0).color(muted()));
+        ui.add_space(28.0);
+        if ui.add(primary("Open a video").min_size(vec2(190.0, 44.0))).clicked() {
             app.pick_video();
         }
-        ui.add_space(6.0);
-        note(ui, "or drop a video here. You will add the transcript next.");
-        ui.add_space(22.0);
-        if ui.link("Credits and licences").clicked() {
+        ui.add_space(4.0);
+        note(ui, "or drop one here");
+    });
+    let corner = Rect::from_min_size(ui.max_rect().right_top() + vec2(-90.0, 12.0), vec2(78.0, 36.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(corner).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+        let (icon, tip) = theme_choice(app);
+        if icon_button(ui, icon, tip).clicked() {
+            app.set_light(!app.light);
+        }
+        if icon_button(ui, Icon::Heart, "Credits and licences").clicked() {
             app.dialog = Some(Dialog::Credits);
         }
-        ui.add_space(10.0);
-        theme_button(app, ui);
     });
 }
 
+fn theme_choice(app: &App) -> (Icon, &'static str) {
+    if app.light { (Icon::Moon, "Dark theme") } else { (Icon::Sun, "Light theme") }
+}
+
 fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
+    let free = !locked && app.tap.is_none();
     ui.horizontal_centered(|ui| {
-        title(ui, 24.0);
-        ui.add_space(6.0);
-        ui.add_enabled_ui(!locked && app.tap.is_none(), |ui| {
-            if ui.button("Open video").clicked() {
-                app.pick_video();
-            }
-            if ui.button("Transcript").on_hover_text("Paste or open who said what").clicked() {
-                app.stop();
-                app.dialog = Some(Dialog::Transcript);
-            }
-            let left = app.doc.untimed();
-            let label = if left > 0 { format!("Timing ({left} to do)") } else { "Timing".into() };
-            if ui.add_enabled(!app.doc.captions.is_empty(), egui::Button::new(label)).clicked() {
-                app.stop();
-                app.dialog = Some(Dialog::Timing);
-            }
-            ui.separator();
-            if ui.add_enabled(app.history.can_undo(), egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
+        ui.add_enabled_ui(free, |ui| {
+            menu(app, ui);
+            title(ui, 26.0);
+            ui.add_space(6.0);
+            let (undo, redo) = (app.history.can_undo(), app.history.can_redo());
+            if ui.add_enabled_ui(undo, |ui| icon_button(ui, Icon::Undo, "Undo (Ctrl+Z)")).inner.clicked() {
                 app.undo(false);
             }
-            if ui.add_enabled(app.history.can_redo(), egui::Button::new("Redo")).on_hover_text("Ctrl+Shift+Z").clicked() {
+            if ui.add_enabled_ui(redo, |ui| icon_button(ui, Icon::Redo, "Redo (Ctrl+Y)")).inner.clicked() {
                 app.undo(true);
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let ready = !locked && app.tap.is_none() && app.doc.captions.iter().any(|c| c.span().is_some());
-            if ui.add_enabled(ready, primary("Export")).clicked() {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let ready = free && app.doc.captions.iter().any(|c| c.span().is_some());
+            if ui.add_enabled(ready, primary("Export").min_size(vec2(92.0, 34.0))).clicked() {
                 app.stop();
                 app.job = None;
                 app.check_nvenc();
                 app.dialog = Some(Dialog::Export);
             }
-            theme_button(app, ui);
-            let keys = ui.add_enabled(!locked && app.tap.is_none(), egui::Button::new("Shortcuts"));
-            if keys.on_hover_text("See every keyboard shortcut (F1)").clicked() {
-                app.stop();
-                app.dialog = Some(Dialog::Shortcuts);
-            }
-            if ui.add_enabled(!locked && app.tap.is_none(), egui::Button::new("Credits")).clicked() {
-                app.stop();
-                app.dialog = Some(Dialog::Credits);
-            }
+            ui.add_enabled_ui(free, |ui| {
+                if icon_button(ui, Icon::Keyboard, "Shortcuts (F1)").clicked() {
+                    app.stop();
+                    app.dialog = Some(Dialog::Shortcuts);
+                }
+                // Only there while something is left to do.
+                let left = app.doc.untimed();
+                if left > 0 && ui.add(soft(&format!("{left} without a time"))).on_hover_text("Set the missing times").clicked() {
+                    app.stop();
+                    app.dialog = Some(Dialog::Timing);
+                }
+            });
             ui.add(egui::Label::new(RichText::new(&app.message).color(muted())).truncate());
         });
+    });
+}
+
+fn menu(app: &mut App, ui: &mut egui::Ui) {
+    let button = icon_button(ui, Icon::Menu, "Menu");
+    egui::Popup::menu(&button).gap(6.0).show(|ui| {
+        ui.set_width(220.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        if menu_item(ui, Icon::Folder, "Open video", true) {
+            app.pick_video();
+        }
+        if menu_item(ui, Icon::Lines, "Transcript", true) {
+            app.stop();
+            app.dialog = Some(Dialog::Transcript);
+        }
+        if menu_item(ui, Icon::Clock, "Timing", !app.doc.captions.is_empty()) {
+            app.stop();
+            app.dialog = Some(Dialog::Timing);
+        }
+        ui.add_space(6.0);
+        let (icon, label) = theme_choice(app);
+        if menu_item(ui, icon, label, true) {
+            app.set_light(!app.light);
+        }
+        if menu_item(ui, Icon::Heart, "Credits", true) {
+            app.stop();
+            app.dialog = Some(Dialog::Credits);
+        }
     });
 }
