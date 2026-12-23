@@ -351,13 +351,21 @@ pub fn draw(app: &mut App, root: &mut egui::Ui) {
     dialogs::show(app, root);
 }
 
+fn logo(ui: &mut egui::Ui, size: f32) {
+    let (r, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    icons::logo(ui.painter(), r);
+}
+
 fn title(ui: &mut egui::Ui, size: f32) {
     ui.label(RichText::new("CUE").font(FontId::new(size, FontFamily::Name("title".into()))).color(accent()));
 }
 
 fn welcome(app: &mut App, ui: &mut egui::Ui) {
     ui.vertical_centered(|ui| {
-        ui.add_space((ui.available_height() * 0.28).max(20.0));
+        // Everything has to fit in the smallest window, with five recent videos.
+        let room = ui.available_height();
+        ui.add_space(((room - 640.0) * 0.55).max(10.0));
+        logo(ui, (room - 545.0).clamp(56.0, 104.0));
         title(ui, 96.0);
         ui.label(bold("Captioning Utility Engine", 16.0).color(muted()));
         ui.add_space(28.0);
@@ -406,6 +414,7 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
     ui.horizontal_centered(|ui| {
         ui.add_enabled_ui(free, |ui| {
             menu(app, ui);
+            logo(ui, 30.0);
             title(ui, 26.0);
             ui.add_space(6.0);
             let (undo, redo) = (app.history.can_undo(), app.history.can_redo());

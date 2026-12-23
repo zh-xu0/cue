@@ -261,3 +261,14 @@ fn f11_goes_fullscreen_even_while_typing() {
     let asked = h.output().viewport_output.values().flat_map(|v| &v.commands).any(|c| *c == egui::ViewportCommand::Fullscreen(true));
     assert!(asked);
 }
+
+#[test]
+fn start_screen_fits_a_small_window() {
+    let mut h = start();
+    app(&mut h).recent = (1..=5).map(|i| format!("/videos/clip {i}.mp4").into()).collect();
+    h.set_size(vec2(960.0, 620.0));
+    h.run_steps(3);
+    shot(&mut h, "33-start-small");
+    let last = h.get_by_label("clip 5.mp4").rect();
+    assert!(last.bottom() < 615.0, "{last:?}");
+}

@@ -1,5 +1,5 @@
 //! Simple line icons, drawn on a 24 by 24 grid.
-use eframe::egui::{vec2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind};
+use eframe::egui::{vec2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use std::f32::consts::{PI, TAU};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -28,6 +28,20 @@ pub enum Icon {
     Loop,
     Split,
     Merge,
+}
+
+/// The app's own icon, the same as assets/icon/icon.svg.
+pub fn logo(p: &Painter, r: Rect) {
+    let (k, c) = (r.width() / 240.0, r.center());
+    let pink = Color32::from_rgb(0xf5, 0xbd, 0xe6);
+    p.rect_filled(r, 56.0 * k, Color32::from_rgb(0x24, 0x27, 0x3a));
+    let gap = 48f32.to_radians();
+    let ring: Vec<_> = (0..=48).map(|i| c + Vec2::angled(gap + (TAU - 2.0 * gap) * i as f32 / 48.0) * 66.0 * k).collect();
+    for end in [ring[0], ring[48]] {
+        p.circle_filled(end, 16.0 * k, pink);
+    }
+    p.add(Shape::line(ring, Stroke::new(32.0 * k, pink)));
+    p.circle_filled(c, 20.0 * k, Color32::from_rgb(0x8b, 0xd5, 0xca));
 }
 
 pub fn draw(p: &Painter, centre: Pos2, size: f32, icon: Icon, col: Color32) {
