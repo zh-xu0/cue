@@ -54,13 +54,13 @@ const MACCHIATO: Colours = Colours {
     accent: hex(0xf5bde6),      // pink
     accent_text: hex(0xf5bde6), // pink
     warn: hex(0xf5a97f),        // peach
-    picked: hex(0x584d65),      // mix: pink and base
+    picked: hex(0x433e54),      // mix: pink and base
 };
 const LATTE: Colours = Colours {
     back: hex(0xdfe2ea),        // mix: mantle and crust
     panel: hex(0xeff1f5),       // base
     card: hex(0xf8f9fb),        // mix: base and white
-    line: hex(0xd2d6df),        // mix: crust and surface0
+    line: hex(0xbcc0cc),        // surface1
     ink: hex(0xdce0e8),         // crust
     raised: hex(0xccd0da),      // surface0
     hover: hex(0xbcc0cc),       // surface1
@@ -68,9 +68,9 @@ const LATTE: Colours = Colours {
     text: hex(0x4c4f69),        // text
     muted: hex(0x5c5f77),       // subtext1
     accent: hex(0xea76cb),      // pink
-    accent_text: hex(0x8b5f90), // mix: pink and text
-    warn: hex(0x935743),        // mix: peach and text
-    picked: hex(0xeecce8),      // mix: pink and base
+    accent_text: hex(0x7a4a80), // mix: pink and text
+    warn: hex(0x824a3a),        // mix: peach and text
+    picked: hex(0xeed8ed),      // mix: pink and base
 };
 /// Text on top of the accent or a speaker's colour, in both themes.
 pub const ON_ACCENT: Color32 = MACCHIATO.ink;
@@ -125,7 +125,22 @@ pub fn warn() -> Color32 {
 /// A speaker's name. White or neon names would vanish on the light theme, so
 /// there the colour is shown beside the name instead.
 pub fn name_colour(c: [u8; 3]) -> Color32 {
-    if is_light() { text() } else { rgb(c) }
+    if is_light() {
+        return text();
+    }
+    // Deep colours, such as red, are lightened until they can be read.
+    let bright = |t: f32| rgb(c.map(|v| (v as f32 + (255.0 - v as f32) * t) as u8));
+    (0..=10).map(|i| bright(i as f32 / 10.0)).find(|b| contrast(*b, card_fill()) >= 4.5).unwrap_or(Color32::WHITE)
+}
+
+/// How well two colours stand apart, from 1 to 21. Small text needs 4.5.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let light = |c: Color32| {
+        let [r, g, b, _] = egui::Rgba::from(c).to_array();
+        0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+    };
+    let (a, b) = (light(a), light(b));
+    a.max(b) / a.min(b)
 }
 
 /// Edge for patches of speaker colour, so white shows up on the light theme.
@@ -208,6 +223,9 @@ pub fn theme(ctx: &egui::Context, light: bool) {
         s.spacing.item_spacing = vec2(8.0, 8.0);
         s.spacing.interact_size.y = 30.0;
         s.spacing.slider_rail_height = 5.0;
+        // Room for the scroll bar, so that it does not cover anything.
+        s.spacing.scroll.floating_allocated_width = 8.0;
+        s.visuals.disabled_alpha = 0.6;
         s.spacing.menu_margin = egui::Margin::same(8);
         s.text_styles = [
             (TextStyle::Small, FontId::proportional(11.0)),
@@ -246,14 +264,6 @@ fn splitter(root: &mut egui::Ui, name: &str, area: Rect, sideways: bool) -> (f32
     (if sideways { d.x } else { d.y }, r.double_clicked())
 }
 
-/// Sizes of the panels, once they have been dragged.
-#[derive(Default)]
-pub struct Sizes {
-    pub left: Option<f32>,
-    pub right: Option<f32>,
-    pub timeline: Option<f32>,
-}
-
 /// Where each panel goes.
 pub struct Places {
     pub left: Rect,
@@ -263,9 +273,11 @@ pub struct Places {
 }
 
 pub fn places(app: &App, all: Rect) -> Places {
-    let s = &app.sizes;
+    let s = &app.settings.sizes;
     let room = Rect::from_min_max(pos2(all.left() + GAP, all.top() + BAR), all.max - vec2(GAP, GAP));
-    let tall = s.timeline.unwrap_or(timeline::height(app)).clamp(130.0, (room.height() - 230.0).max(130.0));
+    // The video keeps some room, and so does the strip for tapping along.
+    let above = 230.0 + if app.tap.is_some() { panels::TAP - 30.0 } else { 0.0 };
+    let tall = s.timeline.unwrap_or(timeline::height(app)).clamp(130.0, (room.height() - above).max(130.0));
     let bottom = room.bottom() - tall - GAP;
     let wide = room.width() - 2.0 * GAP - 280.0;
     let left = s.left.unwrap_or(270.0).clamp(180.0, (wide - 270.0).max(180.0));
@@ -295,24 +307,24 @@ pub fn draw(app: &mut App, root: &mut egui::Ui) {
     let above = Rect::from_min_max(pos2(p.timeline.left(), p.timeline.top() - GAP), p.timeline.right_top());
     let (by, reset) = splitter(root, "split-timeline", above, false);
     if by != 0.0 {
-        app.sizes.timeline = Some(p.timeline.height() - by);
+        app.settings.sizes.timeline = Some(p.timeline.height() - by);
     }
     if reset {
-        app.sizes.timeline = None;
+        app.settings.sizes.timeline = None;
     }
     let (by, reset) = splitter(root, "split-left", gap(p.left, p.middle), true);
     if by != 0.0 {
-        app.sizes.left = Some(p.left.width() + by);
+        app.settings.sizes.left = Some(p.left.width() + by);
     }
     if reset {
-        app.sizes.left = None;
+        app.settings.sizes.left = None;
     }
     let (by, reset) = splitter(root, "split-right", gap(p.middle, p.right), true);
     if by != 0.0 {
-        app.sizes.right = Some(p.right.width() - by);
+        app.settings.sizes.right = Some(p.right.width() - by);
     }
     if reset {
-        app.sizes.right = None;
+        app.settings.sizes.right = None;
     }
 
     let p = places(app, all);
@@ -352,12 +364,30 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.add_space(4.0);
         note(ui, "or drop one here");
+        if !app.recent.is_empty() {
+            ui.add_space(26.0);
+            let mut open = None;
+            for p in &app.recent {
+                let name = p.file_name().unwrap_or_default().to_string_lossy();
+                let b = egui::Button::new(RichText::new(name).color(text())).frame(false).truncate();
+                let r = ui.scope(|ui| {
+                    ui.set_max_width(420.0);
+                    ui.add(b)
+                });
+                if r.inner.on_hover_text(p.to_string_lossy()).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    open = Some(p.clone());
+                }
+            }
+            if let Some(p) = open {
+                app.open_path(&p);
+            }
+        }
     });
     let corner = Rect::from_min_size(ui.max_rect().right_top() + vec2(-90.0, 12.0), vec2(78.0, 36.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(corner).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
         let (icon, tip) = theme_choice(app);
         if icon_button(ui, icon, tip).clicked() {
-            app.set_light(!app.light);
+            app.set_light(!app.settings.light);
         }
         if icon_button(ui, Icon::Heart, "Credits and licences").clicked() {
             app.dialog = Some(Dialog::Credits);
@@ -366,7 +396,7 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn theme_choice(app: &App) -> (Icon, &'static str) {
-    if app.light { (Icon::Moon, "Dark theme") } else { (Icon::Sun, "Light theme") }
+    if app.settings.light { (Icon::Moon, "Dark theme") } else { (Icon::Sun, "Light theme") }
 }
 
 fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
@@ -387,7 +417,8 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             let ready = free && app.doc.captions.iter().any(|c| c.span().is_some());
-            if ui.add_enabled(ready, primary("Export").min_size(vec2(92.0, 34.0))).clicked() {
+            let export = ui.add_enabled(ready, primary("Export").min_size(vec2(92.0, 34.0)));
+            if export.on_disabled_hover_text("Needs at least one caption with a time").clicked() {
                 app.stop();
                 app.job = None;
                 app.check_nvenc();
@@ -405,7 +436,11 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
                     app.dialog = Some(Dialog::Timing);
                 }
             });
-            ui.add(egui::Label::new(RichText::new(&app.message).color(muted())).truncate());
+            if let Some(e) = &app.unsaved {
+                let warning = egui::Label::new(bold("Not saved", 12.5).color(warn())).sense(Sense::hover());
+                ui.add(warning).on_hover_text(format!("CUE keeps trying. Is the drive full or unplugged?\n{e}"));
+            }
+            ui.add(egui::Label::new(RichText::new(app.message()).color(muted())).truncate());
         });
     });
 }
@@ -422,6 +457,9 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
             app.stop();
             app.dialog = Some(Dialog::Transcript);
         }
+        if menu_item(ui, Icon::Find, "Find and replace", !app.doc.captions.is_empty()) {
+            app.find.get_or_insert_default().focus = true;
+        }
         if menu_item(ui, Icon::Clock, "Timing", !app.doc.captions.is_empty()) {
             app.stop();
             app.dialog = Some(Dialog::Timing);
@@ -429,11 +467,32 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         let (icon, label) = theme_choice(app);
         if menu_item(ui, icon, label, true) {
-            app.set_light(!app.light);
+            app.set_light(!app.settings.light);
         }
         if menu_item(ui, Icon::Heart, "Credits", true) {
             app.stop();
             app.dialog = Some(Dialog::Credits);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_text_can_be_read() {
+        for c in [&MACCHIATO, &LATTE] {
+            for back in [c.back, c.panel, c.card, c.ink, c.picked] {
+                for text in [c.text, c.muted, c.accent_text, c.warn] {
+                    assert!(contrast(text, back) >= 4.5, "{text:?} on {back:?}: {}", contrast(text, back));
+                }
+            }
+            assert!(contrast(ON_ACCENT, c.accent) >= 4.5);
+        }
+        for c in crate::model::PALETTE {
+            assert!(contrast(name_colour(c), panel()) >= 4.5 && contrast(name_colour(c), ink()) >= 4.5);
+            assert!(contrast(on_colour(c), rgb(c)) >= 4.0, "{c:?}");
+        }
+    }
 }

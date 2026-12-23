@@ -1,12 +1,40 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
+use std::io::Write;
 
-fn main() -> eframe::Result {
+/// Tells the user what went wrong when there is no window to do it in.
+fn sorry(text: &str) {
+    eprintln!("{text}");
+    rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("CUE").set_description(text).show();
+}
+
+fn main() -> std::process::ExitCode {
+    let log = cue::tools::data_dir().join("crash.txt");
+    let _ = std::fs::create_dir_all(cue::tools::data_dir());
+    let (usual, file) = (std::panic::take_hook(), log.clone());
+    std::panic::set_hook(Box::new(move |p| {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
+            let _ = writeln!(f, "CUE {}: {p}\n{}\n", env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
+        }
+        usual(p);
+    }));
+    std::thread::spawn(cue::tools::clean_up);
+    match std::panic::catch_unwind(run) {
+        Ok(Ok(())) => return std::process::ExitCode::SUCCESS,
+        Ok(Err(e)) => sorry(&format!("CUE could not open its window: {e}\n\nUpdating the graphics driver usually helps.")),
+        Err(_) => sorry(&format!("CUE stopped because of a mistake in the program. Your captions were saved a moment ago.\n\nDetails: {}", log.display())),
+    }
+    std::process::ExitCode::FAILURE
+}
+
+fn run() -> eframe::Result {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/icon.png")).unwrap_or_default();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("CUE")
             .with_app_id("cue")
+            .with_icon(icon)
             .with_inner_size([1360.0, 860.0])
             .with_min_inner_size([960.0, 620.0])
             .with_drag_and_drop(true),

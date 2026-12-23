@@ -19,6 +19,9 @@ pub struct VideoInfo {
     /// Exact rate, such as `30000/1001`.
     pub fps_text: String,
     pub pix_fmt: String,
+    /// The brightness curve of an HDR video, which needs converting for
+    /// ordinary screens; none for all other videos.
+    pub hdr: Option<&'static str>,
     pub audio_codec: Option<String>,
 }
 
@@ -67,8 +70,21 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
         fps,
         fps_text,
         pix_fmt: s["pix_fmt"].as_str().unwrap_or("").into(),
+        hdr: ["smpte2084", "arib-std-b67"].into_iter().find(|t| s["color_transfer"] == *t),
         audio_codec: of("audio").and_then(|a| a["codec_name"].as_str()).map(String::from),
     })
+}
+
+impl VideoInfo {
+    /// ffmpeg filters that turn an HDR picture into an ordinary one.
+    pub fn flatten(&self) -> String {
+        self.hdr.map_or(String::new(), |curve| {
+            format!(
+                "zscale=tin={curve}:min=2020_ncl:pin=2020:t=linear:npl=100,format=gbrpf32le,zscale=p=709,\
+                 tonemap=hable:desat=0,zscale=t=709:m=709:r=limited,format=yuv420p,"
+            )
+        })
+    }
 }
 
 pub struct Frame {
@@ -146,11 +162,85 @@ pub fn grab(info: &VideoInfo, t: f64) -> Option<Frame> {
     let out = tools::command("ffmpeg")
         .args(["-v", "error", "-nostdin", "-ss", &format!("{t:.4}"), "-i"])
         .arg(&info.path)
-        .args(["-map", "0:v:0", "-frames:v", "1", "-vf", &format!("scale={w}:{h}:flags=bilinear"), "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
+        .args(["-map", "0:v:0", "-frames:v", "1", "-vf", &format!("scale={w}:{h}:flags=bilinear,{}null", info.flatten()), "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
         .stdin(Stdio::null())
         .output()
         .ok()?;
     (out.stdout.len() == w * h * 4).then_some(Frame { t, w, h, rgba: out.stdout })
+}
+
+/// How loud the sound is through the whole video, for drawing on the timeline.
+pub struct Wave {
+    peaks: Arc<Mutex<Vec<u8>>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Wave {
+    /// Peaks for each second.
+    pub const RATE: usize = 100;
+
+    /// Listens in the background. None if the video has no sound.
+    pub fn start(info: &VideoInfo, wake: impl Fn() + Send + 'static) -> Option<Wave> {
+        info.audio_codec.as_ref()?;
+        let w = Wave { peaks: Arc::default(), stop: Arc::default() };
+        let (peaks, stop, path) = (w.peaks.clone(), w.stop.clone(), info.path.clone());
+        std::thread::spawn(move || {
+            const HZ: usize = 8000;
+            let child = tools::command("ffmpeg")
+                .args(["-v", "error", "-nostdin", "-i"])
+                .arg(&path)
+                .args(["-map", "0:a:0", "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", &HZ.to_string(), "-f", "s16le", "-"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .stdout(Stdio::piped())
+                .spawn();
+            let Ok(mut child) = child.map(Kill) else { return };
+            tools::tie(&child.0);
+            let mut pipe = child.0.stdout.take().unwrap();
+            // One second at a time.
+            let mut buf = vec![0u8; HZ * 2];
+            for n in 0.. {
+                let mut len = 0;
+                while let Ok(k @ 1..) = pipe.read(&mut buf[len..]) {
+                    len += k;
+                }
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                let loud = |b: &[u8]| {
+                    let top = b.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs()).max().unwrap_or(0);
+                    (top >> 7).min(255) as u8
+                };
+                peaks.lock().unwrap().extend(buf[..len].chunks(HZ * 2 / Self::RATE).map(loud));
+                let done = len < buf.len();
+                if done || n % 30 == 0 {
+                    wake();
+                }
+                if done {
+                    return;
+                }
+            }
+        });
+        Some(w)
+    }
+
+    /// The loudest moment in each of `n` equal parts of a stretch of time, 0 to 1.
+    pub fn shape(&self, from: f64, to: f64, n: usize) -> Vec<f32> {
+        let peaks = self.peaks.lock().unwrap();
+        let at = |i: usize| (((from + (to - from) * i as f64 / n as f64) * Self::RATE as f64).max(0.0) as usize).min(peaks.len());
+        (0..n)
+            .map(|i| {
+                let (a, b) = (at(i), at(i + 1).max(at(i) + 1).min(peaks.len()));
+                peaks[a.min(b)..b].iter().max().map_or(0.0, |v| *v as f32 / 255.0)
+            })
+            .collect()
+    }
+}
+
+impl Drop for Wave {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 struct Audio {
@@ -160,6 +250,8 @@ struct Audio {
     played: Arc<AtomicU64>,
     rate: f64,
     started: Arc<AtomicBool>,
+    /// How often the sound card has asked for sound.
+    asked: Arc<AtomicU64>,
 }
 
 fn open_audio(info: &VideoInfo, from: f64, speed: f64, volume: f32) -> Option<Audio> {
@@ -176,6 +268,7 @@ fn open_audio(info: &VideoInfo, from: f64, speed: f64, volume: f32) -> Option<Au
         .stderr(Stdio::null())
         .stdout(Stdio::piped());
     let mut child = Kill(cmd.spawn().ok()?);
+    tools::tie(&child.0);
     let mut pipe = child.0.stdout.take()?;
     let (tx, rx) = sync_channel::<Vec<f32>>(16);
     std::thread::spawn(move || {
@@ -197,12 +290,14 @@ fn open_audio(info: &VideoInfo, from: f64, speed: f64, volume: f32) -> Option<Au
     });
     let played = Arc::new(AtomicU64::new(0));
     let started = Arc::new(AtomicBool::new(false));
-    let (p, s) = (played.clone(), started.clone());
+    let asked = Arc::new(AtomicU64::new(0));
+    let (p, s, a) = (played.clone(), started.clone(), asked.clone());
     let (mut cur, mut pos, mut ended) = (Vec::new(), 0usize, false);
     let stream = device
         .build_output_stream(
             config,
             move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                a.fetch_add(1, Ordering::Relaxed);
                 let mut count = 0;
                 for frame in out.chunks_mut(ch) {
                     if pos >= cur.len() && !ended {
@@ -246,7 +341,7 @@ fn open_audio(info: &VideoInfo, from: f64, speed: f64, volume: f32) -> Option<Au
         )
         .ok()?;
     stream.play().ok()?;
-    Some(Audio { _stream: stream, _child: child, played, rate: rate as f64, started })
+    Some(Audio { _stream: stream, _child: child, played, rate: rate as f64, started, asked })
 }
 
 /// One run of playback from a start time. Dropping it stops everything.
@@ -259,6 +354,8 @@ pub struct Player {
     opened: Instant,
     /// Smooths the audio clock, which advances one buffer at a time.
     last: (u64, Instant),
+    /// When the sound card last asked for sound.
+    alive: (u64, Instant),
     shown: f64,
     frames: Receiver<Frame>,
     pending: Option<Frame>,
@@ -272,11 +369,12 @@ impl Player {
         let mut cmd = tools::command("ffmpeg");
         cmd.args(["-v", "error", "-nostdin", "-ss", &format!("{from:.4}"), "-i"])
             .arg(&info.path)
-            .args(["-map", "0:v:0", "-vf", &format!("fps={fps},scale={w}:{h}:flags=bilinear"), "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
+            .args(["-map", "0:v:0", "-vf", &format!("fps={fps},scale={w}:{h}:flags=bilinear,{}null", info.flatten()), "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .stdout(Stdio::piped());
         let mut child = Kill(cmd.spawn().map_err(|e| format!("Could not start ffmpeg: {e}"))?);
+        tools::tie(&child.0);
         let mut pipe = child.0.stdout.take().unwrap();
         let (tx, frames) = sync_channel(6);
         std::thread::spawn(move || {
@@ -299,6 +397,7 @@ impl Player {
             clock: None,
             opened: now,
             last: (0, now),
+            alive: (0, now),
             shown: from,
             frames,
             pending: None,
@@ -312,6 +411,17 @@ impl Player {
         if let Some(a) = &self.audio {
             if !a.started.load(Ordering::Relaxed) && self.opened.elapsed().as_secs_f64() > 3.0 {
                 self.audio = None;
+            }
+        }
+        // Headphones that are pulled out stop asking. Go on without sound.
+        if let Some(a) = &self.audio {
+            let n = a.asked.load(Ordering::Relaxed);
+            if n != self.alive.0 {
+                self.alive = (n, Instant::now());
+            } else if n > 0 && self.alive.1.elapsed().as_secs_f64() > 1.0 {
+                self.audio = None;
+                self.from = self.shown;
+                self.clock = Some(Instant::now());
             }
         }
         let elapsed = match &self.audio {

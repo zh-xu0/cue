@@ -6,7 +6,7 @@ use eframe::egui::{self, pos2, vec2, Align2, FontId, PointerButton, Rect, Sense,
 
 /// Height of a row to start with, and the most it grows to.
 const ROW: f32 = 28.0;
-const TALL: f32 = 64.0;
+const TALL: f32 = 110.0;
 const RULER: f32 = 22.0;
 const NAMES: f32 = 84.0;
 /// Height of the scroll bar and the gap above it.
@@ -24,6 +24,10 @@ struct Drag {
     grip: Grip,
     from: (f64, f64),
     grab: f64,
+    /// Other captions that move along, and where they began.
+    rest: Vec<(u64, f64, f64)>,
+    /// Holding still is not dragging, however long it lasts.
+    moved: bool,
 }
 
 pub struct Timeline {
@@ -119,6 +123,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let x_of = |t: f64| track.left() + ((t - scroll) * pps as f64) as f32;
     let t_of = |x: f32| (scroll + ((x - track.left()) / pps) as f64).clamp(0.0, total);
 
+    wave(app, &ui.painter_at(track.intersect(Rect::everything_below(rect.top() + RULER))), scroll, span);
+
     // Ruler
     let step = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0]
         .into_iter()
@@ -158,6 +164,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     app.timeline.blocks.clear();
+    let chosen = app.chosen();
     for c in &app.doc.captions {
         let Some((a, b)) = c.span() else { continue };
         let y = top + row * c.speaker as f32;
@@ -167,7 +174,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         app.timeline.blocks.push((c.id, r));
         let col = rgb(app.doc.speakers[c.speaker].color);
-        let sel = app.selected == Some(c.id);
+        let sel = chosen.contains(&c.id);
         clip.rect_filled(r, 7.0, col.gamma_multiply(if sel { 1.0 } else { 0.72 }));
         clip.rect_stroke(r, 7.0, edge(), StrokeKind::Inside);
         if sel {
@@ -196,8 +203,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     let x = x_of(app.t);
-    clip.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(2.0, accent()));
-    clip.rect_filled(Rect::from_center_size(pos2(x, rect.top() + 5.0), vec2(10.0, 10.0)), 4.0, accent());
+    // Starts below the times, so that it does not cross them out.
+    clip.line_segment([pos2(x, top - 4.0), pos2(x, rect.bottom())], Stroke::new(2.0, accent()));
+    clip.rect_filled(Rect::from_center_size(pos2(x, top - 2.0), vec2(9.0, 9.0)), 3.0, accent());
 
     if app.tap.is_some() {
         return;
@@ -224,10 +232,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if pressed {
         app.timeline.drag = None;
         if let (Some((id, grip, from)), Some(m)) = (over, mouse) {
-            app.selected = Some(id);
+            let keys = ui.input(|i| i.modifiers);
+            // Pressing one of a group takes hold of all of it.
+            let together = chosen.len() > 1 && chosen.contains(&id) && !(keys.shift || keys.command);
             app.reveal = true;
-            app.timeline.drag = Some(Drag { id, grip, from, grab: t_of(m.x) });
+            if together || !app.choose(id, keys) {
+                app.selected = Some(id);
+                let rest = match grip {
+                    Grip::Body => app.chosen(),
+                    _ => Vec::new(),
+                };
+                let rest = rest.into_iter().filter(|r| *r != id).filter_map(|r| app.caption(r)?.span().map(|(a, b)| (r, a, b))).collect();
+                app.timeline.drag = Some(Drag { id, grip, from, grab: t_of(m.x), rest, moved: false });
+            }
         }
+    }
+    // A click without a drag chooses just that one.
+    if resp.clicked() && app.timeline.drag.as_ref().is_some_and(|d| !d.moved) {
+        app.group.clear();
     }
     if resp.double_clicked() {
         if let Some((id, ..)) = over {
@@ -235,11 +257,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     let at = ui.input(|i| i.pointer.interact_pos());
-    if let Some(d) = &app.timeline.drag {
-        if let (true, Some(m)) = (resp.dragged_by(PointerButton::Primary), at) {
-            let by = t_of(m.x) - d.grab;
-            let (id, grip, from) = (d.id, d.grip, d.from);
-            drag_block(app, id, grip, from, by, 7.0 / pps as f64, total);
+    let begun = ui.input(|i| i.pointer.press_origin());
+    if let Some(d) = &mut app.timeline.drag {
+        if let (true, Some(m), Some(o)) = (resp.dragged_by(PointerButton::Primary), at, begun) {
+            d.moved |= (m.x - o.x).abs() > 3.0;
+            if d.moved {
+                let by = t_of(m.x) - d.grab;
+                let d = app.timeline.drag.take().unwrap();
+                drag_block(app, &d, by, 7.0 / pps as f64, total);
+                app.timeline.drag = Some(d);
+            }
         }
     } else if (resp.dragged_by(PointerButton::Primary) || pressed) && at.is_some() {
         let t = t_of(at.unwrap().x);
@@ -314,10 +341,25 @@ fn scroll_bar(app: &mut App, ui: &egui::Ui, bar: &egui::Response, room: f64, tot
     }
 }
 
-fn drag_block(app: &mut App, id: u64, grip: Grip, from: (f64, f64), by: f64, reach: f64, total: f64) {
+/// The loudness of the sound, behind the captions.
+fn wave(app: &App, paint: &egui::Painter, scroll: f64, span: f64) {
+    let (Some(w), area) = (&app.wave, paint.clip_rect()) else { return };
+    let n = (area.width() / 2.0).max(1.0) as usize;
+    let mut mesh = egui::Mesh::default();
+    let col = muted().gamma_multiply(if is_light() { 0.38 } else { 0.28 });
+    for (i, v) in w.shape(scroll, scroll + span, n).into_iter().enumerate() {
+        let h = (v * (area.height() - 8.0)).max(1.0);
+        let at = pos2(area.left() + i as f32 * 2.0, area.center().y);
+        mesh.add_colored_rect(Rect::from_center_size(at, vec2(1.3, h)), col);
+    }
+    paint.add(mesh);
+}
+
+fn drag_block(app: &mut App, d: &Drag, by: f64, reach: f64, total: f64) {
+    let (id, from) = (d.id, d.from);
     // Edges stick to the playhead and to other captions' edges.
     let mut marks = vec![app.t, 0.0, total];
-    marks.extend(app.doc.captions.iter().filter(|c| c.id != id).filter_map(|c| c.span()).flat_map(|(a, b)| [a, b]));
+    marks.extend(app.doc.captions.iter().filter(|c| c.id != id && !d.rest.iter().any(|r| r.0 == c.id)).filter_map(|c| c.span()).flat_map(|(a, b)| [a, b]));
     let snap = |t: f64| {
         marks
             .iter()
@@ -327,12 +369,19 @@ fn drag_block(app: &mut App, id: u64, grip: Grip, from: (f64, f64), by: f64, rea
     };
     let (a, b) = from;
     const MIN: f64 = 0.05;
-    let (na, nb) = match grip {
+    let (na, nb) = match d.grip {
         Grip::Start => (snap(a + by).unwrap_or(a + by).clamp(0.0, (b - MIN).max(0.0)), b),
         Grip::End => (a, snap(b + by).unwrap_or(b + by).clamp(a + MIN, total.max(a + MIN))),
         Grip::Body => {
             let shift = snap(a + by).map(|s| s - a).or(snap(b + by).map(|s| s - b)).unwrap_or(by);
-            let shift = shift.clamp(-a, (total - b).max(-a));
+            let first = d.rest.iter().fold(a, |m, r| m.min(r.1));
+            let last = d.rest.iter().fold(b, |m, r| m.max(r.2));
+            let shift = shift.clamp(-first, (total - last).max(-first));
+            for &(id, a, b) in &d.rest {
+                if let Some(c) = app.caption_mut(id) {
+                    (c.start, c.end) = (Some(a + shift), Some(b + shift));
+                }
+            }
             (a + shift, b + shift)
         }
     };
@@ -388,7 +437,8 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
         ui.spacing_mut().slider_width = 80.0;
         ui.spacing_mut().interact_size.y = 24.0;
         ui.visuals_mut().selection.bg_fill = accent();
-        let v = ui.add(egui::Slider::new(&mut app.volume, 0.0..=1.0).show_value(false)).on_hover_text("Volume");
+        let v = ui.add(egui::Slider::new(&mut app.volume, 0.0..=1.0).show_value(false));
+        let v = super::named(v, "Volume").on_hover_text("Volume");
         if (v.drag_stopped() || (v.changed() && !v.dragged())) && app.player.is_some() {
             app.play();
         }

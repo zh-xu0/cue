@@ -86,6 +86,35 @@ pub fn text(font: &Font, lines: &[String], fs: f32, pad: f32) -> Mask {
     Mask { w, h, a }
 }
 
+/// Thickens the letters by `r` pixels on every side, with round corners.
+pub fn grow(m: &Mask, r: f32) -> Mask {
+    let n = r.ceil() as isize;
+    let mut a = m.a.clone();
+    for dy in -n..=n {
+        for dx in -n..=n {
+            // Pixels at the rim of the circle count in part.
+            let part = (r + 0.5 - ((dx * dx + dy * dy) as f32).sqrt()).clamp(0.0, 1.0);
+            if part == 0.0 {
+                continue;
+            }
+            let part = (part * 256.0) as u32;
+            for y in 0..m.h as isize {
+                let from = y - dy;
+                if from < 0 || from >= m.h as isize {
+                    continue;
+                }
+                let (x0, x1) = (dx.max(0) as usize, (m.w as isize + dx.min(0)).max(0) as usize);
+                let row = &mut a[y as usize * m.w..][..m.w];
+                let src = &m.a[from as usize * m.w..][..m.w];
+                for x in x0..x1 {
+                    row[x] = row[x].max((src[(x as isize - dx) as usize] as u32 * part >> 8) as u8);
+                }
+            }
+        }
+    }
+    Mask { w: m.w, h: m.h, a }
+}
+
 pub fn blur(m: &Mask, sigma: f32) -> Mask {
     if sigma < 0.2 {
         return Mask { w: m.w, h: m.h, a: m.a.clone() };

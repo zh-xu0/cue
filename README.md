@@ -4,7 +4,7 @@ A small desktop app that adds colour-coded, animated captions to videos. Give it
 
 ## Download
 
-**Windows:** [download CUE-windows.zip](https://github.com/zh-xu0/cue/releases/latest/download/CUE-windows.zip), extract it and open `CUE.exe`. Nothing needs installing. Windows may warn that it does not know the app: choose **More info**, then **Run anyway**.
+**Windows:** [download CUE-windows.zip](https://github.com/zh-xu0/cue/releases/latest/download/CUE-windows.zip), extract it and open `CUE.exe`. It needs Windows 10 or 11, and nothing else has to be installed. Windows may warn that it does not know the app: choose **More info**, then **Run anyway**.
 
 **Linux:** [run it from the source](#run-it-on-linux).
 
@@ -15,11 +15,14 @@ Older versions and what changed are on the [releases page](https://github.com/zh
 - Reads a simple transcript format, SRT or VTT, and reports lines it cannot read by number.
 - Can write the captions itself: Whisper detects the language and listens on your own computer. It cannot tell voices apart, so you press 1, 2, 3 to say who said each line.
 - Includes an AI prompt that turns a rough transcript into the right format.
-- Gives each person a colour and remembers it by name for the next video.
+- Gives each person a colour, and remembers your friends, your style and your recent videos.
+- Can outline the letters, and shows what phone apps cover when you move a caption on a vertical video.
 - Can put a box behind the captions, in any colour, see-through or solid, with square or round corners.
 - Stacks captions when people talk over each other.
 - Fills in missing times: hold Space while each line is spoken, or let Whisper match the words on your own computer.
-- Lets you fix the words: double-click a caption and type.
+- Lets you fix the words: double-click a caption and type, split or join captions, or find and replace.
+- Shows the sound on the timeline, and can repeat one caption while you adjust it.
+- Moves, deletes or hands over several captions at once.
 - Lets you drag captions on the video and on a timeline, for one caption, one person or everyone.
 - Exports a finished MP4, or a transparent ProRes 4444 `.mov` to lay over an edit in DaVinci Resolve.
 - Has a dark and a light theme.
@@ -51,7 +54,7 @@ The first run also fetches `whisper-cli` for automatic timing if it is not insta
 On Arch Linux, set up the tools once. `rustup` replaces the `rust` package.
 
 ```
-sudo pacman -S rustup mingw-w64-gcc unzip libarchive
+sudo pacman -S rustup mingw-w64-gcc cmake unzip libarchive
 rustup default stable
 rustup target add x86_64-pc-windows-gnu
 ```
@@ -62,7 +65,7 @@ Then:
 ./package-windows.sh
 ```
 
-This makes `dist/CUE-windows.zip`. Unzip it on the Windows computer and open `CUE.exe`; nothing needs installing.
+The first time, this also builds `whisper-cli`, which takes a few minutes. It makes `dist/CUE-windows.zip`. Unzip it on the Windows computer and open `CUE.exe`; nothing needs installing.
 
 ## Make a release
 
@@ -86,7 +89,8 @@ The tests render real clips with ffmpeg and check that the preview and the expor
 | `src/layout.rs` | caption size, wrapping, stacking and animation, for both preview and export |
 | `src/ass.rs`, `src/export.rs` | the final render, through ffmpeg and libass |
 | `src/raster.rs`, `src/ui/preview.rs` | the live preview |
-| `src/timing.rs` | tap-to-time and Whisper matching |
+| `src/timing/` | tapping along, the speech models, running Whisper and matching its words |
+| `src/settings.rs` | what CUE remembers between videos |
 | `src/media.rs` | video details and playback |
 
 ## Licence

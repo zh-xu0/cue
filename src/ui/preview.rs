@@ -1,7 +1,7 @@
 //! The video with live captions that can be dragged.
 use super::{rgb, accent};
 use crate::app::{App, Scope};
-use crate::layout::{place, pop_scale, Placed};
+use crate::layout::{pop_scale, Placed};
 use crate::raster::{self, Mask};
 use eframe::egui::{self, pos2, vec2, Color32, Rect, Sense, Stroke, StrokeKind, TextureHandle};
 
@@ -11,10 +11,12 @@ pub struct MaskKey {
     /// Quarter pixels.
     size: u32,
     blur: u32,
+    outline: u32,
 }
 
 pub struct Masks {
     text: TextureHandle,
+    outline: Option<TextureHandle>,
     shadow: TextureHandle,
     size: egui::Vec2,
     used: u64,
@@ -35,18 +37,22 @@ fn upload(ctx: &egui::Context, m: &Mask) -> TextureHandle {
 fn masks<'a>(app: &'a mut App, p: &Placed, px: f32) -> &'a Masks {
     let fs = p.fs * px;
     let sigma = app.doc.style.shadow_blur * fs;
-    let key = MaskKey { lines: p.lines.clone(), size: (fs * 4.0) as u32, blur: (sigma * 8.0) as u32 };
+    let st = &app.doc.style;
+    let border = if st.outline { st.outline_width * fs } else { 0.0 };
+    let key = MaskKey { lines: p.lines.clone(), size: (fs * 4.0) as u32, blur: (sigma * 8.0) as u32, outline: (border * 8.0) as u32 };
     let now = app.ctx.cumulative_pass_nr();
     if app.masks.len() > 64 {
         app.masks.retain(|_, m| m.used + 2 >= now);
     }
     let (ctx, font) = (&app.ctx, &app.font);
     let m = app.masks.entry(key).or_insert_with(|| {
-        let text = raster::text(font, &p.lines, fs, sigma * 3.0 + 2.0);
-        let shadow = raster::blur(&text, sigma);
+        let text = raster::text(font, &p.lines, fs, sigma * 3.0 + border + 2.0);
+        let thick = (border > 0.0).then(|| raster::grow(&text, border));
+        let shadow = raster::blur(thick.as_ref().unwrap_or(&text), sigma);
         Masks {
             size: vec2(text.w as f32, text.h as f32),
             text: upload(ctx, &text),
+            outline: thick.map(|t| upload(ctx, &t)),
             shadow: upload(ctx, &shadow),
             used: now,
         }
@@ -70,9 +76,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
 
     let ppp = ui.ctx().pixels_per_point();
     let st = app.doc.style.clone();
-    let mut now: Vec<Placed> = place(&app.doc, &app.font, info.width, info.height);
     let t = app.t;
-    now.retain(|p| p.start <= t && t < p.end);
+    let now: Vec<Placed> = app.layout().iter().filter(|p| p.start <= t && t < p.end).cloned().collect();
     let to_screen = |x: f32, y: f32| view.min + vec2(x, y) * k;
     // Boxes sit beneath everything else.
     for p in &now {
@@ -99,7 +104,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
             } else {
                 (&m.text, rgb(p.color))
             };
-            paint.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            if let (false, Some(o)) = (shadow, &m.outline) {
+                paint.image(o.id(), r, whole, rgb(st.outline_color));
+            }
+            paint.image(tex.id(), r, whole, tint);
         }
     }
     if !enabled || app.tap.is_some() {
@@ -113,7 +122,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     };
     let id_of = |p: &Placed| app.doc.captions[p.index].id;
     let hover = resp.hover_pos().and_then(|m| now.iter().rev().find(|p| area(p).contains(m)));
-    if let Some(p) = now.iter().find(|p| Some(id_of(p)) == app.selected) {
+    let chosen = app.chosen();
+    for p in now.iter().filter(|p| chosen.contains(&id_of(p))) {
         paint.rect_stroke(area(p), 3.0, Stroke::new(1.5, accent()), StrokeKind::Outside);
     }
     if let Some(p) = hover {
@@ -127,7 +137,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     if resp.clicked() {
         match hover.map(id_of) {
             Some(id) => {
-                app.selected = Some(id);
+                if !app.choose(id, ui.input(|i| i.modifiers)) {
+                    app.selected = Some(id);
+                }
                 app.reveal = true;
             }
             None => app.selected = None,
@@ -142,12 +154,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         let hit = origin.and_then(|m| now.iter().rev().find(|p| area(p).contains(m)).map(|p| (m, p)));
         if let Some((grab, p)) = hit {
             app.stop();
+            app.group.clear();
             let c = &app.doc.captions[p.index];
             let from = match app.scope {
                 Scope::Caption => [p.x / vw, p.y / vh],
                 _ if c.pos.is_some() => [p.x / vw, (p.y + (p.height() - p.fs) / 2.0) / vh],
-                Scope::Speaker => app.doc.speakers[c.speaker].pos.unwrap_or(st.pos),
-                Scope::All => app.doc.speakers[c.speaker].pos.unwrap_or(st.pos),
+                Scope::Speaker | Scope::All => app.doc.speakers[c.speaker].pos.unwrap_or(st.pos),
             };
             let id = c.id;
             app.selected = Some(id);
@@ -164,6 +176,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
             let line = [pos2(view.center().x, view.top()), pos2(view.center().x, view.bottom())];
             paint.line_segment(line, Stroke::new(1.0, accent()));
         }
+        if vh > vw {
+            phone_guide(&paint, view);
+        }
         let (id, scope) = (d.id, app.scope);
         if by.length() > 0.0 {
             set_position(app, id, scope, [x, y]);
@@ -173,6 +188,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     if !ui.input(|i| i.pointer.any_down()) {
         app.drag = None;
     }
+}
+
+/// Shades what TikTok, Shorts and Reels cover with their own buttons and text.
+fn phone_guide(paint: &egui::Painter, view: Rect) {
+    let at = |x: f32, y: f32| view.min + vec2(view.width() * x, view.height() * y);
+    let free = Rect::from_min_max(at(0.05, 0.115), at(0.87, 0.78));
+    let shade = Color32::from_black_alpha(110);
+    for r in [
+        Rect::from_min_max(view.min, pos2(view.right(), free.top())),
+        Rect::from_min_max(pos2(view.left(), free.bottom()), view.max),
+        Rect::from_min_max(pos2(view.left(), free.top()), free.left_bottom()),
+        Rect::from_min_max(free.right_top(), pos2(view.right(), free.bottom())),
+    ] {
+        paint.rect_filled(r, 0.0, shade);
+    }
+    paint.rect_stroke(free, 0.0, Stroke::new(1.0, Color32::from_white_alpha(90)), StrokeKind::Inside);
+    let font = egui::FontId::proportional(11.5);
+    paint.text(at(0.5, 0.89), egui::Align2::CENTER_CENTER, "Phone apps cover this", font, Color32::from_white_alpha(200));
 }
 
 /// Moves a caption, its speaker, or everyone, clearing any narrower setting

@@ -1,0 +1,236 @@
+//! Matches heard words to the lines of the transcript.
+use super::{spaceless, Word};
+use crate::model::Doc;
+
+/// Lowercase letters with stretched ones squeezed, so "ohhh" equals "Oh,".
+fn normal(w: &str) -> String {
+    let mut out: Vec<char> = w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    out.dedup_by(|a, b| a == b && !a.is_ascii_digit());
+    let out: String = out.into_iter().collect();
+    if out == "ok" { "okay".into() } else { out }
+}
+
+/// The longest run of matches with no long silence inside it. A word matched
+/// far from the rest is a chance hit, not part of the phrase.
+fn cluster(hits: Vec<(usize, &Word)>) -> Vec<(usize, &Word)> {
+    let mut best: Vec<(usize, &Word)> = Vec::new();
+    let mut cur: Vec<(usize, &Word)> = Vec::new();
+    for h in hits {
+        if cur.last().is_some_and(|l| h.1.start - l.1.end > 0.9 + (h.0 - l.0 - 1) as f64 * 0.4) {
+            if cur.len() > best.len() {
+                best = std::mem::take(&mut cur);
+            }
+            cur.clear();
+        }
+        cur.push(h);
+    }
+    if cur.len() >= best.len() { cur } else { best }
+}
+
+fn similarity(a: &str, b: &str) -> f32 {
+    if a == b {
+        return 1.0;
+    }
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let longest = a.len().max(b.len());
+    if longest == 0 || a.len().abs_diff(b.len()) * 2 > longest {
+        return 0.0;
+    }
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut diag = row[0];
+        row[0] = i;
+        for j in 1..=b.len() {
+            let cost = diag + (a[i - 1] != b[j - 1]) as usize;
+            diag = row[j];
+            row[j] = cost.min(row[j] + 1).min(row[j - 1] + 1);
+        }
+    }
+    1.0 - row[b.len()] as f32 / longest as f32
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Outcome {
+    pub timed: usize,
+    pub unsure: usize,
+}
+
+/// The words of a caption. Scripts without spaces are cut into characters, as
+/// Whisper hears them that way too.
+fn words_of(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        let mut cur = String::new();
+        for c in word.chars() {
+            if spaceless(c) && !super::attached(c) {
+                out.push(std::mem::take(&mut cur));
+            }
+            cur.push(c);
+        }
+        out.push(cur);
+    }
+    out.iter().map(|w| normal(w)).filter(|w| !w.is_empty()).collect()
+}
+
+/// Gives equal words the same number, and lists the different ones.
+fn number<'a>(words: impl Iterator<Item = &'a str>) -> (Vec<usize>, Vec<&'a str>) {
+    let mut known = std::collections::HashMap::new();
+    let mut list = Vec::new();
+    let ids = words
+        .map(|w| {
+            *known.entry(w).or_insert_with(|| {
+                list.push(w);
+                list.len() - 1
+            })
+        })
+        .collect();
+    (ids, list)
+}
+
+/// Matches heard words to the transcript in order and times the captions.
+/// Lines that do not match well are flagged and left without a time.
+pub fn align(doc: &mut Doc, heard: &[Word], replace: bool) -> Outcome {
+    let mut words: Vec<(usize, String)> = Vec::new();
+    for (i, c) in doc.captions.iter().enumerate() {
+        words.extend(words_of(&c.text).into_iter().map(|w| (i, w)));
+    }
+    let ears: Vec<(String, &Word)> =
+        heard.iter().map(|w| (normal(&w.text), w)).filter(|(n, _)| !n.is_empty()).collect();
+    let (n, m) = (words.len(), ears.len());
+    // People repeat themselves, so each pair of different words is compared once.
+    let (mine, my_words) = number(words.iter().map(|w| w.1.as_str()));
+    let (theirs, their_words) = number(ears.iter().map(|e| e.0.as_str()));
+    let alike: Vec<f32> = my_words.iter().flat_map(|a| their_words.iter().map(|b| similarity(a, b))).collect();
+    // Global alignment: keep pairs in order while maximising total similarity.
+    const GAP: f32 = -0.3;
+    let mut prev: Vec<f32> = (0..=m).map(|j| j as f32 * GAP).collect();
+    let mut from = vec![0u8; (n + 1) * (m + 1)]; // 0 pair, 1 skip transcript, 2 skip heard
+    from[1..=m].fill(2);
+    let mut sims = vec![0u8; (n + 1) * (m + 1)];
+    for i in 1..=n {
+        let mut cur = vec![i as f32 * GAP; m + 1];
+        from[i * (m + 1)] = 1;
+        for j in 1..=m {
+            let s = alike[mine[i - 1] * their_words.len() + theirs[j - 1]];
+            let k = i * (m + 1) + j;
+            sims[k] = (s * 100.0) as u8;
+            let pair = prev[j - 1] + if s >= 0.6 { s * 2.0 } else { -0.8 };
+            let (up, left) = (prev[j] + GAP, cur[j - 1] + GAP);
+            // On a tie, skip the later sound, so a repeated phrase uses its first take.
+            (cur[j], from[k]) = if left >= pair && left >= up {
+                (left, 2)
+            } else if pair >= up {
+                (pair, 0)
+            } else {
+                (up, 1)
+            };
+        }
+        prev = cur;
+    }
+    let mut matched: Vec<Option<usize>> = vec![None; n];
+    let (mut i, mut j) = (n, m);
+    while i > 0 || j > 0 {
+        let k = i * (m + 1) + j;
+        match from[k] {
+            0 => {
+                if sims[k] >= 60 {
+                    matched[i - 1] = Some(j - 1);
+                }
+                i -= 1;
+                j -= 1;
+            }
+            1 => i -= 1,
+            _ => j -= 1,
+        }
+    }
+    let mut out = Outcome::default();
+    for ci in 0..doc.captions.len() {
+        let c = &mut doc.captions[ci];
+        if c.span().is_some() && !replace {
+            continue;
+        }
+        let mine: Vec<Option<usize>> =
+            words.iter().zip(&matched).filter(|((k, _), _)| *k == ci).map(|(_, m)| *m).collect();
+        let hits: Vec<(usize, &Word)> =
+            cluster(mine.iter().enumerate().filter_map(|(p, m)| m.map(|m| (p, ears[m].1))).collect());
+        let ok = !hits.is_empty() && hits.len() * 2 >= mine.len();
+        if !ok {
+            c.check = true;
+            if replace {
+                (c.start, c.end) = (None, None);
+            }
+            out.unsure += 1;
+            continue;
+        }
+        let (first, last) = (hits[0], hits[hits.len() - 1]);
+        let start = (first.1.start - first.0 as f64 * 0.25).max(0.0);
+        let end = last.1.end + (mine.len() - 1 - last.0) as f64 * 0.25;
+        c.start = Some(start);
+        c.end = Some(end.max(start + 0.3));
+        c.check = false;
+        out.timed += 1;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::timing::testing::{doc, heard};
+
+    #[test]
+    fn matches_in_order_despite_mishearing() {
+        let mut d = doc("A: guys we haven't-\nB: no such thing\nA: we need money");
+        let o = align(&mut d, &heard("Guys, we havent um no such things we need money."), false);
+        assert_eq!(o, Outcome { timed: 3, unsure: 0 });
+        assert_eq!(d.captions[0].start, Some(0.0));
+        assert_eq!(d.captions[1].start, Some(2.0));
+        assert_eq!(d.captions[2].span(), Some((3.5, 4.9)));
+    }
+
+    #[test]
+    fn stretched_words_match_and_stray_hits_are_ignored() {
+        let w = |t: &str, s: f64| Word { text: t.into(), joined: false, start: s, end: s + 0.3 };
+        let mut d = doc("A: yo go sell that\nB: ohhh okay");
+        let ears = [w("Yo!", 1.0), w("gonna", 5.0), w("sell", 5.3), w("that.", 5.6), w("Oh,", 8.0), w("OK.", 8.3)];
+        assert_eq!(align(&mut d, &ears, false).timed, 2);
+        assert!((d.captions[0].start.unwrap() - 4.8).abs() < 1e-9);
+        assert_eq!(d.captions[1].start, Some(8.0));
+    }
+
+    #[test]
+    fn unmatched_lines_are_flagged_not_guessed() {
+        let mut d = doc("A: hello there\nB: zebra quantum pickle\nA: goodbye now");
+        let o = align(&mut d, &heard("hello there goodbye now"), false);
+        assert_eq!(o, Outcome { timed: 2, unsure: 1 });
+        assert!(d.captions[1].check && d.captions[1].start.is_none());
+    }
+
+    #[test]
+    fn existing_times_are_kept_and_silence_is_safe() {
+        let mut d = doc("[00:09.00 - 00:10.00] A: hello there\nA: hi");
+        align(&mut d, &heard("hello there"), false);
+        assert_eq!(d.captions[0].span(), Some((9.0, 10.0)));
+        assert_eq!(align(&mut d, &[], false).timed, 0);
+        assert_eq!(align(&mut Doc::default(), &heard("a b"), true), Outcome::default());
+    }
+
+    #[test]
+    fn captions_without_spaces_are_matched() {
+        let w = |t: &str, s: f64| Word { text: t.into(), joined: true, start: s, end: s + 0.2 };
+        let mut d = doc("A: 你好世界\nA: 再见");
+        let ears = [w("你", 1.0), w("好", 1.2), w("世", 1.4), w("界", 1.6), w("再", 4.0), w("见", 4.2)];
+        assert_eq!(align(&mut d, &ears, false), Outcome { timed: 2, unsure: 0 });
+        assert_eq!(d.captions[1].start, Some(4.0));
+    }
+
+    #[test]
+    fn an_hour_of_speech_is_matched_quickly() {
+        let all: Vec<String> = (0..6000).map(|i| format!("w{}x{}", i * 7 % 900, i % 13)).collect();
+        let text: Vec<String> = all.chunks(6).map(|c| format!("A: {}", c.join(" "))).collect();
+        let mut d = doc(&text.join("\n"));
+        let clock = std::time::Instant::now();
+        assert_eq!(align(&mut d, &heard(&all.join(" ")), false).unsure, 0);
+        assert!(clock.elapsed().as_secs() < 20, "took {:?}", clock.elapsed());
+    }
+}

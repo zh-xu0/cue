@@ -83,7 +83,16 @@ fn take_time(s: &str) -> (Option<(f64, Option<f64>)>, &str) {
 }
 
 fn split_speaker(s: &str) -> Option<(&str, &str)> {
-    let (name, text) = s.split_once(':')?;
+    // The colon of a time such as 10:30 does not follow a name.
+    let clock = |i: usize| {
+        let (before, after) = (s[..i].bytes().last(), s[i + 1..].as_bytes());
+        before.is_some_and(|b| b.is_ascii_digit())
+            && after.len() >= 2
+            && after[..2].iter().all(u8::is_ascii_digit)
+            && !after.get(2).is_some_and(u8::is_ascii_alphanumeric)
+    };
+    let at = s.match_indices(':').map(|m| m.0).find(|&i| !clock(i))?;
+    let (name, text) = (&s[..at], &s[at + 1..]);
     let name = name.trim().trim_matches('*').trim();
     let ok = !name.is_empty() && name.chars().count() <= 32 && name.split_whitespace().count() <= 4;
     ok.then(|| (name, text.trim().trim_start_matches("**").trim()))
@@ -93,8 +102,11 @@ pub fn parse(input: &str) -> Parsed {
     let input = input.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let is_srt = input.lines().any(|l| {
         l.split_once("-->").is_some_and(|(a, b)| {
+            // After the times there may be settings such as "align:start", but no words.
+            let mut rest = b.split_whitespace();
             parse_time(a).is_some()
-                && b.split_whitespace().next().is_some_and(|b| parse_time(b).is_some())
+                && rest.next().is_some_and(|b| parse_time(b).is_some())
+                && rest.all(|w| w.split_once(':').is_some_and(|(k, v)| !k.is_empty() && !v.is_empty()))
         })
     });
     let mut out = if is_srt { parse_srt(&input) } else { parse_plain(&input) };
@@ -282,6 +294,7 @@ mod tests {
             "(00:13.5 – 00:14.4) **Kai:** hi: you",
             "00:13.5 - 00:14.4 Kai: hi: you",
             "Kai [00:13.5 - 00:14.4]: hi: you",
+            "00:13.5 --> 00:14.4 Kai: hi: you",
             "[13.5 - 14.4] Kai: hi: you",
         ] {
             let l = one(s);
@@ -296,6 +309,10 @@ mod tests {
         let l = one("Zach: 30K!!! at 12:30");
         assert_eq!((l.text.as_str(), l.start), ("30K!!! at 12:30", None));
         assert_eq!(one("2Pac: hey").speaker, "2Pac");
+        assert_eq!(one("Player 1: hey").speaker, "Player 1");
+        assert_eq!(one("Player 1:30K!").text, "30K!");
+        let p = parse("meet me at 10:30 ok");
+        assert_eq!((p.lines[0].speaker.as_str(), p.lines[0].text.as_str()), (UNKNOWN, "meet me at 10:30 ok"));
         assert_eq!(one("Kai: [laughs] ok").text, "[laughs] ok");
     }
 

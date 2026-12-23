@@ -1,0 +1,125 @@
+//! What CUE remembers between videos: friends, looks, panel sizes, the theme.
+use crate::model::Style;
+use crate::tools;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Friend {
+    pub name: String,
+    pub color: [u8; 3],
+}
+
+/// Sizes of the panels, once they have been dragged.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sizes {
+    pub left: Option<f32>,
+    pub right: Option<f32>,
+    pub timeline: Option<f32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub light: bool,
+    /// Newest first.
+    pub friends: Vec<Friend>,
+    pub recent: Vec<PathBuf>,
+    /// The look last used for landscape and for vertical videos.
+    pub wide: Option<Style>,
+    pub tall: Option<Style>,
+    pub sizes: Sizes,
+}
+
+const FRIENDS: usize = 60;
+const RECENT: usize = 5;
+
+/// Names that were made up because nobody typed one.
+pub fn made_up(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    name.is_empty()
+        || name == crate::transcript::UNKNOWN.to_lowercase()
+        || name.strip_prefix("speaker").is_some_and(|n| n.trim().bytes().all(|b| b.is_ascii_digit()))
+}
+
+impl Settings {
+    pub fn file() -> PathBuf {
+        tools::data_dir().join("settings.json")
+    }
+
+    pub fn load(file: &Path) -> Settings {
+        if let Some(mut s) = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Settings>(&b).ok()) {
+            s.wide.iter_mut().chain(&mut s.tall).for_each(Style::sanitize);
+            return s;
+        }
+        // CUE 0.1.0 kept the theme and the colours in files of their own.
+        let old = |name: &str| std::fs::read(file.with_file_name(name)).ok();
+        let colours: std::collections::BTreeMap<String, [u8; 3]> =
+            old("colours.json").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Settings {
+            light: old("theme.txt").is_some_and(|t| t.trim_ascii() == b"light"),
+            friends: colours.into_iter().filter(|c| !made_up(&c.0)).map(|(name, color)| Friend { name, color }).collect(),
+            ..Default::default()
+        }
+    }
+
+    pub fn save(&self, file: &Path) {
+        // Losing these is a small thing, so a failure is not reported.
+        let _ = std::fs::create_dir_all(file.parent().unwrap_or(file));
+        let new = file.with_extension("tmp");
+        if std::fs::write(&new, serde_json::to_vec_pretty(self).unwrap_or_default()).is_ok() {
+            let _ = std::fs::rename(&new, file);
+        }
+    }
+
+    pub fn colour_of(&self, name: &str) -> Option<[u8; 3]> {
+        let name = name.trim().to_lowercase();
+        self.friends.iter().find(|f| f.name.to_lowercase() == name).map(|f| f.color)
+    }
+
+    pub fn remember_friend(&mut self, name: &str, color: [u8; 3]) {
+        let name = name.trim();
+        if made_up(name) || self.friends.iter().any(|f| f.name == name && f.color == color) {
+            return;
+        }
+        self.friends.retain(|f| f.name.to_lowercase() != name.to_lowercase());
+        self.friends.insert(0, Friend { name: name.into(), color });
+        self.friends.truncate(FRIENDS);
+    }
+
+    pub fn remember_video(&mut self, path: &Path) {
+        self.recent.retain(|p| p != path);
+        self.recent.insert(0, path.into());
+        self.recent.truncate(RECENT);
+    }
+
+    pub fn style(&mut self, w: u32, h: u32) -> &mut Option<Style> {
+        if h > w { &mut self.tall } else { &mut self.wide }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn friends_and_old_files() {
+        let dir = tools::TempDir::new().unwrap();
+        let file = dir.path().join("settings.json");
+        std::fs::write(dir.path().join("theme.txt"), "light").unwrap();
+        std::fs::write(dir.path().join("colours.json"), r#"{"kai":[1,2,3],"speaker 1":[9,9,9]}"#).unwrap();
+        let mut s = Settings::load(&file);
+        assert!(s.light && s.friends.len() == 1 && s.colour_of(" KAI") == Some([1, 2, 3]));
+        s.remember_friend("Kai", [4, 5, 6]);
+        s.remember_friend("Speaker 12", [4, 5, 6]);
+        s.remember_friend("Zach", [7, 8, 9]);
+        assert_eq!(s.friends.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Zach", "Kai"]);
+        for i in 0..9 {
+            s.remember_video(Path::new(&format!("{}.mp4", i % 7)));
+        }
+        assert_eq!((s.recent.len(), s.recent[0].to_str()), (RECENT, Some("1.mp4")));
+        s.save(&file);
+        assert_eq!(Settings::load(&file), s);
+    }
+}

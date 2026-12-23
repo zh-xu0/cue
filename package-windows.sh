@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds dist/CUE-windows.zip: the app plus the helper programs it needs.
-# Needs: rustup target add x86_64-pc-windows-gnu, mingw-w64-gcc, curl, unzip, bsdtar.
+# Needs: rustup target add x86_64-pc-windows-gnu, mingw-w64-gcc, cmake, curl, unzip, bsdtar.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 target=x86_64-pc-windows-gnu
@@ -13,32 +13,65 @@ sep=$'\x1f'
 flags="--remap-path-prefix=$PWD=/cue"
 flags+="$sep--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 flags+="$sep--remap-path-prefix=${CARGO_TARGET_DIR:-$PWD/target}=/target"
-CARGO_ENCODED_RUSTFLAGS="$flags" cargo build --release --target "$target" --bin cue
+CARGO_ENCODED_RUSTFLAGS="$flags" cargo build --locked --release --target "$target" --bin cue
 exe="${CARGO_TARGET_DIR:-target}/$target/release/cue.exe"
 
-whisper="$cache/whisper-b5907.zip"
-[ -f "$whisper" ] || curl -fL --progress-bar -o "$whisper" \
-    https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip
-echo "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b  $whisper" | sha256sum -c --quiet
+# fetch FILE URL SHA256: downloads a file once and checks it every time.
+fetch() {
+    if [ ! -f "$1" ]; then
+        curl -fL --progress-bar -o "$1.part" "$2"
+        mv "$1.part" "$1"
+    fi
+    if ! echo "$3  $1" | sha256sum -c --quiet; then
+        echo "$1 is not the expected file. Delete it and try again." >&2
+        exit 1
+    fi
+}
 
-# The shared build keeps ffmpeg and ffprobe from each carrying their own copy.
-name=ffmpeg-n9.1-latest-win64-gpl-shared-9.1
-base=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest
-if [ ! -f "$cache/$name.zip" ]; then
-    curl -fL -sS -o "$cache/sums" "$base/checksums.sha256"
-    curl -fL --progress-bar -o "$cache/$name.part" "$base/$name.zip"
-    want="$(awk -v n="$name.zip" '$2 == n || $2 == "*" n { print $1 }' "$cache/sums")"
-    echo "$want  $cache/$name.part" | sha256sum -c --quiet
-    mv "$cache/$name.part" "$cache/$name.zip"
+# whisper-cli is built here, because the ready-made one only runs where the
+# Microsoft Visual C++ runtime happens to be installed.
+fetch "$cache/whisper-b5907.tar.gz" \
+    https://github.com/ggml-org/whisper.cpp/archive/refs/tags/b5907.tar.gz \
+    6896da37782405144d9c26160d51bac9eca265dfe6b15c744b25342aa46fd56b
+speech="$cache/whisper-b5907"
+if [ ! -f "$speech/done" ]; then
+    # Built outside this folder, whose name may have spaces that make cannot take.
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    mkdir "$work/src"
+    tar xzf "$cache/whisper-b5907.tar.gz" -C "$work/src" --strip-components=1
+    # Windows does not line up the stack for AVX, hence the flag for the assembler.
+    # The compiler's own libraries go inside each file, and stay private to it.
+    flags="-Wa,-muse-unaligned-vector-move -ffile-prefix-map=$work/src=whisper.cpp"
+    own="-static -s -Wl,--exclude-libs,libgcc.a:libgcc_eh.a:libstdc++.a:libwinpthread.a:libpthread.a:libmingwex.a:libmingw32.a"
+    cmake -G "Unix Makefiles" -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=AMD64 \
+        -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ \
+        -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" \
+        -DCMAKE_EXE_LINKER_FLAGS="-static -s" -DCMAKE_SHARED_LINKER_FLAGS="$own" -DCMAKE_MODULE_LINKER_FLAGS="$own" \
+        -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_NATIVE=OFF \
+        -DGGML_OPENMP=OFF -DGGML_BLAS=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF >/dev/null
+    cmake --build "$work/build" --target whisper-cli --parallel "$(( $(nproc) / 2 + 1 ))"
+    rm -rf "$speech"
+    mkdir "$speech"
+    cp "$work/build/bin/whisper-cli.exe" "$work/build/bin/"*.dll "$speech/"
+    touch "$speech/done"
 fi
 
-rm -rf "$out" dist/CUE-windows.zip
+# The shared build keeps ffmpeg and ffprobe from each carrying their own copy.
+# Builds from the last day of a month stay available for two years.
+name=ffmpeg-n9.1-7-gb19b76de55-win64-gpl-shared-9.1
+fetch "$cache/$name.zip" \
+    "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/$name.zip" \
+    65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4
+
+rm -rf "$out" dist/CUE-windows.zip dist/CUE-windows.zip.sha256
 mkdir -p "$out/tools" "$out/licences"
 cp "$exe" "$out/CUE.exe"
 unzip -qjo "$cache/$name.zip" "$name/bin/ffmpeg.exe" "$name/bin/ffprobe.exe" "$name/bin/*.dll" -d "$out/tools"
 unzip -qjo "$cache/$name.zip" "$name/LICENSE.txt" -d "$out/licences"
 mv "$out/licences/LICENSE.txt" "$out/licences/ffmpeg-GPL.txt"
-unzip -qjo "$whisper" "Release/whisper-cli.exe" "Release/whisper.dll" "Release/ggml*.dll" -d "$out/tools"
+cp "$speech/whisper-cli.exe" "$speech/"*.dll "$out/tools/"
 cp LICENSE "$out/licences/CUE-GPL.txt"
 # The GPL also asks for a pointer to the source of CUE itself.
 [ -z "$(git status --porcelain)" ] || echo "Warning: uncommitted changes, so CUE-source.txt will not match this build" >&2
@@ -63,4 +96,11 @@ licence. The build scripts give the source and exact version of each one.
 TXT
 sed 's/$/\r/' assets/windows-readme.txt > "$out/READ ME.txt"
 (cd dist && bsdtar --format zip -cf CUE-windows.zip CUE)
+(cd dist && sha256sum CUE-windows.zip > CUE-windows.zip.sha256)
 ls -lh dist/CUE-windows.zip
+
+# Nothing may need a file that Windows itself does not have.
+missing="$(for f in "$out/CUE.exe" "$out"/tools/*; do
+    x86_64-w64-mingw32-objdump -p "$f" | awk '/DLL Name/ { print tolower($3) }'
+done | sort -u | grep -E '^(msvcp|vcruntime|vcomp|libgcc|libstdc|libwinpthread)' || true)"
+[ -z "$missing" ] || { echo "The app needs files that are not in the zip: $missing" >&2; exit 1; }

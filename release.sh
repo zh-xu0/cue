@@ -19,4 +19,4 @@ fi
 
 cargo test --locked
 ./package-windows.sh
-gh release create "$tag" dist/CUE-windows.zip --target "$commit" --title "CUE ${tag#v}" --notes-file "$notes"
+gh release create "$tag" dist/CUE-windows.zip dist/CUE-windows.zip.sha256 --target "$commit" --title "CUE ${tag#v}" --notes-file "$notes"

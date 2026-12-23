@@ -36,7 +36,8 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
     Running(f32),
-    Done,
+    /// Finished, and where the file is.
+    Done(PathBuf),
     Cancelled,
     Failed(String),
 }
@@ -70,8 +71,8 @@ pub fn start(doc: &Doc, font: &Font, info: &VideoInfo, kind: Kind, output: &Path
             wake();
         };
         let end = match run(&doc, &font, &info, kind, &output, &cancel, progress) {
-            Ok(true) => State::Done,
-            Ok(false) => State::Cancelled,
+            Ok(Some(p)) => State::Done(p),
+            Ok(None) => State::Cancelled,
             Err(e) => State::Failed(e),
         };
         *state.lock().unwrap() = end;
@@ -87,11 +88,12 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Returns Ok(false) if cancelled. The output appears only once it is complete.
+/// Returns where the file is, or none if cancelled. It appears only once it is
+/// complete, under another name if the chosen one is in use.
 pub fn run(
     doc: &Doc, font: &Font, info: &VideoInfo, kind: Kind, output: &Path,
     cancel: &AtomicBool, progress: impl Fn(f32),
-) -> Result<bool, String> {
+) -> Result<Option<PathBuf>, String> {
     let output = tools::absolute(output);
     if same_file(&info.path, &output) {
         return Err("Pick a different file name: that is the original video.".into());
@@ -112,29 +114,42 @@ pub fn run(
     c.current_dir(tmp.path()).args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]);
     args(&mut c, info, kind);
     c.args(["-progress", "pipe:1", "-nostats"]).arg(&part);
-    let result = supervise(c, info.duration, cancel, progress);
-    match result {
-        Ok(true) => std::fs::rename(&part, &output)
-            .map(|_| true)
-            .map_err(|e| format!("Could not save {}: {e}", output.display())),
-        other => {
-            let _ = std::fs::remove_file(&part);
-            other
-        }
+    let result = match supervise(c, info.duration, cancel, progress) {
+        Ok(true) => finish(&part, &output).map(Some),
+        Ok(false) => Ok(None),
+        Err(e) => Err(e),
+    };
+    if !matches!(result, Ok(Some(_))) {
+        let _ = std::fs::remove_file(&part);
     }
+    result
+}
+
+/// Gives the finished file its name. Windows refuses while a player has the
+/// old file open, and then the new one is called "name (2)".
+fn finish(part: &Path, output: &Path) -> Result<PathBuf, String> {
+    let Err(e) = std::fs::rename(part, output) else { return Ok(output.to_path_buf()) };
+    let stem = output.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = output.extension().unwrap_or_default().to_string_lossy();
+    (2..100)
+        .map(|n| output.with_file_name(format!("{stem} ({n}).{ext}")))
+        .filter(|p| !p.exists())
+        .find(|p| std::fs::rename(part, p).is_ok())
+        .ok_or_else(|| format!("Could not save {}: {e}", output.display()))
 }
 
 fn args(c: &mut Command, info: &VideoInfo, kind: Kind) {
     const ASS: &str = "ass=filename=captions.ass:fontsdir=fonts";
     match kind {
         Kind::Burned { nvenc } => {
-            c.arg("-i").arg(&info.path).args(["-map", "0:v:0", "-map", "0:a?", "-vf", ASS]);
-            let ten_bit = info.pix_fmt.contains("10") || info.pix_fmt.contains("12");
+            c.arg("-i").arg(&info.path).args(["-map", "0:v:0", "-map", "0:a?"]);
+            // H.264 needs an even width and height, and players need 8 bits.
+            let even = "crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0";
+            c.arg("-vf").arg(format!("{}{ASS},{even},format=yuv420p", info.flatten()));
             if nvenc {
-                c.args(["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-pix_fmt", "yuv420p"]);
+                c.args(["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0"]);
             } else {
                 c.args(["-c:v", "libx264", "-preset", "medium", "-crf", "16"]);
-                c.args(["-pix_fmt", if ten_bit { "yuv420p10le" } else { "yuv420p" }]);
             }
             if matches!(info.audio_codec.as_deref(), Some("aac" | "mp3" | "ac3" | "alac")) {
                 c.args(["-c:a", "copy"]);
@@ -160,6 +175,7 @@ fn args(c: &mut Command, info: &VideoInfo, kind: Kind) {
 fn supervise(mut c: Command, duration: f64, cancel: &AtomicBool, progress: impl Fn(f32)) -> Result<bool, String> {
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = c.spawn().map_err(|e| format!("Could not start ffmpeg: {e}"))?;
+    tools::tie(&child);
     let mut stderr = child.stderr.take().unwrap();
     let errors = std::thread::spawn(move || {
         let mut b = Vec::new();

@@ -3,14 +3,16 @@ use crate::export::{self, Job, State};
 use crate::font::Font;
 use crate::media::{self, Frame, Player, Scrubber, VideoInfo};
 use crate::model::{self, Caption, Doc, History, Style};
-use crate::timing::{self, Listener, Model, Status, Tap};
+use crate::settings::{self, Settings};
+use crate::timing::{self, Listener, Model, Status, Tap, Task};
 use crate::transcript::{self, Parsed};
 use crate::{tools, ui};
 use eframe::egui::{self, Key, Modifiers, TextureHandle};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 /// What a position or size change applies to.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -45,6 +47,15 @@ pub enum Picked {
     Export(export::Kind, PathBuf),
 }
 
+/// The boxes for finding and replacing words.
+#[derive(Default)]
+pub struct Find {
+    pub what: String,
+    pub with: String,
+    /// Put the cursor in the first box on the next frame.
+    pub focus: bool,
+}
+
 pub struct App {
     pub ctx: egui::Context,
     pub info: Option<VideoInfo>,
@@ -57,24 +68,36 @@ pub struct App {
     /// Playhead, in seconds.
     pub t: f64,
     pub player: Option<Player>,
+    /// Play this caption over and over.
+    pub looping: Option<u64>,
     scrubber: Option<Scrubber>,
     pub picture: Option<TextureHandle>,
+    pub wave: Option<media::Wave>,
     pub speed: f64,
     pub volume: f32,
 
     pub selected: Option<u64>,
+    /// Several captions chosen together. Only counts while `selected` is one of them.
+    pub group: BTreeSet<u64>,
     pub reveal: bool,
     /// Put the cursor in the selected caption's text box on the next frame.
     pub edit_text: bool,
     pub scope: Scope,
     pub dialog: Option<Dialog>,
     pub tab: Tab,
-    pub sizes: ui::Sizes,
+    pub settings: Settings,
+    pub settings_file: PathBuf,
+    settings_saved: Settings,
+    /// Recent videos that still exist.
+    pub recent: Vec<PathBuf>,
+    pub find: Option<Find>,
     /// Where each visible row of the caption list was last drawn.
     pub rows: Vec<(u64, egui::Rect)>,
     pub draft: String,
     pub parsed: Parsed,
     pub tap: Option<Tap>,
+    /// The "Hold here" button is down.
+    pub holding: bool,
     pub whisper_model: Model,
     pub retime_all: bool,
     pub language: &'static str,
@@ -84,39 +107,42 @@ pub struct App {
     pub job: Option<Job>,
     pub nvenc: bool,
     pub nvenc_ok: Arc<OnceLock<bool>>,
-    pub message: String,
+    message: String,
+    message_at: Option<Instant>,
+    /// Set when the AI prompt was copied.
+    pub copied: bool,
+    /// What is saved, when saving was last tried, and why it failed.
+    saved: Doc,
+    save_tried: Instant,
+    pub unsaved: Option<String>,
     pub error: Option<String>,
     pub show_licences: bool,
-    pub light: bool,
 
+    placed: (Doc, Arc<Vec<crate::layout::Placed>>),
     pub masks: HashMap<ui::preview::MaskKey, ui::preview::Masks>,
     pub drag: Option<ui::preview::Drag>,
     /// Where the video is on screen.
     pub stage: egui::Rect,
     pub timeline: ui::timeline::Timeline,
-    colours: HashMap<String, [u8; 3]>,
     picks: (Sender<Picked>, Receiver<Picked>),
     picking: Arc<std::sync::atomic::AtomicBool>,
 }
 
-fn colours_file() -> PathBuf {
-    tools::data_dir().join("colours.json")
-}
-
-fn theme_file() -> PathBuf {
-    tools::data_dir().join("theme.txt")
-}
+/// How long a message stays in the top bar.
+const MESSAGE: Duration = Duration::from_secs(8);
+/// How often work in progress is saved, and a failed save is tried again.
+const SAVE: Duration = Duration::from_secs(2);
 
 impl App {
     pub fn new(ctx: &egui::Context) -> App {
-        let light = std::fs::read_to_string(theme_file()).is_ok_and(|s| s.trim() == "light");
+        App::with_settings(ctx, Settings::file())
+    }
+
+    pub fn with_settings(ctx: &egui::Context, settings_file: PathBuf) -> App {
+        let settings = Settings::load(&settings_file);
         ui::fonts(ctx);
-        ui::theme(ctx, light);
+        ui::theme(ctx, settings.light);
         let (font, font_note) = Font::resolve(None);
-        let colours = std::fs::read(colours_file())
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
         let mut app = App {
             ctx: ctx.clone(),
             info: None,
@@ -127,21 +153,29 @@ impl App {
             font_choice: None,
             t: 0.0,
             player: None,
+            looping: None,
             scrubber: None,
             picture: None,
+            wave: None,
             speed: 1.0,
             volume: 0.8,
             selected: None,
+            group: BTreeSet::new(),
             reveal: false,
             edit_text: false,
             scope: Scope::Caption,
             dialog: None,
             tab: Tab::Caption,
-            sizes: Default::default(),
+            recent: settings.recent.iter().filter(|p| p.is_file()).cloned().collect(),
+            settings_saved: settings.clone(),
+            settings,
+            settings_file,
+            find: None,
             rows: Vec::new(),
             draft: String::new(),
             parsed: Parsed::default(),
             tap: None,
+            holding: false,
             whisper_model: Model::Small,
             retime_all: false,
             language: "auto",
@@ -151,37 +185,72 @@ impl App {
             nvenc: false,
             nvenc_ok: Arc::default(),
             message: String::new(),
+            message_at: None,
+            copied: false,
+            saved: Doc::default(),
+            save_tried: Instant::now(),
+            unsaved: None,
             error: None,
             show_licences: false,
-            light,
+            placed: Default::default(),
             masks: HashMap::new(),
             drag: None,
             stage: egui::Rect::ZERO,
             timeline: Default::default(),
-            colours,
             picks: channel(),
             picking: Arc::default(),
         };
         if !tools::available("ffmpeg") || !tools::available("ffprobe") {
-            app.error = Some(
-                "ffmpeg was not found. Keep ffmpeg and ffprobe in the same folder as CUE, or install ffmpeg.".into(),
-            );
+            app.error = Some(if cfg!(windows) {
+                "CUE cannot find its other files. If you opened it from inside the zip, close it, right-click the zip, \
+                 choose Extract All, and open CUE from the new folder. Otherwise, keep CUE.exe and the \"tools\" folder together."
+                    .into()
+            } else {
+                "ffmpeg was not found. Install it, or keep ffmpeg and ffprobe in the same folder as CUE.".into()
+            });
         }
         app
     }
 
     /// Switches between the dark and light theme and remembers the choice.
     pub fn set_light(&mut self, light: bool) {
-        self.light = light;
+        self.settings.light = light;
         ui::theme(&self.ctx, light);
-        let f = theme_file();
-        let _ = std::fs::create_dir_all(f.parent().unwrap());
-        let _ = std::fs::write(f, if light { "light" } else { "dark" });
+        self.keep_settings();
+    }
+
+    fn keep_settings(&mut self) {
+        if self.settings != self.settings_saved {
+            self.settings.save(&self.settings_file);
+            self.settings_saved = self.settings.clone();
+        }
+    }
+
+    /// Shows a message in the top bar for a while.
+    pub fn say(&mut self, text: impl Into<String>) {
+        self.message = text.into();
+        self.message_at = Some(Instant::now());
+        self.ctx.request_repaint_after(MESSAGE);
+    }
+    /// The message, or the name of the video when there is nothing to say.
+    pub fn message(&self) -> String {
+        if self.message_at.is_some_and(|t| t.elapsed() < MESSAGE) {
+            return self.message.clone();
+        }
+        self.info.as_ref().map_or(String::new(), |i| i.path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+    }
+
+    /// A long job is running that the project must not change under.
+    pub fn locked(&self) -> bool {
+        self.exporting() || self.listener.is_some()
     }
 
     // ---- files -------------------------------------------------------------
 
     pub fn open_path(&mut self, p: &Path) {
+        if self.locked() {
+            return;
+        }
         let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
         match ext.as_str() {
             "txt" | "srt" | "vtt" | "md" => self.open_transcript(p),
@@ -203,43 +272,61 @@ impl App {
             Err(e) => return self.error = Some(e),
         };
         self.finish_edit();
+        self.save(true);
         self.stop();
         self.tap = None;
         self.listener = None;
         self.selected = None;
+        self.group.clear();
+        self.find = None;
         self.picture = None;
         self.t = 0.0;
-        let style = Style::for_frame(info.width, info.height);
-        let project = model::project_path(&info.path);
+        let style = self.settings.style(info.width, info.height).clone().unwrap_or(Style::for_frame(info.width, info.height));
         // Captions already loaded before any video belong to this one.
         let carry = self.info.is_none() && !self.doc.captions.is_empty();
-        self.doc = if project.is_file() {
-            model::load(&project).unwrap_or_else(|e| {
+        if self.info.is_some() {
+            self.draft.clear();
+            self.parsed = Parsed::default();
+        }
+        self.writing = false;
+        self.unsaved = None;
+        // The newer of the two places it may have been saved in.
+        let when = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let project = [model::project_path(&info.path), model::spare_path(&info.path)]
+            .into_iter()
+            .filter(|p| p.is_file())
+            .max_by_key(when);
+        self.saved = Doc::default();
+        self.doc = if let Some(project) = project {
+            let doc = model::load(&project).unwrap_or_else(|e| {
                 let mut backup = project.as_os_str().to_os_string();
                 backup.push(".bak");
                 let _ = std::fs::copy(&project, &backup);
                 self.error = Some(format!(
-                    "The saved captions for this video could not be read ({e}). A copy was kept next to the video, ending in .bak."
+                    "The saved captions for this video could not be read ({e}). A copy was kept, ending in .bak: {}",
+                    Path::new(&backup).display()
                 ));
                 Doc { style: style.clone(), ..Default::default() }
-            })
+            });
+            self.saved = doc.clone();
+            doc
         } else if carry {
             Doc { style, ..std::mem::take(&mut self.doc) }
         } else {
             Doc { style, ..Default::default() }
         };
         self.history.reset(&self.doc);
+        self.settings.remember_video(&info.path);
+        self.keep_settings();
         let ctx = self.ctx.clone();
         self.scrubber = Some(Scrubber::new(&info, move || ctx.request_repaint()));
+        let ctx = self.ctx.clone();
+        self.wave = media::Wave::start(&info, move || ctx.request_repaint());
         self.timeline = Default::default();
-        self.message = format!(
-            "{}  {}x{}  {}",
-            info.path.file_name().unwrap_or_default().to_string_lossy(),
-            info.width,
-            info.height,
-            ui::clock(info.duration)
-        );
+        let title = format!("{}  {}x{}  {}", info.path.file_name().unwrap_or_default().to_string_lossy(), info.width, info.height, ui::clock(info.duration));
+        self.say(title);
         self.info = Some(info);
+        self.placed = Default::default();
         self.seek(0.0);
         if self.doc.captions.is_empty() {
             self.dialog = Some(Dialog::Transcript);
@@ -247,8 +334,13 @@ impl App {
     }
 
     pub fn open_transcript(&mut self, p: &Path) {
+        if self.locked() {
+            return;
+        }
         match std::fs::read(p) {
             Ok(b) => {
+                self.end_tap();
+                self.copied = false;
                 self.draft = decode(&b);
                 self.parsed = transcript::parse(&self.draft);
                 self.dialog = Some(Dialog::Transcript);
@@ -258,6 +350,7 @@ impl App {
     }
 
     pub fn use_draft(&mut self) {
+        self.tap = None;
         transcript::apply(&self.parsed, &mut self.doc);
         // Drop people left over from a previous transcript.
         let mut keep = Vec::new();
@@ -272,11 +365,11 @@ impl App {
         self.doc.speakers = keep.iter().map(|&k| self.doc.speakers[k].clone()).collect();
         // Remembered colours first, then fresh ones for everybody else.
         let known: Vec<Option<[u8; 3]>> =
-            self.doc.speakers.iter().map(|s| self.colours.get(&s.name.to_lowercase()).copied()).collect();
+            self.doc.speakers.iter().map(|s| self.settings.colour_of(&s.name)).collect();
         let mut used: Vec<[u8; 3]> = known.iter().flatten().copied().collect();
         for (s, k) in self.doc.speakers.iter_mut().zip(known) {
             s.color = k.unwrap_or_else(|| {
-                let free = model::PALETTE.iter().find(|c| !used.contains(c)).copied().unwrap_or(s.color);
+                let free = model::free_colour(&used).unwrap_or(s.color);
                 used.push(free);
                 free
             });
@@ -398,6 +491,7 @@ impl App {
     }
 
     pub fn stop(&mut self) {
+        self.looping = None;
         if self.player.take().is_some() {
             if let Some(s) = &self.scrubber {
                 s.request(self.t);
@@ -411,6 +505,18 @@ impl App {
         } else {
             self.play();
         }
+    }
+
+    /// Plays the selected caption over and over, or stops doing so.
+    pub fn toggle_loop(&mut self) {
+        if self.looping.is_some() {
+            return self.stop();
+        }
+        let Some((id, start, _)) = self.selected.and_then(|id| self.caption(id)?.span().map(|(a, b)| (id, a, b))) else { return };
+        self.stop();
+        self.t = start;
+        self.play();
+        self.looping = Some(id);
     }
 
     fn show_frame(&mut self, f: Frame) {
@@ -428,6 +534,15 @@ impl App {
     }
     pub fn caption_mut(&mut self, id: u64) -> Option<&mut Caption> {
         self.doc.captions.iter_mut().find(|c| c.id == id)
+    }
+
+    /// Where every caption goes. Worked out again only when something changed.
+    pub fn layout(&mut self) -> Arc<Vec<crate::layout::Placed>> {
+        if let Some(i) = self.info.as_ref().filter(|_| self.placed.0 != self.doc) {
+            let placed = crate::layout::place(&self.doc, &self.font, i.width, i.height);
+            self.placed = (self.doc.clone(), Arc::new(placed));
+        }
+        self.placed.1.clone()
     }
 
     /// Selects a caption and starts typing in it.
@@ -473,13 +588,128 @@ impl App {
         self.reveal = true;
     }
 
+    /// Every chosen caption, in the order of the list.
+    pub fn chosen(&self) -> Vec<u64> {
+        let Some(one) = self.selected else { return Vec::new() };
+        if !self.group.contains(&one) {
+            return vec![one];
+        }
+        self.doc.captions.iter().map(|c| c.id).filter(|id| self.group.contains(id)).collect()
+    }
+
+    /// A click on a caption: Shift chooses everything up to it, Ctrl adds or
+    /// removes it. Returns false for an ordinary click, which is left to do.
+    pub fn choose(&mut self, id: u64, keys: Modifiers) -> bool {
+        let old = self.selected.filter(|s| self.caption(*s).is_some());
+        let (Some(old), true) = (old, keys.shift || keys.command) else {
+            self.group.clear();
+            return false;
+        };
+        self.group = self.chosen().into_iter().collect();
+        if keys.shift {
+            let at = |id| self.doc.captions.iter().position(|c| c.id == id).unwrap_or(0);
+            let (a, b) = (at(old).min(at(id)), at(old).max(at(id)));
+            self.group = self.doc.captions[a..=b].iter().map(|c| c.id).collect();
+        } else if !self.group.insert(id) {
+            self.group.remove(&id);
+            if id == old {
+                self.selected = self.group.first().copied();
+            }
+        } else {
+            self.selected = Some(id);
+        }
+        true
+    }
+
+    pub fn choose_all(&mut self) {
+        self.group = self.doc.captions.iter().map(|c| c.id).collect();
+        self.selected = self.selected.or(self.group.first().copied());
+    }
+
     pub fn delete_selected(&mut self) {
-        if let Some(id) = self.selected.take() {
-            if let Some(i) = self.doc.captions.iter().position(|c| c.id == id) {
-                self.doc.captions.remove(i);
-                self.selected = self.doc.captions.get(i).or(self.doc.captions.last()).map(|c| c.id);
+        let gone = self.chosen();
+        let Some(i) = self.doc.captions.iter().position(|c| gone.contains(&c.id)) else { return };
+        self.doc.captions.retain(|c| !gone.contains(&c.id));
+        self.selected = self.doc.captions.get(i).or(self.doc.captions.last()).map(|c| c.id);
+        self.group.clear();
+    }
+
+    /// Where the selected caption can be cut in two at the playhead: its place
+    /// in the list and the number of words that stay in the first half.
+    pub fn split_point(&self) -> Option<(usize, usize)> {
+        let i = self.doc.captions.iter().position(|c| Some(c.id) == self.selected)?;
+        let c = &self.doc.captions[i];
+        let (a, b) = c.span().filter(|(a, b)| self.t > a + 0.05 && self.t < b - 0.05)?;
+        let words: Vec<usize> = c.text.split_whitespace().map(|w| w.chars().count() + 1).collect();
+        let (all, part) = (words.iter().sum::<usize>() as f64, (self.t - a) / (b - a));
+        let off = |n: usize| (words[..n].iter().sum::<usize>() as f64 / all - part).abs();
+        let n = (1..words.len()).min_by(|&x, &y| off(x).total_cmp(&off(y)))?;
+        Some((i, n))
+    }
+
+    pub fn split(&mut self) {
+        let Some((i, n)) = self.split_point() else { return };
+        let (id, t) = (self.doc.next_id(), self.t);
+        let c = &mut self.doc.captions[i];
+        let words: Vec<&str> = c.text.split_whitespace().collect();
+        let (first, second) = (words[..n].join(" "), words[n..].join(" "));
+        let new = Caption { id, text: second, start: Some(t), ..c.clone() };
+        (c.text, c.end) = (first, Some(t));
+        self.doc.captions.insert(i + 1, new);
+        self.group.clear();
+    }
+
+    pub fn can_merge(&self) -> bool {
+        self.selected.is_some() && self.doc.captions.last().map(|c| c.id) != self.selected
+    }
+
+    /// Joins the selected caption and the one after it.
+    pub fn merge(&mut self) {
+        let Some(i) = self.doc.captions.iter().position(|c| Some(c.id) == self.selected) else { return };
+        if i + 1 >= self.doc.captions.len() {
+            return;
+        }
+        let next = self.doc.captions.remove(i + 1);
+        let c = &mut self.doc.captions[i];
+        c.text = format!("{} {}", c.text.trim(), next.text.trim()).trim().to_string();
+        c.end = match (c.end, next.end) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        c.start = c.start.or(next.start);
+        c.check |= next.check;
+        self.group.clear();
+    }
+
+    /// Goes to the next caption that has these words.
+    pub fn find_next(&mut self) {
+        let Some(f) = &self.find else { return };
+        let at = self.doc.captions.iter().position(|c| Some(c.id) == self.selected).map_or(0, |i| i + 1);
+        let n = self.doc.captions.len();
+        let hit = (0..n).map(|k| &self.doc.captions[(at + k) % n]).find(|c| replace(&c.text, &f.what, "").1 > 0);
+        if let Some(id) = hit.map(|c| c.id) {
+            self.group.clear();
+            self.select(id, true);
+            self.reveal = true;
+        }
+    }
+
+    /// How many times the words are there.
+    pub fn found(&self) -> usize {
+        self.find.as_ref().map_or(0, |f| self.doc.captions.iter().map(|c| replace(&c.text, &f.what, "").1).sum())
+    }
+
+    pub fn replace_all(&mut self) {
+        let Some(f) = &self.find else { return };
+        let mut n = 0;
+        for c in &mut self.doc.captions {
+            let (text, k) = replace(&c.text, &f.what, &f.with);
+            if k > 0 {
+                c.text = text;
+                n += k;
             }
         }
+        self.say(if n == 1 { "1 change made.".to_string() } else { format!("{n} changes made.") });
     }
 
     pub fn set_edge(&mut self, start: bool) {
@@ -503,7 +733,7 @@ impl App {
     pub fn start_tap(&mut self, all: bool) {
         let tap = Tap::new(&self.doc, all);
         let Some(first) = tap.current() else {
-            self.message = "Every line already has a time.".into();
+            self.say("Every line already has a time.");
             return;
         };
         // Begin just before where the previous line ends.
@@ -516,22 +746,24 @@ impl App {
         self.stop();
         self.t = (from - 1.0).max(0.0);
         self.seek(self.t);
-        self.message.clear();
+        self.message_at = None;
+        self.holding = false;
     }
 
     pub fn end_tap(&mut self) {
         if let Some(t) = self.tap.take() {
             self.stop();
-            self.message = format!("{} of {} lines timed.", t.done, t.queue.len());
+            self.say(format!("{} of {} lines timed.", t.done, t.queue.len()));
         }
     }
 
     pub fn start_whisper(&mut self, writing: bool) {
         self.stop();
         self.writing = writing;
+        let task = if writing { Task::Write } else { Task::Time { doc: self.doc.clone(), all: self.retime_all } };
         if let Some(info) = &self.info {
             let ctx = self.ctx.clone();
-            self.listener = Some(timing::listen(info, self.whisper_model, self.language, move || ctx.request_repaint()));
+            self.listener = Some(timing::listen(info, self.whisper_model, self.language, task, move || ctx.request_repaint()));
             self.dialog = Some(Dialog::Timing);
         }
     }
@@ -571,7 +803,7 @@ impl App {
         self.selected = Some(1);
         self.reveal = true;
         let name = timing::LANGUAGES.iter().find(|l| l.0 == language).map_or(language, |l| l.1);
-        self.message = format!("{} captions written. Language: {name}.", self.doc.captions.len());
+        self.say(format!("{} captions written. Language: {name}.", self.doc.captions.len()));
         self.dialog = Some(Dialog::Colours);
     }
 
@@ -581,11 +813,40 @@ impl App {
         if speaker >= self.doc.speakers.len() {
             return;
         }
-        self.doc.captions[i].speaker = speaker;
+        let all = self.chosen();
+        for c in self.doc.captions.iter_mut().filter(|c| all.contains(&c.id)) {
+            c.speaker = speaker;
+        }
+        if all.len() > 1 {
+            return;
+        }
         if let Some(next) = self.doc.captions.get(i + 1).map(|c| c.id) {
             self.select(next, true);
             self.reveal = true;
         }
+    }
+
+    /// Adds a person under a name that is not taken yet.
+    pub fn add_person(&mut self) {
+        let taken = |n: &String| self.doc.speakers.iter().any(|s| s.name.trim().to_lowercase() == n.to_lowercase());
+        let name = (1..).map(|n| format!("Speaker {n}")).find(|n| !taken(n)).unwrap();
+        self.doc.speaker_index(&name);
+    }
+
+    /// Friends from earlier videos who are not in this one.
+    pub fn absent_friends(&self) -> Vec<settings::Friend> {
+        let here = |f: &settings::Friend| self.doc.speakers.iter().any(|s| s.name.trim().to_lowercase() == f.name.to_lowercase());
+        self.settings.friends.iter().filter(|f| !here(f)).take(6).cloned().collect()
+    }
+
+    /// Adds a friend, in place of the first person who has no real name yet.
+    pub fn add_friend(&mut self, f: &settings::Friend) {
+        let i = match self.doc.speakers.iter().position(|s| settings::made_up(&s.name)) {
+            Some(i) => i,
+            None => self.doc.speaker_index(&f.name),
+        };
+        self.doc.speakers[i].name = f.name.clone();
+        self.doc.speakers[i].color = f.color;
     }
 
     /// Removes a person who has no captions.
@@ -602,30 +863,47 @@ impl App {
     // ---- history and saving --------------------------------------------------
 
     fn finish_edit(&mut self) {
+        let look = self.history.current().style.clone();
         if !self.history.commit(&self.doc) {
             return;
         }
-        self.autosave();
-        let before = self.colours.clone();
         for s in &self.doc.speakers {
-            if s.name != transcript::UNKNOWN {
-                self.colours.insert(s.name.to_lowercase(), s.color);
-            }
+            self.settings.remember_friend(&s.name, s.color);
         }
-        if before != self.colours {
-            let f = colours_file();
-            let _ = std::fs::create_dir_all(f.parent().unwrap());
-            let _ = std::fs::write(f, serde_json::to_vec(&self.colours).unwrap_or_default());
+        if let (true, Some(i)) = (self.doc.style != look, &self.info) {
+            *self.settings.style(i.width, i.height) = Some(self.doc.style.clone());
         }
+        self.keep_settings();
+        self.save(true);
     }
 
-    fn autosave(&mut self) {
-        if let Some(info) = &self.info {
-            let p = model::project_path(&info.path);
-            if !self.doc.captions.is_empty() || p.is_file() {
-                if let Err(e) = model::save(&self.doc, &p) {
-                    self.message = format!("Your changes could not be saved next to the video: {e}");
-                }
+    /// Saves the project if it changed. Unless it is urgent, or the last try
+    /// failed, this waits a little, so typing is not saved letter by letter.
+    fn save(&mut self, now: bool) {
+        let Some(info) = &self.info else { return };
+        if !now && self.save_tried.elapsed() < SAVE {
+            return;
+        }
+        self.save_tried = Instant::now();
+        if self.doc == self.saved && self.unsaved.is_none() {
+            return;
+        }
+        let (beside, spare) = (model::project_path(&info.path), model::spare_path(&info.path));
+        if self.doc.captions.is_empty() && !beside.is_file() && !spare.is_file() {
+            return;
+        }
+        let result = model::save(&self.doc, &beside).or_else(|e| {
+            std::fs::create_dir_all(spare.parent().unwrap()).map_err(|_| e.clone())?;
+            model::save(&self.doc, &spare).map_err(|_| e)
+        });
+        match result {
+            Ok(()) => {
+                self.saved = self.doc.clone();
+                self.unsaved = None;
+            }
+            Err(e) => {
+                self.unsaved = Some(e);
+                self.ctx.request_repaint_after(SAVE);
             }
         }
     }
@@ -634,7 +912,8 @@ impl App {
         let changed = if redo { self.history.redo(&mut self.doc) } else { self.history.undo(&mut self.doc) };
         if changed {
             self.tap = None;
-            self.autosave();
+            self.looping = None;
+            self.save(true);
         }
     }
 
@@ -645,13 +924,14 @@ impl App {
             match p {
                 Picked::Video(p) => self.open_path(&p),
                 Picked::Transcript(p) => self.open_transcript(&p),
+                _ if self.locked() => {}
                 Picked::Font(p) => self.doc.style.font = Some(p),
                 Picked::Export(k, p) => self.start_export(k, &p),
             }
         }
         let dropped: Vec<PathBuf> =
             self.ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if !self.exporting() {
+        if !self.locked() {
             // Video first, so a transcript dropped with it is not overwritten.
             let (text, video): (Vec<_>, Vec<_>) = dropped.into_iter().partition(|p| {
                 p.extension().is_some_and(|e| ["txt", "srt", "vtt", "md"].contains(&e.to_string_lossy().to_lowercase().as_str()))
@@ -664,11 +944,22 @@ impl App {
             self.font_choice = self.doc.style.font.clone();
             (self.font, self.font_note) = Font::resolve(self.font_choice.as_deref());
             self.masks.clear();
+            self.placed = Default::default();
         }
         if let Some(mut p) = self.player.take() {
             self.t = p.time();
             let frame = p.frame(self.t);
-            if !p.finished() {
+            let end = self.looping.and_then(|id| self.caption(id)?.span());
+            if self.looping.is_some() && end.is_none_or(|(_, b)| self.t >= b || p.finished()) {
+                // Once more from the start of the caption, wherever that is now.
+                let id = self.looping.take();
+                if let Some((a, _)) = end {
+                    drop(p);
+                    self.t = a;
+                    self.play();
+                    self.looping = id;
+                }
+            } else if !p.finished() {
                 self.player = Some(p);
                 self.ctx.request_repaint();
             }
@@ -683,18 +974,18 @@ impl App {
         }
         let status = self.listener.as_ref().map(|l| l.status.lock().unwrap().clone());
         match status {
-            Some(Status::Heard(words, language)) if self.writing => {
+            Some(Status::Heard(words, language)) => {
                 self.listener = None;
                 self.write_captions(&words, &language);
             }
-            Some(Status::Heard(words, _)) => {
+            Some(Status::Timed(doc, o)) => {
                 self.listener = None;
-                let o = timing::align(&mut self.doc, &words, self.retime_all);
-                self.message = if o.unsure == 0 {
+                self.doc.captions = doc.captions;
+                self.say(if o.unsure == 0 {
                     format!("{} lines timed.", o.timed)
                 } else {
                     format!("{} lines timed. {} were unclear and still need a time.", o.timed, o.unsure)
-                };
+                });
                 self.dialog = (o.unsure > 0).then_some(Dialog::Timing);
             }
             Some(Status::Failed(e)) => {
@@ -707,6 +998,10 @@ impl App {
                 self.after_writing_stopped();
             }
             _ => {}
+        }
+        // The window that shows a job cannot be replaced while it runs.
+        if self.listener.is_some() {
+            self.dialog = Some(Dialog::Timing);
         }
     }
 
@@ -722,7 +1017,14 @@ impl App {
                 _ => {}
             }
         }
-        if self.ctx.text_edit_focused() || self.info.is_none() {
+        if self.info.is_none() {
+            return;
+        }
+        if free && self.dialog.is_none() && self.ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+            self.find.get_or_insert_default().focus = true;
+        }
+        // Open menus use the keys themselves.
+        if self.ctx.text_edit_focused() || egui::Popup::is_any_open(&self.ctx) {
             return;
         }
         // Take Space out of the input first, or it would also press a focused button.
@@ -758,7 +1060,9 @@ impl App {
             }
             return;
         }
-        let (del, i, o) = (hit(Key::Delete) || hit(Key::Backspace), hit(Key::I), hit(Key::O));
+        let (del, i, o) = (hit(Key::Delete), hit(Key::I), hit(Key::O));
+        let (split, merge, again) = (hit(Key::S), hit(Key::M), hit(Key::L));
+        let esc = hit(Key::Escape);
         let enter = self.selected.filter(|_| hit(Key::Enter));
         // With Shift first, because the plain keys would match those too.
         let far = |k| self.ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, k));
@@ -768,6 +1072,7 @@ impl App {
         let cmd = |m: Modifiers, k| self.ctx.input_mut(|i| i.consume_key(m, k));
         let redo = cmd(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || cmd(Modifiers::COMMAND, Key::Y);
         let undo = cmd(Modifiers::COMMAND, Key::Z);
+        let all = cmd(Modifiers::COMMAND, Key::A);
         const DIGITS: [Key; 9] =
             [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
         if let Some(k) = DIGITS.into_iter().position(hit) {
@@ -785,6 +1090,22 @@ impl App {
         if i || o {
             self.set_edge(i);
         }
+        if split {
+            self.split();
+        }
+        if merge {
+            self.merge();
+        }
+        if again {
+            self.toggle_loop();
+        }
+        if all {
+            self.choose_all();
+        }
+        if esc {
+            self.group.clear();
+            self.find = None;
+        }
         if left || right {
             let step = self.info.as_ref().map_or(0.033, |i| 1.0 / i.fps);
             self.seek(self.t + if right { step } else { -step });
@@ -800,6 +1121,7 @@ impl App {
                 Some(k) => k.saturating_sub(1),
                 None => 0,
             };
+            self.group.clear();
             if let Some(id) = self.doc.captions.get(to).map(|c| c.id) {
                 self.select(id, true);
                 self.reveal = true;
@@ -811,7 +1133,9 @@ impl App {
     }
 
     pub fn tap_key(&mut self, down: bool) {
-        if self.player.is_none() {
+        // A line that is being held ends where the video stopped.
+        let held = self.tap.as_ref().is_some_and(|t| t.pressed.is_some());
+        if self.player.is_none() && !(held && !down) {
             if down {
                 self.play(); // the first press only starts the video
             }
@@ -848,11 +1172,14 @@ impl App {
         if !busy {
             self.finish_edit();
         }
+        self.save(false);
     }
 
     pub fn shut_down(&mut self) {
         self.player = None;
         self.finish_edit();
+        self.save(true);
+        self.keep_settings();
         // Give running helpers a moment to stop, so none is left behind.
         use std::sync::atomic::Ordering::Relaxed;
         if let Some(j) = &self.job {
@@ -865,13 +1192,31 @@ impl App {
             let listening = self
                 .listener
                 .as_ref()
-                .is_some_and(|l| matches!(*l.status.lock().unwrap(), Status::Working(..) | Status::Downloading(_)));
+                .is_some_and(|l| matches!(*l.status.lock().unwrap(), Status::Working(_) | Status::Downloading(_)));
             if !self.exporting() && !listening {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
+}
+
+/// Replaces words whether or not their capitals match, and counts them.
+fn replace(text: &str, what: &str, with: &str) -> (String, usize) {
+    let low = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let (t, w): (Vec<char>, Vec<char>) = (text.chars().collect(), what.chars().map(low).collect());
+    let (mut out, mut n, mut i) = (String::new(), 0, 0);
+    while i < t.len() {
+        if !w.is_empty() && t.len() - i >= w.len() && t[i..i + w.len()].iter().zip(&w).all(|(a, b)| low(*a) == *b) {
+            out.push_str(with);
+            i += w.len();
+            n += 1;
+        } else {
+            out.push(t[i]);
+            i += 1;
+        }
+    }
+    (out, n)
 }
 
 /// Windows Notepad may save UTF-16; everything else is treated as UTF-8.

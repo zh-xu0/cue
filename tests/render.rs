@@ -58,22 +58,31 @@ fn bounds(w: usize, n: usize, hit: impl Fn(usize) -> bool) -> (f32, f32, f32, f3
 
 fn render(d: &Doc, info: &VideoInfo, kind: Kind, out: PathBuf) -> PathBuf {
     let (font, _) = Font::resolve(d.style.font.as_deref());
-    assert_eq!(run(d, &font, info, kind, &out, &AtomicBool::new(false), |_| {}), Ok(true));
+    assert_eq!(run(d, &font, info, kind, &out, &AtomicBool::new(false), |_| {}), Ok(Some(out.clone())));
     out
 }
 
 fn preview_matches(w: u32, h: u32, font: Font, tolerance: f32) {
+    preview_matches_with(w, h, font, tolerance, false);
+}
+
+fn preview_matches_with(w: u32, h: u32, font: Font, tolerance: f32, outline: bool) {
     let tmp = TempDir::new().unwrap();
     let info = clip(tmp.path(), "it's a, [tést] clip.mp4", w, h, 1.0, "black");
     let mut d = doc("[00:00.10 - 00:00.90] Kai: guys we haven't really made any money today, bro", &info);
     d.style.shadow = false;
+    d.style.outline = outline;
+    d.style.outline_color = [255; 3];
     let out = tmp.path().join("out: 日本.mp4".replace(':', ""));
-    assert_eq!(run(&d, &font, &info, Kind::Burned { nvenc: false }, &out, &AtomicBool::new(false), |_| {}), Ok(true));
+    assert_eq!(run(&d, &font, &info, Kind::Burned { nvenc: false }, &out, &AtomicBool::new(false), |_| {}), Ok(Some(out.clone())));
     let px = frame(&out, 0.6, w, h);
     let real = bounds(w as usize, (w * h) as usize, |i| px[i * 4 + 1] > 128);
 
     let p = &place(&d, &font, w, h)[0];
-    let m = raster::text(&font, &p.lines, p.fs, 0.0);
+    let mut m = raster::text(&font, &p.lines, p.fs, 20.0);
+    if outline {
+        m = raster::grow(&m, d.style.outline_width * p.fs);
+    }
     let mine = bounds(m.w, m.a.len(), |i| m.a[i] > 128);
     let (ox, oy) = (p.x - m.w as f32 / 2.0, p.y - m.h as f32 / 2.0);
     let mine = (mine.0 + ox, mine.1 + oy, mine.2 + ox, mine.3 + oy);
@@ -93,6 +102,53 @@ fn preview_matches_export_vertical() {
 #[test]
 fn preview_matches_export_bundled_font() {
     preview_matches(1920, 1080, Font::bundled(), 3.0);
+}
+
+#[test]
+fn preview_matches_export_outline() {
+    preview_matches_with(1920, 1080, Font::resolve(None).0, 2.0, true);
+}
+
+/// libass has to be told that a font is bold, or it draws another one.
+#[test]
+fn preview_matches_export_bold_font() {
+    let bold = include_bytes!("../assets/NotoSans-Bold.ttf").to_vec();
+    preview_matches(1280, 720, Font::from_bytes(bold, None).unwrap(), 2.0);
+}
+
+/// Odd sizes, 10-bit and HDR videos all become an MP4 that any player shows.
+#[test]
+fn unusual_videos_can_be_exported() {
+    let tmp = TempDir::new().unwrap();
+    let hdr = ["-vf", "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc"];
+    for (name, size, pix, extra) in [("odd", "321x241", "yuv444p", &[][..]), ("ten", "320x240", "yuv420p10le", &[]), ("hdr", "320x240", "yuv420p10le", &hdr)] {
+        let path = tmp.path().join(format!("{name}.mkv"));
+        let made = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", &format!("testsrc2=s={size}:d=0.3"), "-pix_fmt", pix, "-c:v", "libx264"])
+            .args(extra)
+            .arg(&path)
+            .status();
+        assert!(made.unwrap().success());
+        let info = probe(&path).unwrap();
+        assert_eq!(info.hdr.is_some(), name == "hdr");
+        assert!(cue::media::grab(&info, 0.0).is_some(), "{name}: no preview");
+        let d = doc("[00:00.00 - 00:00.30] Kai: hi", &info);
+        let out = probe(&render(&d, &info, Kind::Burned { nvenc: false }, tmp.path().join(format!("{name}.mp4")))).unwrap();
+        assert_eq!((out.width, out.height, out.pix_fmt.as_str(), out.hdr), (320, 240, "yuv420p", None), "{name}");
+    }
+}
+
+/// A name that cannot be used, as when a player has the old file open.
+#[test]
+fn a_blocked_name_gets_a_number() {
+    let tmp = TempDir::new().unwrap();
+    let info = clip(tmp.path(), "in.mp4", 320, 240, 0.3, "gray");
+    let d = doc("[00:00.00 - 00:00.30] Kai: hi", &info);
+    let out = tmp.path().join("o.mp4");
+    std::fs::create_dir_all(out.join("in the way")).unwrap();
+    let made = run(&d, &Font::bundled(), &info, Kind::Burned { nvenc: false }, &out, &AtomicBool::new(false), |_| {});
+    assert_eq!(made, Ok(Some(tmp.path().join("o (2).mp4"))));
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 3, "leftover files");
 }
 
 #[test]
@@ -185,6 +241,27 @@ fn refuses_to_overwrite_the_source_and_cancels_cleanly() {
     let kind = Kind::Burned { nvenc: false };
     assert!(run(&d, &font, &info, kind, &info.path, &AtomicBool::new(false), |_| {}).is_err());
     let out = tmp.path().join("o.mp4");
-    assert_eq!(run(&d, &font, &info, kind, &out, &AtomicBool::new(true), |_| {}), Ok(false));
+    assert_eq!(run(&d, &font, &info, kind, &out, &AtomicBool::new(true), |_| {}), Ok(None));
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1, "leftover files");
+}
+
+#[test]
+fn the_sound_is_drawn_where_it_is() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("s.mp4");
+    let sound = "sine=300:d=4,volume=8,volume=0:enable='between(t,1,3)'";
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "color=gray:s=320x240:d=4", "-f", "lavfi", "-i", sound])
+        .arg(&path)
+        .status();
+    assert!(made.unwrap().success());
+    let wave = cue::media::Wave::start(&probe(&path).unwrap(), || ()).unwrap();
+    let clock = std::time::Instant::now();
+    while wave.shape(3.5, 3.6, 1)[0] == 0.0 {
+        assert!(clock.elapsed().as_secs() < 10);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let s = wave.shape(0.0, 4.0, 8);
+    assert!(s[0] > 0.5 && s[7] > 0.5 && s[3] < 0.02 && s[4] < 0.02, "{s:?}");
+    assert_eq!(wave.shape(90.0, 91.0, 2), [0.0, 0.0], "past the end is silence");
 }

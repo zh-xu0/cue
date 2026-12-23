@@ -27,15 +27,25 @@ pub fn soft(text: &str) -> egui::Button<'static> {
 
 /// Any other button.
 pub fn plain(text: &str) -> egui::Button<'static> {
-    egui::Button::new(bold(text, 13.0).color(text_colour())).corner_radius(18)
-}
-
-fn text_colour() -> Color32 {
-    super::text()
+    egui::Button::new(bold(text, 13.0).color(super::text())).corner_radius(18)
 }
 
 fn dim(ui: &egui::Ui, c: Color32) -> Color32 {
-    if ui.is_enabled() { c } else { c.gamma_multiply(0.35) }
+    if ui.is_enabled() { c } else { c.gamma_multiply(0.5) }
+}
+
+/// Names a control for screen readers, where the name is not part of it.
+pub fn named(r: Response, name: &str) -> Response {
+    r.ctx.accesskit_node_builder(r.id, |node| node.set_label(name.to_string()));
+    r
+}
+
+/// Writes one line, with "…" where it runs out of room.
+pub fn short_text(p: &egui::Painter, at: egui::Pos2, text: &str, font: FontId, col: Color32, width: f32) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, col);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
+    let galley = p.layout_job(job);
+    p.galley(at, galley, col);
 }
 
 /// A button with only a picture. `tip` names it on hover and for screen readers.
@@ -48,7 +58,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> Response {
     if resp.hovered() || resp.has_focus() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
         ui.painter().rect_filled(r, 10.0, if resp.is_pointer_button_down_on() { hover() } else { raised() });
     }
-    icons::draw(ui.painter(), r.center(), 19.0, icon, dim(ui, text_colour()));
+    icons::draw(ui.painter(), r.center(), 19.0, icon, dim(ui, super::text()));
     resp.on_hover_text(tip)
 }
 
@@ -60,7 +70,7 @@ pub fn menu_item(ui: &mut egui::Ui, icon: Icon, label: &str, on: bool) -> bool {
             ui.painter().rect_filled(r, 10.0, raised());
         }
         icons::draw(ui.painter(), r.left_center() + vec2(20.0, 0.0), 18.0, icon, dim(ui, accent_text()));
-        ui.painter().text(r.left_center() + vec2(42.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), dim(ui, text_colour()));
+        ui.painter().text(r.left_center() + vec2(42.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), dim(ui, super::text()));
         resp.clicked()
     })
     .inner
@@ -144,7 +154,7 @@ pub fn section(ui: &mut egui::Ui, title: &str, mut on: Option<&mut bool>, add: i
         let faint = if usable { muted() } else { muted().gamma_multiply(0.3) };
         icons::draw(ui.painter(), r.left_center() + vec2(7.0, 0.0), 16.0, icon, faint);
         let font = FontId::new(13.5, super::bold_family());
-        ui.painter().text(r.left_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, title, font, dim(ui, text_colour()));
+        ui.painter().text(r.left_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, title, font, dim(ui, super::text()));
         ui.data_mut(|d| d.insert_temp(id, open));
         if open && usable {
             ui.add_space(2.0);
@@ -167,14 +177,14 @@ pub fn labelled(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui))
 
 /// A whole-number slider. Returns the new value only when it was moved: the
 /// widget rounds what it shows, and that must not alter the project by itself.
-pub fn whole(ui: &mut egui::Ui, value: f32, lo: f32, hi: f32, unit: &str) -> Option<f32> {
+pub fn whole(ui: &mut egui::Ui, name: &str, value: f32, lo: f32, hi: f32, unit: &str) -> Option<f32> {
     let shown = value.round().clamp(lo, hi);
     let mut v = shown;
     ui.spacing_mut().button_padding.x = 6.0;
     ui.spacing_mut().interact_size.x = 58.0;
     ui.spacing_mut().slider_width = (ui.available_width() - 58.0 - ui.spacing().item_spacing.x).max(40.0);
     ui.visuals_mut().selection.bg_fill = accent();
-    ui.add(egui::Slider::new(&mut v, lo..=hi).fixed_decimals(0).suffix(unit));
+    named(ui.add(egui::Slider::new(&mut v, lo..=hi).fixed_decimals(0).suffix(unit)), name);
     (v != shown).then_some(v)
 }
 
@@ -201,9 +211,11 @@ pub fn on_colour(c: [u8; 3]) -> Color32 {
 }
 
 pub fn swatches(ui: &mut egui::Ui, color: &mut [u8; 3]) {
+    const NAMES: [&str; 8] = ["White", "Green", "Light blue", "Red", "Yellow", "Pink", "Orange", "Purple"];
     ui.spacing_mut().item_spacing.x = 5.0;
-    for c in crate::model::PALETTE {
+    for (c, name) in crate::model::PALETTE.into_iter().zip(NAMES) {
         let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+        resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), *color == c, name));
         ui.painter().circle_filled(r.center(), 9.0, rgb(c));
         ui.painter().circle_stroke(r.center(), 9.0, edge());
         if *color == c {
@@ -271,6 +283,7 @@ fn picker(ui: &mut egui::Ui, color: &mut [u8; 3]) {
     let code = format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]);
     let mut text = ui.data(|d| d.get_temp::<String>(typed)).unwrap_or(code);
     let edit = ui.add(egui::TextEdit::singleline(&mut text).desired_width(90.0).margin(vec2(10.0, 5.0)));
+    let edit = named(edit, "Colour code");
     if edit.has_focus() {
         if let Some(c) = parse_code(&text) {
             *color = c;

@@ -71,21 +71,25 @@ fn event(out: &mut String, p: &Placed, st: &Style) {
             p.x, p.y, alpha(st.back_opacity), rectangle(w, h, r)
         );
     }
+    let border = |[r, g, b]: [u8; 3]| match st.outline {
+        true => format!("\\bord{:.2}\\3c&H{b:02X}{g:02X}{r:02X}&", st.outline_width * p.fs),
+        false => String::new(),
+    };
     if st.shadow {
         let off = st.shadow_offset * p.fs;
         let blur = st.shadow_blur * p.fs / BLUR_SIGMA;
         let alpha = alpha(st.shadow_opacity);
         let _ = writeln!(
             out,
-            "Dialogue: 1,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}\\blur{blur:.2}\\1c&H000000&\\1a&H{alpha:02X}&{pop}}}{text}",
-            p.x + off, p.y + off, p.fs
+            "Dialogue: 1,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}\\blur{blur:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&{pop}}}{text}",
+            p.x + off, p.y + off, p.fs, border([0; 3])
         );
     }
     let [r, g, bl] = p.color;
     let _ = writeln!(
         out,
-        "Dialogue: 2,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}\\1c&H{bl:02X}{g:02X}{r:02X}&{pop}}}{text}",
-        p.x, p.y, p.fs
+        "Dialogue: 2,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}{}\\1c&H{bl:02X}{g:02X}{r:02X}&{pop}}}{text}",
+        p.x, p.y, p.fs, border(st.outline_color)
     );
 }
 
@@ -96,9 +100,9 @@ pub fn script(doc: &Doc, font: &Font, w: u32, h: u32) -> String {
          [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, \
          Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, \
          Alignment, MarginL, MarginR, MarginV, Encoding\n\
-         Style: D,{},100,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\n\
+         Style: D,{},100,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,{},{},0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\n\
          [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-        font.family
+        font.family, -(font.bold as i32), -(font.italic as i32)
     );
     for p in place(doc, font, w, h) {
         event(&mut out, &p, &doc.style);

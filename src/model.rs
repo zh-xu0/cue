@@ -62,6 +62,10 @@ pub struct Style {
     pub max_width: f32,
     /// Distance between stacked captions, in line heights.
     pub stack_gap: f32,
+    /// A line around the letters, its width in line heights.
+    pub outline: bool,
+    pub outline_color: [u8; 3],
+    pub outline_width: f32,
     pub shadow: bool,
     pub shadow_opacity: f32,
     /// Shadow offset and blur, in line heights.
@@ -89,6 +93,9 @@ impl Default for Style {
             pos: [0.5, 0.865],
             max_width: 0.9,
             stack_gap: 1.2,
+            outline: false,
+            outline_color: [0, 0, 0],
+            outline_width: 0.05,
             shadow: true,
             shadow_opacity: 0.85,
             shadow_offset: 0.045,
@@ -106,7 +113,36 @@ impl Default for Style {
     }
 }
 
+/// The first quick colour that nobody has yet.
+pub fn free_colour(used: &[[u8; 3]]) -> Option<[u8; 3]> {
+    PALETTE.into_iter().find(|c| !used.contains(c))
+}
+
 impl Style {
+    pub fn sanitize(&mut self) {
+        // Opening a font on another computer would tell that computer who asked.
+        let far = |p: &PathBuf| p.to_string_lossy().starts_with(['\\', '/']) && p.to_string_lossy()[1..].starts_with(['\\', '/']);
+        self.font = self.font.take().filter(|p| !far(p));
+        self.pos = self.pos.map(|v| v.clamp(0.0, 1.0));
+        for (v, lo, hi) in [
+            (&mut self.size, 0.01, 1.0),
+            (&mut self.max_width, 0.1, 1.0),
+            (&mut self.stack_gap, 1.0, 5.0),
+            (&mut self.outline_width, 0.0, 0.3),
+            (&mut self.shadow_opacity, 0.0, 1.0),
+            (&mut self.shadow_offset, -1.0, 1.0),
+            (&mut self.shadow_blur, 0.0, 0.5),
+            (&mut self.back_opacity, 0.0, 1.0),
+            (&mut self.back_pad, 0.0, 3.0),
+            (&mut self.back_round, 0.0, 1.0),
+            (&mut self.overshoot, 0.1, 5.0),
+        ] {
+            *v = v.clamp(lo, hi);
+        }
+        self.grow_ms = self.grow_ms.min(10_000);
+        self.settle_ms = self.settle_ms.min(10_000);
+    }
+
     pub fn for_frame(w: u32, h: u32) -> Self {
         if h > w {
             // Clear of the buttons and description that phone apps draw at the bottom.
@@ -126,7 +162,7 @@ pub struct Doc {
 
 impl Doc {
     pub fn next_id(&self) -> u64 {
-        self.captions.iter().map(|c| c.id + 1).max().unwrap_or(1)
+        self.captions.iter().map(|c| c.id.saturating_add(1)).max().unwrap_or(1)
     }
 
     pub fn untimed(&self) -> usize {
@@ -140,11 +176,7 @@ impl Doc {
             return i;
         }
         let used: Vec<_> = self.speakers.iter().map(|s| s.color).collect();
-        let color = PALETTE
-            .iter()
-            .find(|c| !used.contains(c))
-            .copied()
-            .unwrap_or(PALETTE[self.speakers.len() % PALETTE.len()]);
+        let color = free_colour(&used).unwrap_or(PALETTE[used.len() % PALETTE.len()]);
         self.speakers.push(Speaker { name: name.trim().to_string(), color, pos: None, scale: None });
         self.speakers.len() - 1
     }
@@ -154,6 +186,28 @@ impl Doc {
         if self.speakers.is_empty() && !self.captions.is_empty() {
             self.speaker_index("Speaker 1");
         }
+        // An id near the very top would leave no room for new ones.
+        if self.captions.iter().any(|c| c.id > u64::MAX / 2) {
+            (0..).zip(&mut self.captions).for_each(|(i, c)| c.id = i + 1);
+        }
+        let place = |p: &mut Option<[f32; 2]>| {
+            if let Some(p) = p {
+                *p = p.map(|v| v.clamp(0.0, 1.0));
+            }
+        };
+        let scale = |s: &mut Option<f32>| *s = s.map(|v| v.clamp(0.05, 20.0));
+        for s in &mut self.speakers {
+            place(&mut s.pos);
+            scale(&mut s.scale);
+        }
+        for c in &mut self.captions {
+            place(&mut c.pos);
+            scale(&mut c.scale);
+            for t in [&mut c.start, &mut c.end].into_iter().flatten() {
+                *t = t.clamp(0.0, 1e6);
+            }
+        }
+        self.style.sanitize();
         let n = self.speakers.len();
         let mut seen = std::collections::HashSet::new();
         let mut next = self.next_id();
@@ -179,6 +233,15 @@ pub fn project_path(video: &Path) -> PathBuf {
     let mut name = video.file_name().unwrap_or_default().to_os_string();
     name.push(".cue.json");
     video.with_file_name(name)
+}
+
+/// Where a project goes when the video's own folder cannot be written to.
+pub fn spare_path(video: &Path) -> PathBuf {
+    // FNV-1a, so that videos of the same name in different folders differ.
+    let hash = video.as_os_str().as_encoded_bytes().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ *b as u64).wrapping_mul(0x100_0000_01b3)
+    });
+    crate::tools::data_dir().join("projects").join(format!("{hash:016x}.cue.json"))
 }
 
 pub fn save(doc: &Doc, path: &Path) -> Result<(), String> {
@@ -214,6 +277,10 @@ pub struct History {
 impl History {
     pub fn reset(&mut self, doc: &Doc) {
         *self = History { current: doc.clone(), ..Default::default() };
+    }
+    /// The document as of the last commit.
+    pub fn current(&self) -> &Doc {
+        &self.current
     }
     /// Returns true if the document had changed since the last commit.
     pub fn commit(&mut self, doc: &Doc) -> bool {
@@ -282,6 +349,22 @@ mod tests {
         d.sanitize();
         assert_eq!(d.captions[1].speaker, 0);
         assert_ne!(d.captions[0].id, d.captions[1].id);
+    }
+
+    #[test]
+    fn sanitize_survives_a_hand_edited_project() {
+        let mut d = sample();
+        d.captions[0].id = u64::MAX;
+        d.captions[0].scale = Some(1e9);
+        d.style.size = 1e9;
+        d.style.shadow_blur = 1e9;
+        d.style.font = Some(r"\\somewhere\x.ttf".into());
+        d.sanitize();
+        assert_eq!((d.captions[0].id, d.next_id(), &d.style.font), (1, 2, &None));
+        assert!(d.style.size <= 1.0 && d.style.shadow_blur <= 0.5 && d.captions[0].scale <= Some(20.0));
+        d.style.font = Some("/usr/share/fonts/x.ttf".into());
+        d.sanitize();
+        assert!(d.style.font.is_some());
     }
 
     #[test]

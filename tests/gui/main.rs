@@ -1,5 +1,8 @@
 //! Drives the real interface headlessly. Set CUE_SHOTS to a folder to keep
 //! screenshots, and CUE_CLIP to use a particular landscape video.
+mod features;
+mod fixes;
+
 use cue::app::{App, Dialog, Scope};
 use cue::tools::TempDir;
 use eframe::egui::{self, pos2, vec2, Key, Pos2};
@@ -51,6 +54,13 @@ fn build(foreign: bool) -> H {
     build_alone(foreign)
 }
 
+/// Every test remembers things in a file of its own.
+fn own_settings() -> PathBuf {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    cue::tools::data_dir().join(format!("settings-{n}.json"))
+}
+
 fn build_alone(foreign: bool) -> H {
     setup();
     // Short steps, or two clicks would be too far apart to be a double-click.
@@ -59,7 +69,7 @@ fn build_alone(foreign: bool) -> H {
     let mut h = b.with_size(vec2(1360.0, 860.0)).with_max_steps(30).wgpu().build_ui_state(
         |ui, app: &mut Option<App>| {
             let app = app.get_or_insert_with(|| {
-                let mut a = App::new(ui.ctx());
+                let mut a = App::with_settings(ui.ctx(), own_settings());
                 a.volume = 0.0;
                 a
             });
@@ -185,8 +195,9 @@ fn landscape_flow() {
     // Switching the theme is remembered and leaves the project alone.
     let doc = app(&mut h).doc.clone();
     menu(&mut h, "Light theme");
-    assert!(app(&mut h).light && app(&mut h).doc == doc);
-    assert!(App::new(&egui::Context::default()).light);
+    assert!(app(&mut h).settings.light && app(&mut h).doc == doc);
+    let file = app(&mut h).settings_file.clone();
+    assert!(App::with_settings(&egui::Context::default(), file).settings.light);
     cue::ui::theme(&app(&mut h).ctx.clone(), true);
     h.run_steps(2);
     shot(&mut h, "13-light");
@@ -200,7 +211,7 @@ fn landscape_flow() {
     app(&mut h).dialog = None;
     h.run_steps(2);
     menu(&mut h, "Dark theme");
-    assert!(!app(&mut h).light);
+    assert!(!app(&mut h).settings.light);
 
     assert_eq!(app(&mut h).doc.style, cue::model::Style::default(), "looking must not edit");
 
@@ -255,7 +266,7 @@ fn landscape_flow() {
     let out = tmp.path().join("done.mp4");
     app(&mut h).start_export(cue::export::Kind::Burned { nvenc: false }, &out);
     wait(&mut h, "export", |a| !a.exporting());
-    assert_eq!(app(&mut h).job.as_ref().unwrap().state(), cue::export::State::Done);
+    assert_eq!(app(&mut h).job.as_ref().unwrap().state(), cue::export::State::Done(out.clone()));
     assert!(out.is_file());
     shot(&mut h, "8-exported");
 }
@@ -322,7 +333,7 @@ fn playback_keeps_real_time() {
     let real = clock.elapsed().as_secs_f64();
     assert!((real - 2.0).abs() < 0.25, "2 s of video took {real:.2} s");
     wait(&mut h, "stops at the end", |a| a.player.is_none());
-    app(&mut h).error.is_none().then_some(()).unwrap();
+    assert_eq!(app(&mut h).error, None);
 }
 
 #[test]
@@ -434,7 +445,7 @@ fn shortcuts_are_listed() {
     h.run_steps(3);
     click(&mut h, "Shortcuts");
     assert_eq!(app(&mut h).dialog, Some(Dialog::Shortcuts));
-    h.get_by_label("Set who said it, then go to the next");
+    h.get_by_label("Set who said it, then go on");
     settle(&mut h);
     shot(&mut h, "22-shortcuts");
     click(&mut h, "Close");

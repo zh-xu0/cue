@@ -39,13 +39,39 @@ fn back_pad(st: &Style) -> Option<(f32, f32)> {
     st.back.then_some((pad, (pad - 0.15).max(0.0)))
 }
 
+/// Cuts a word that is wider than a whole line into pieces that fit.
+fn pieces(word: &str, max: f32, measure: &impl Fn(&str) -> f32) -> Vec<String> {
+    if measure(word) <= max {
+        return vec![word.to_string()];
+    }
+    let mut out = vec![String::new()];
+    for c in word.chars() {
+        let cur = out.last_mut().unwrap();
+        cur.push(c);
+        if cur.chars().count() > 1 && measure(cur) > max {
+            cur.pop();
+            out.push(c.to_string());
+        }
+    }
+    out
+}
+
 fn wrap(text: &str, max: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    // Each paragraph as pieces, and whether a space goes before each one.
+    let paras: Vec<Vec<(bool, String)>> = text
+        .split('\n')
+        .map(|p| {
+            let words = p.split_whitespace().map(|w| pieces(w, max, &measure));
+            words.flat_map(|w| w.into_iter().enumerate().map(|(i, s)| (i == 0, s))).collect()
+        })
+        .collect();
     let greedy = |limit: f32| {
         let mut lines: Vec<String> = Vec::new();
-        for para in text.split('\n') {
+        for para in &paras {
             let mut cur = String::new();
-            for word in para.split_whitespace() {
-                let next = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+            for (space, word) in para {
+                let gap = if cur.is_empty() || !space { "" } else { " " };
+                let next = format!("{cur}{gap}{word}");
                 if !cur.is_empty() && measure(&next) > limit {
                     lines.push(std::mem::replace(&mut cur, word.to_string()));
                 } else {
@@ -201,6 +227,17 @@ mod tests {
         assert!(p[0].width <= 1080.0 * d.style.max_width);
         let bottom = |q: &Placed| q.y + q.height() / 2.0;
         assert!((bottom(&p[0]) - bottom(&p[1])).abs() < 0.1);
+    }
+
+    #[test]
+    fn a_word_wider_than_the_frame_is_cut() {
+        let long = "A".repeat(20) + &"H".repeat(80);
+        let d = doc(&[("A", &format!("oh {long} no"), 0.0, 1.0)]);
+        for (w, h) in [(1920, 1080), (1080, 1920)] {
+            let p = place(&d, &Font::bundled(), w, h).remove(0);
+            assert!(p.width <= w as f32 * d.style.max_width, "{}", p.width);
+            assert_eq!(p.lines.concat().replace(' ', ""), format!("oh{long}no"), "nothing is lost");
+        }
     }
 
     #[test]

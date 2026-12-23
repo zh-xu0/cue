@@ -10,6 +10,9 @@ pub struct Font {
     pub data: Arc<Vec<u8>>,
     pub family: String,
     pub path: Option<PathBuf>,
+    /// Its place in its family, which libass needs to find it.
+    pub bold: bool,
+    pub italic: bool,
     /// Font units.
     pub ascent: f32,
     pub descent: f32,
@@ -17,7 +20,7 @@ pub struct Font {
 
 impl Font {
     pub fn from_bytes(data: Vec<u8>, path: Option<PathBuf>) -> Result<Font, String> {
-        let (family, ascent, descent) = {
+        let (family, bold, italic, ascent, descent) = {
             let face = Face::parse(&data, 0).map_err(|e| format!("not a usable font: {e}"))?;
             let names = |id| {
                 face.names()
@@ -39,9 +42,9 @@ impl Font {
             if a + d <= 0.0 {
                 return Err("the font has no usable size information".into());
             }
-            (family, a, d)
+            (family, face.is_bold(), face.is_italic(), a, d)
         };
-        Ok(Font { data: Arc::new(data), family, path, ascent, descent })
+        Ok(Font { data: Arc::new(data), family, path, bold, italic, ascent, descent })
     }
 
     pub fn bundled() -> Font {

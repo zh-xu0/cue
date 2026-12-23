@@ -1,0 +1,128 @@
+//! Finding out when lines are spoken: tapping along and Whisper.
+mod align;
+mod model;
+mod phrases;
+mod tap;
+mod whisper;
+
+pub use align::{align, Outcome};
+pub use model::{Download, Model};
+pub use phrases::phrases;
+pub use tap::{Tap, REACTION};
+
+use crate::media::VideoInfo;
+use crate::model::Doc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word {
+    pub text: String,
+    /// Written straight after the previous word, as in Chinese or Thai.
+    pub joined: bool,
+    pub start: f64,
+    pub end: f64,
+}
+
+#[derive(Clone, Debug)]
+pub enum Status {
+    Working(String),
+    Downloading(Download),
+    /// The words, and the language they are in.
+    Heard(Vec<Word>, String),
+    /// The project with its captions timed.
+    Timed(Doc, Outcome),
+    Cancelled,
+    Failed(String),
+}
+
+pub struct Listener {
+    pub status: Arc<Mutex<Status>>,
+    pub cancel: Arc<AtomicBool>,
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// What to do with the words once they are heard.
+pub enum Task {
+    /// Write new captions from them.
+    Write,
+    /// Time these captions; every one of them, or only those without a time.
+    Time { doc: Doc, all: bool },
+}
+
+pub fn listen(info: &VideoInfo, model: Model, language: &'static str, task: Task, wake: impl Fn() + Send + Sync + 'static) -> Listener {
+    let status = Arc::new(Mutex::new(Status::Working("Starting".into())));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let l = Listener { status: status.clone(), cancel: cancel.clone() };
+    let info = info.clone();
+    std::thread::spawn(move || {
+        let set = |s: Status| {
+            *status.lock().unwrap() = s;
+            wake();
+        };
+        let say = |s: &str| set(Status::Working(s.into()));
+        let r = (|| {
+            // Better to find out now than after a long download.
+            whisper::check()?;
+            if !model.ready() {
+                say("Connecting to download the speech model");
+                model.fetch(&cancel, |d| set(Status::Downloading(d)))?;
+            }
+            let (words, language) = whisper::transcribe(&info.path, model, language, info.duration, &cancel, say)?;
+            Ok(match task {
+                Task::Write => Status::Heard(words, language),
+                Task::Time { mut doc, all } => {
+                    say("Matching the words to your captions");
+                    let outcome = align(&mut doc, &words, all);
+                    Status::Timed(doc, outcome)
+                }
+            })
+        })();
+        set(match r {
+            _ if cancel.load(Ordering::Relaxed) => Status::Cancelled,
+            Ok(s) => s,
+            Err(e) => Status::Failed(e),
+        });
+    });
+    l
+}
+
+/// Languages offered in the app, with Whisper's codes.
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("auto", "Detect language"), ("en", "English"), ("ar", "Arabic"), ("zh", "Chinese"), ("nl", "Dutch"),
+    ("tl", "Filipino"), ("fr", "French"), ("de", "German"), ("hi", "Hindi"), ("id", "Indonesian"), ("it", "Italian"),
+    ("ja", "Japanese"), ("ko", "Korean"), ("ms", "Malay"), ("pl", "Polish"), ("pt", "Portuguese"), ("ru", "Russian"),
+    ("es", "Spanish"), ("th", "Thai"), ("tr", "Turkish"), ("uk", "Ukrainian"), ("vi", "Vietnamese"),
+];
+
+/// Letters from scripts that do not put spaces between words.
+fn spaceless(c: char) -> bool {
+    matches!(c as u32, 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF | 0x3040..=0x30FF | 0x3400..=0x9FFF | 0x20000..=0x3FFFF)
+}
+/// Vowel signs and tone marks that belong to the letter before them.
+fn attached(c: char) -> bool {
+    matches!(c as u32, 0x0E31 | 0x0E33..=0x0E3A | 0x0E47..=0x0E4E)
+}
+
+#[cfg(test)]
+mod testing {
+    use super::*;
+    use crate::transcript;
+
+    pub fn doc(s: &str) -> Doc {
+        let mut d = Doc::default();
+        transcript::apply(&transcript::parse(s), &mut d);
+        d
+    }
+    pub fn heard(s: &str) -> Vec<Word> {
+        s.split_whitespace()
+            .enumerate()
+            .map(|(i, w)| Word { text: w.into(), joined: false, start: i as f64 * 0.5, end: i as f64 * 0.5 + 0.4 })
+            .collect()
+    }
+}
