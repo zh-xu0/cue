@@ -6,7 +6,7 @@ CUE is made by Zachary Xu and is under the [MIT licence](LICENSE). It is built o
 
 | Name | By | Used for | Licence |
 |---|---|---|---|
-| [Catppuccin Macchiato](https://github.com/catppuccin/catppuccin) | Catppuccin | the colours of the interface | MIT |
+| [Catppuccin](https://github.com/catppuccin/catppuccin) | Catppuccin | the colours of the interface: Macchiato (dark) and Latte (light) | MIT |
 
 ## Speech recognition
 

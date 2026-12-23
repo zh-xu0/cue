@@ -16,7 +16,7 @@ const fn c(
 
 pub const CREDITS: &[(&str, &[Credit])] = &[
     ("Theme", &[
-        c("Catppuccin Macchiato", "Catppuccin", "the colours of the interface", "MIT", "https://github.com/catppuccin/catppuccin"),
+        c("Catppuccin", "Catppuccin", "the colours of the interface: Macchiato (dark) and Latte (light)", "MIT", "https://github.com/catppuccin/catppuccin"),
     ]),
     ("Speech recognition", &[
         c("Whisper", "OpenAI", "the speech models used by Auto-time", "MIT", "https://github.com/openai/whisper"),

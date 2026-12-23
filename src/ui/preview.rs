@@ -1,5 +1,5 @@
 //! The video with live captions that can be dragged.
-use super::{rgb, ACCENT};
+use super::{rgb, accent};
 use crate::app::{App, Scope};
 use crate::layout::{place, pop_scale, Placed};
 use crate::raster::{self, Mask};
@@ -101,7 +101,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     let id_of = |p: &Placed| app.doc.captions[p.index].id;
     let hover = resp.hover_pos().and_then(|m| now.iter().rev().find(|p| area(p).contains(m)));
     if let Some(p) = now.iter().find(|p| Some(id_of(p)) == app.selected) {
-        paint.rect_stroke(area(p), 3.0, Stroke::new(1.5, ACCENT), StrokeKind::Outside);
+        paint.rect_stroke(area(p), 3.0, Stroke::new(1.5, accent()), StrokeKind::Outside);
     }
     if let Some(p) = hover {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
@@ -144,7 +144,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         if (x - 0.5).abs() < 0.012 {
             x = 0.5;
             let line = [pos2(view.center().x, view.top()), pos2(view.center().x, view.bottom())];
-            paint.line_segment(line, Stroke::new(1.0, ACCENT));
+            paint.line_segment(line, Stroke::new(1.0, accent()));
         }
         let (id, scope) = (d.id, app.scope);
         if by.length() > 0.0 {

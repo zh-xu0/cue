@@ -69,6 +69,7 @@ pub struct App {
     pub message: String,
     pub error: Option<String>,
     pub show_licences: bool,
+    pub light: bool,
 
     pub masks: HashMap<ui::preview::MaskKey, ui::preview::Masks>,
     pub drag: Option<ui::preview::Drag>,
@@ -84,9 +85,15 @@ fn colours_file() -> PathBuf {
     tools::data_dir().join("colours.json")
 }
 
+fn theme_file() -> PathBuf {
+    tools::data_dir().join("theme.txt")
+}
+
 impl App {
     pub fn new(ctx: &egui::Context) -> App {
-        ui::theme(ctx);
+        let light = std::fs::read_to_string(theme_file()).is_ok_and(|s| s.trim() == "light");
+        ui::fonts(ctx);
+        ui::theme(ctx, light);
         let (font, font_note) = Font::resolve(None);
         let colours = std::fs::read(colours_file())
             .ok()
@@ -122,6 +129,7 @@ impl App {
             message: String::new(),
             error: None,
             show_licences: false,
+            light,
             masks: HashMap::new(),
             drag: None,
             stage: egui::Rect::ZERO,
@@ -136,6 +144,15 @@ impl App {
             );
         }
         app
+    }
+
+    /// Switches between the dark and light theme and remembers the choice.
+    pub fn set_light(&mut self, light: bool) {
+        self.light = light;
+        ui::theme(&self.ctx, light);
+        let f = theme_file();
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        let _ = std::fs::write(f, if light { "light" } else { "dark" });
     }
 
     // ---- files -------------------------------------------------------------

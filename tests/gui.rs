@@ -162,6 +162,22 @@ fn landscape_flow() {
     settle(&mut h);
     shot(&mut h, "5-main");
 
+    // Switching the theme is remembered and leaves the project alone.
+    let doc = app(&mut h).doc.clone();
+    click(&mut h, "Light");
+    assert!(app(&mut h).light && app(&mut h).doc == doc);
+    assert!(App::new(&egui::Context::default()).light);
+    cue::ui::theme(&app(&mut h).ctx.clone(), true);
+    h.run_steps(2);
+    shot(&mut h, "13-light");
+    app(&mut h).dialog = Some(Dialog::Export);
+    settle(&mut h);
+    shot(&mut h, "14-light-export");
+    app(&mut h).dialog = None;
+    h.run_steps(2);
+    click(&mut h, "Dark");
+    assert!(!app(&mut h).light);
+
     assert_eq!(app(&mut h).doc.style, cue::model::Style::default(), "looking must not edit");
 
     // Drag one caption, then undo.
@@ -243,6 +259,13 @@ fn vertical_tap_to_time() {
     let pressed = app(&mut h).tap.as_ref().unwrap().pressed.expect("key is down");
     wait(&mut h, "half a second", |a| a.t > pressed + 0.5);
     shot(&mut h, "9-vertical-tap");
+    if std::env::var_os("CUE_SHOTS").is_some() {
+        let ctx = app(&mut h).ctx.clone();
+        cue::ui::theme(&ctx, true);
+        h.run_steps(2);
+        shot(&mut h, "15-light-tap");
+        cue::ui::theme(&ctx, false);
+    }
     h.step();
     let released = app(&mut h).t;
     h.key_up(Key::Space);

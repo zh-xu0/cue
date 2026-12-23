@@ -1,5 +1,5 @@
 //! Caption list, inspector and the tap-to-time strip.
-use super::{clock, heading, note, primary, rgb, ACCENT, INK, MUTED, WARN};
+use super::{accent_text, edge, name_colour, ON_ACCENT, clock, heading, note, primary, rgb, accent, ink, muted, warn};
 use crate::app::{App, Scope};
 use crate::model::{Style, PALETTE};
 use crate::transcript;
@@ -31,23 +31,24 @@ pub fn captions(app: &mut App, ui: &mut egui::Ui) {
             let showing = c.span().is_some_and(|(a, b)| a <= app.t && app.t < b);
             let p = ui.painter_at(r);
             if on || resp.hovered() {
-                p.rect_filled(r.shrink2(vec2(0.0, 1.0)), 4.0, if on { super::RAISED } else { INK });
+                p.rect_filled(r.shrink2(vec2(0.0, 1.0)), 4.0, if on { super::raised() } else { ink() });
             }
             let bar = egui::Rect::from_min_size(r.min + vec2(3.0, 7.0), vec2(if showing { 6.0 } else { 3.0 }, H - 14.0));
             p.rect_filled(bar, 1.5, rgb(s.color));
+            p.rect_stroke(bar, 1.5, edge(), StrokeKind::Outside);
             let (when, col) = match (c.span(), c.check) {
-                (Some((a, _)), false) => (clock(a), MUTED),
-                (Some((a, _)), true) => (format!("{}  check", clock(a)), WARN),
-                (None, _) => ("no time yet".into(), WARN),
+                (Some((a, _)), false) => (clock(a), muted()),
+                (Some((a, _)), true) => (format!("{}  check", clock(a)), warn()),
+                (None, _) => ("no time yet".into(), warn()),
             };
-            p.text(r.min + vec2(16.0, 6.0), Align2::LEFT_TOP, &s.name, FontId::proportional(11.5), rgb(s.color));
+            p.text(r.min + vec2(16.0, 6.0), Align2::LEFT_TOP, &s.name, FontId::proportional(11.5), name_colour(s.color));
             p.text(r.right_top() + vec2(-8.0, 6.0), Align2::RIGHT_TOP, when, FontId::proportional(11.5), col);
             p.with_clip_rect(r.shrink2(vec2(8.0, 0.0))).text(
                 r.min + vec2(16.0, 22.0),
                 Align2::LEFT_TOP,
                 c.text.replace('\n', " "),
                 FontId::proportional(14.0),
-                super::TEXT,
+                super::text(),
             );
             if resp.clicked() {
                 click = Some(c.id);
@@ -64,8 +65,9 @@ fn swatches(ui: &mut egui::Ui, color: &mut [u8; 3]) {
     for c in PALETTE {
         let (r, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
         ui.painter().rect_filled(r, 4.0, rgb(c));
+        ui.painter().rect_stroke(r, 4.0, edge(), StrokeKind::Inside);
         if *color == c {
-            ui.painter().rect_stroke(r.expand(1.5), 5.0, Stroke::new(1.5, ACCENT), StrokeKind::Outside);
+            ui.painter().rect_stroke(r.expand(1.5), 5.0, Stroke::new(1.5, accent()), StrokeKind::Outside);
         }
         if resp.clicked() {
             *color = c;
@@ -135,7 +137,7 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
             ui,
             |ui| {
                 for (k, s) in doc.speakers.iter().enumerate() {
-                    ui.selectable_value(&mut doc.captions[i].speaker, k, RichText::new(&s.name).color(rgb(s.color)));
+                    ui.selectable_value(&mut doc.captions[i].speaker, k, RichText::new(&s.name).color(name_colour(s.color)));
                 }
             },
         );
@@ -228,7 +230,7 @@ fn whole(ui: &mut egui::Ui, value: f32, lo: f32, hi: f32) -> Option<f32> {
 
 fn side_label(ui: &mut egui::Ui, text: &str) {
     let (r, _) = ui.allocate_exact_size(vec2(92.0, 20.0), Sense::hover());
-    ui.painter().text(r.left_center(), Align2::LEFT_CENTER, text, FontId::proportional(13.0), super::TEXT);
+    ui.painter().text(r.left_center(), Align2::LEFT_CENTER, text, FontId::proportional(13.0), super::text());
 }
 
 fn style(app: &mut App, ui: &mut egui::Ui) {
@@ -243,7 +245,7 @@ fn style(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     if let Some(n) = &app.font_note {
-        ui.add(egui::Label::new(RichText::new(n).color(WARN).size(12.5)).wrap());
+        ui.add(egui::Label::new(RichText::new(n).color(warn()).size(12.5)).wrap());
     }
     let s = &mut app.doc.style;
     let slider = |ui: &mut egui::Ui, label: &str, v: &mut f32, lo: f32, hi: f32, unit: f32| {
@@ -288,7 +290,7 @@ pub fn tap(app: &mut App, ui: &mut egui::Ui) {
     let line = |k: usize| {
         let c = tap.queue.get(k).and_then(|id| app.caption(*id))?;
         let s = &app.doc.speakers[c.speaker];
-        Some((s.name.clone(), c.text.clone(), rgb(s.color)))
+        Some((s.name.clone(), c.text.clone(), s.color))
     };
     let (now, next) = (line(tap.done), line(tap.done + 1));
     let (held, done, total) = (tap.pressed.is_some(), tap.done, tap.queue.len());
@@ -297,19 +299,19 @@ pub fn tap(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(8.0);
     ui.vertical_centered(|ui| {
         if let Some((name, text, col)) = now {
-            ui.label(RichText::new(name).color(col).size(13.0));
-            let t = RichText::new(text).size(26.0).strong().color(if held { INK } else { col });
-            ui.label(if held { t.background_color(col) } else { t });
+            ui.label(RichText::new(name).color(name_colour(col)).size(13.0));
+            let t = RichText::new(text).size(26.0).strong().color(if held { ON_ACCENT } else { name_colour(col) });
+            ui.label(if held { t.background_color(rgb(col)) } else { t });
         }
         let after = next.map_or("last line".into(), |(n, t, _)| format!("next: {n}: {t}"));
-        ui.label(RichText::new(after).color(MUTED));
+        ui.label(RichText::new(after).color(muted()));
         ui.add_space(4.0);
         let hint = if playing { "Hold Space while this line is spoken, then let go" } else { "Press Space to start the video" };
-        ui.label(RichText::new(hint).color(ACCENT));
+        ui.label(RichText::new(hint).color(accent_text()));
     });
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("{done} of {total} done")).color(MUTED));
+        ui.label(RichText::new(format!("{done} of {total} done")).color(muted()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             end = ui.add(primary("Finish")).on_hover_text("Esc").clicked();
             back = ui.add_enabled(done > 0, egui::Button::new("Redo last line")).on_hover_text("Backspace").clicked();

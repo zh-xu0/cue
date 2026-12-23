@@ -11,6 +11,7 @@ A small desktop app that adds colour-coded, animated captions to videos. Give it
 - Fills in missing times: hold Space while each line is spoken, or let Whisper match the words on your own computer.
 - Lets you drag captions on the video and on a timeline, for one caption, one person or everyone.
 - Exports a finished MP4, or a transparent ProRes 4444 `.mov` to lay over an edit in DaVinci Resolve.
+- Has a dark and a light theme.
 - Saves as you go, next to the video, in a file ending `.cue.json`.
 
 ## Transcript format
@@ -77,7 +78,7 @@ The tests render real clips with ffmpeg and check that the preview and the expor
 
 ## Credits
 
-- **Theme:** [Catppuccin](https://github.com/catppuccin/catppuccin) Macchiato, by Catppuccin (MIT)
+- **Theme:** [Catppuccin](https://github.com/catppuccin/catppuccin) Macchiato (dark) and Latte (light), by Catppuccin (MIT)
 - **Speech recognition:** [Whisper](https://github.com/openai/whisper) by OpenAI (MIT), run by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) by the ggml authors (MIT)
 - **Fonts:** [Anton](https://github.com/googlefonts/AntonFont) (SIL OFL 1.1), Ubuntu Light (Ubuntu Font Licence 1.0), [Hack](https://github.com/source-foundry/Hack) (MIT and Bitstream Vera) and [emoji-icon-font](https://github.com/jslegers/emoji-icon-font) (MIT). Impact is used if it is on your computer and is not included.
 - **Video:** [FFmpeg](https://ffmpeg.org) (GPL in the Windows zip), with libass and x264

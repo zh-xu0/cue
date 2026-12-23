@@ -1,5 +1,5 @@
 //! Transcript, colours, timing, export and error windows.
-use super::{clock, heading, note, primary, MUTED, WARN};
+use super::{clock, heading, note, primary, muted, warn};
 use crate::app::{App, Dialog};
 use crate::credits::{CREDITS, LICENCES};
 use crate::export::{Kind, State};
@@ -10,8 +10,8 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 fn modal(id: Id) -> egui::Modal {
-    let frame = egui::Frame::new().fill(super::PANEL).corner_radius(8).inner_margin(18);
-    egui::Modal::new(id).frame(frame.stroke(egui::Stroke::new(1.0, super::RAISED)))
+    let frame = egui::Frame::new().fill(super::panel()).corner_radius(8).inner_margin(18);
+    egui::Modal::new(id).frame(frame.stroke(egui::Stroke::new(1.0, super::raised())))
 }
 
 pub fn show(app: &mut App, root: &mut egui::Ui) {
@@ -64,7 +64,7 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
             app.message = "Prompt copied.".into();
         }
         if app.message == "Prompt copied." {
-            ui.label(RichText::new("Copied. Paste it into an AI chat, then add your rough transcript after it.").color(MUTED));
+            ui.label(RichText::new("Copied. Paste it into an AI chat, then add your rough transcript after it.").color(muted()));
         }
     });
     let edit = egui::ScrollArea::vertical().id_salt("draft").max_height(300.0).show(ui, |ui| {
@@ -96,7 +96,7 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
     if !p.warnings.is_empty() {
         egui::ScrollArea::vertical().id_salt("warnings").max_height(90.0).show(ui, |ui| {
             for w in &p.warnings {
-                ui.label(RichText::new(w).color(WARN).size(12.5));
+                ui.label(RichText::new(w).color(warn()).size(12.5));
             }
         });
     }
@@ -146,7 +146,7 @@ fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
                 None => {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(RichText::new("This can take as long as the video on a slower computer.").color(MUTED));
+                        ui.label(RichText::new("This can take as long as the video on a slower computer.").color(muted()));
                     });
                 }
             }
@@ -186,9 +186,9 @@ fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
         app.start_whisper();
     }
     if !tool {
-        ui.label(RichText::new("whisper-cli was not found next to CUE, so this is switched off.").color(WARN));
+        ui.label(RichText::new("whisper-cli was not found next to CUE, so this is switched off.").color(warn()));
     } else if !sound {
-        ui.label(RichText::new("This video has no sound.").color(WARN));
+        ui.label(RichText::new("This video has no sound.").color(warn()));
     }
     ui.separator();
     ui.button("Close").clicked()
@@ -236,7 +236,7 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
     heading(ui, "Export");
     let left = app.doc.untimed();
     if left > 0 {
-        ui.label(RichText::new(format!("{left} without a time will be left out.")).color(WARN));
+        ui.label(RichText::new(format!("{left} without a time will be left out.")).color(warn()));
     }
     ui.separator();
     heading(ui, "Finished video (.mp4)");

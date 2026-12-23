@@ -34,6 +34,6 @@ Ctrl+scroll    zoom the timeline
 Your work saves by itself next to the video, in a file ending .cue.json.
 
 Credits
-CUE is made by Zachary Xu. Its colours are Catppuccin Macchiato, and Auto-time
-uses Whisper by OpenAI through whisper.cpp. The Credits button in the app and
+CUE is made by Zachary Xu. Its colours are Catppuccin Macchiato and Latte,
+and Auto-time uses Whisper by OpenAI through whisper.cpp. The Credits button in the app and
 the "licences" folder list everyone whose work is included.

@@ -1,5 +1,5 @@
 //! Transport controls and the caption blocks, one row per person.
-use super::{clock, rgb, ACCENT, INK, MUTED, RAISED};
+use super::{edge, is_light, name_colour, clock, rgb, accent, ink, muted, raised};
 use crate::app::App;
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind};
 
@@ -53,7 +53,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let row = (visible / rows as f32).clamp(9.0, ROW);
     let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     let paint = ui.painter_at(rect);
-    paint.rect_filled(rect, 4.0, INK);
+    paint.rect_filled(rect, 4.0, ink());
     let track = Rect::from_min_max(pos2(rect.left() + NAMES, rect.top()), rect.max);
     let total = app.duration().max(0.1);
     let fit = track.width() / total as f32;
@@ -88,10 +88,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     while n * step <= scroll + span {
         let x = x_of(n * step);
         if x >= track.left() {
-            paint.line_segment([pos2(x, rect.top() + 14.0), pos2(x, rect.bottom())], Stroke::new(1.0, RAISED));
+            paint.line_segment([pos2(x, rect.top() + 14.0), pos2(x, rect.bottom())], Stroke::new(1.0, raised()));
             let label = clock(n * step);
             let label = if step >= 1.0 { &label[..label.len() - 3] } else { &label };
-            paint.text(pos2(x + 3.0, rect.top() + 2.0), Align2::LEFT_TOP, label, FontId::proportional(10.5), MUTED);
+            paint.text(pos2(x + 3.0, rect.top() + 2.0), Align2::LEFT_TOP, label, FontId::proportional(10.5), muted());
         }
         n += 1.0;
     }
@@ -104,12 +104,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     for (i, s) in app.doc.speakers.iter().enumerate() {
         let y = top + row * i as f32;
         ui.painter_at(Rect::from_min_max(rect.min, pos2(track.left() - 4.0, rect.bottom()))).text(
-            pos2(rect.left() + 8.0, y + row / 2.0),
+            pos2(rect.left() + if is_light() { 13.0 } else { 8.0 }, y + row / 2.0),
             Align2::LEFT_CENTER,
             &s.name,
             FontId::proportional((row * 0.55).min(12.5)),
-            rgb(s.color),
+            name_colour(s.color),
         );
+        if is_light() {
+            let dot = Rect::from_min_size(pos2(rect.left() + 3.0, y + row * 0.25), vec2(5.0, row * 0.5));
+            paint.rect_filled(dot, 1.5, rgb(s.color));
+            paint.rect_stroke(dot, 1.5, edge(), StrokeKind::Outside);
+        }
     }
     app.timeline.blocks.clear();
     for c in &app.doc.captions {
@@ -123,8 +128,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let col = rgb(app.doc.speakers[c.speaker].color);
         let sel = app.selected == Some(c.id);
         clip.rect_filled(r, 3.0, col.gamma_multiply(if sel { 1.0 } else { 0.72 }));
+        clip.rect_stroke(r, 3.0, edge(), StrokeKind::Inside);
         if sel {
-            clip.rect_stroke(r, 3.0, Stroke::new(2.0, ACCENT), StrokeKind::Outside);
+            clip.rect_stroke(r, 3.0, Stroke::new(2.0, accent()), StrokeKind::Outside);
         }
         if r.width() > 24.0 && row > 14.0 {
             let lum = 0.3 * col.r() as f32 + 0.59 * col.g() as f32 + 0.11 * col.b() as f32;
@@ -150,7 +156,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     let x = x_of(app.t);
-    clip.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.5, ACCENT));
+    clip.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.5, accent()));
 
     if app.tap.is_some() {
         return;

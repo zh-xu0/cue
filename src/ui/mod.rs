@@ -7,29 +7,104 @@ pub mod timeline;
 use crate::app::{App, Dialog};
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, RichText, Stroke};
 
-/// Catppuccin Macchiato (https://catppuccin.com), MIT, Copyright (c) 2021 Catppuccin.
-mod macchiato {
-    use eframe::egui::Color32;
-    pub const PINK: Color32 = Color32::from_rgb(0xf5, 0xbd, 0xe6);
-    pub const PEACH: Color32 = Color32::from_rgb(0xf5, 0xa9, 0x7f);
-    pub const TEXT: Color32 = Color32::from_rgb(0xca, 0xd3, 0xf5);
-    pub const SUBTEXT0: Color32 = Color32::from_rgb(0xa5, 0xad, 0xcb);
-    pub const SURFACE2: Color32 = Color32::from_rgb(0x5b, 0x60, 0x78);
-    pub const SURFACE1: Color32 = Color32::from_rgb(0x49, 0x4d, 0x64);
-    pub const SURFACE0: Color32 = Color32::from_rgb(0x36, 0x3a, 0x4f);
-    pub const BASE: Color32 = Color32::from_rgb(0x24, 0x27, 0x3a);
-    pub const CRUST: Color32 = Color32::from_rgb(0x18, 0x19, 0x26);
+/// The colours of one theme, by what they are used for.
+struct Colours {
+    panel: Color32,
+    /// The deepest background: around the video, text boxes, the timeline.
+    ink: Color32,
+    raised: Color32,
+    hover: Color32,
+    press: Color32,
+    text: Color32,
+    muted: Color32,
+    accent: Color32,
+    /// The accent and warning colours, dark enough to read as small text.
+    accent_text: Color32,
+    warn: Color32,
+    /// Behind selected things.
+    picked: Color32,
 }
 
-pub const ACCENT: Color32 = macchiato::PINK;
-pub const INK: Color32 = macchiato::CRUST;
-pub const PANEL: Color32 = macchiato::BASE;
-pub const RAISED: Color32 = macchiato::SURFACE0;
-pub const TEXT: Color32 = macchiato::TEXT;
-pub const MUTED: Color32 = macchiato::SUBTEXT0;
-pub const WARN: Color32 = macchiato::PEACH;
-/// Pink at a quarter strength over the panel colour, behind selected things.
-const PICKED: Color32 = Color32::from_rgb(0x58, 0x4d, 0x65);
+const fn hex(v: u32) -> Color32 {
+    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+// Both themes are from Catppuccin (https://catppuccin.com), MIT, Copyright (c)
+// 2021 Catppuccin. Values marked "mix" blend two of its colours.
+const MACCHIATO: Colours = Colours {
+    panel: hex(0x24273a),       // base
+    ink: hex(0x181926),         // crust
+    raised: hex(0x363a4f),      // surface0
+    hover: hex(0x494d64),       // surface1
+    press: hex(0x5b6078),       // surface2
+    text: hex(0xcad3f5),        // text
+    muted: hex(0xa5adcb),       // subtext0
+    accent: hex(0xf5bde6),      // pink
+    accent_text: hex(0xf5bde6), // pink
+    warn: hex(0xf5a97f),        // peach
+    picked: hex(0x584d65),      // mix: pink and base
+};
+const LATTE: Colours = Colours {
+    panel: hex(0xeff1f5),       // base
+    ink: hex(0xdce0e8),         // crust
+    raised: hex(0xccd0da),      // surface0
+    hover: hex(0xbcc0cc),       // surface1
+    press: hex(0xacb0be),       // surface2
+    text: hex(0x4c4f69),        // text
+    muted: hex(0x5c5f77),       // subtext1
+    accent: hex(0xea76cb),      // pink
+    accent_text: hex(0x8b5f90), // mix: pink and text
+    warn: hex(0x935743),        // mix: peach and text
+    picked: hex(0xeecce8),      // mix: pink and base
+};
+/// Text on top of the accent or a speaker's colour, in both themes.
+pub const ON_ACCENT: Color32 = MACCHIATO.ink;
+
+thread_local! {
+    static LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn colours() -> &'static Colours {
+    if is_light() { &LATTE } else { &MACCHIATO }
+}
+pub fn is_light() -> bool {
+    LIGHT.get()
+}
+pub fn accent() -> Color32 {
+    colours().accent
+}
+pub fn accent_text() -> Color32 {
+    colours().accent_text
+}
+pub fn ink() -> Color32 {
+    colours().ink
+}
+pub fn panel() -> Color32 {
+    colours().panel
+}
+pub fn raised() -> Color32 {
+    colours().raised
+}
+pub fn text() -> Color32 {
+    colours().text
+}
+pub fn muted() -> Color32 {
+    colours().muted
+}
+pub fn warn() -> Color32 {
+    colours().warn
+}
+
+/// A speaker's name. White or neon names would vanish on the light theme, so
+/// there the colour is shown beside the name instead.
+pub fn name_colour(c: [u8; 3]) -> Color32 {
+    if is_light() { text() } else { rgb(c) }
+}
+
+/// Edge for patches of speaker colour, so white shows up on the light theme.
+pub fn edge() -> Stroke {
+    if is_light() { Stroke::new(1.0, colours().press) } else { Stroke::NONE }
+}
 
 pub fn clock(t: f64) -> String {
     let cs = (t.max(0.0) * 100.0).round() as u64;
@@ -40,45 +115,56 @@ pub fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
 
-pub fn theme(ctx: &egui::Context) {
+pub fn fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     let anton = egui::FontData::from_static(include_bytes!("../../assets/Anton-Regular.ttf"));
     fonts.font_data.insert("anton".into(), anton.into());
     fonts.families.insert(FontFamily::Name("title".into()), vec!["anton".into()]);
     ctx.set_fonts(fonts);
-    ctx.set_theme(egui::Theme::Dark);
-    ctx.all_styles_mut(|s| {
+}
+
+pub fn theme(ctx: &egui::Context, light: bool) {
+    LIGHT.set(light);
+    let c = colours();
+    let which = if light { egui::Theme::Light } else { egui::Theme::Dark };
+    ctx.set_theme(which);
+    ctx.style_mut_of(which, |s| {
         let v = &mut s.visuals;
-        v.panel_fill = PANEL;
-        v.window_fill = PANEL;
-        v.extreme_bg_color = INK;
-        v.faint_bg_color = macchiato::SURFACE0;
-        v.window_stroke = Stroke::new(1.0, macchiato::SURFACE1);
-        v.selection.bg_fill = PICKED;
-        v.selection.stroke = Stroke::new(1.0, ACCENT);
-        v.hyperlink_color = ACCENT;
-        v.warn_fg_color = WARN;
-        v.widgets.noninteractive.fg_stroke.color = TEXT;
-        v.widgets.noninteractive.bg_stroke.color = macchiato::SURFACE0;
+        v.panel_fill = c.panel;
+        v.window_fill = c.panel;
+        v.extreme_bg_color = c.ink;
+        v.faint_bg_color = c.raised;
+        v.window_stroke = Stroke::new(1.0, c.hover);
+        v.selection.bg_fill = c.picked;
+        v.selection.stroke = Stroke::new(1.0, c.accent_text);
+        v.hyperlink_color = c.accent_text;
+        v.warn_fg_color = c.warn;
+        v.widgets.noninteractive.fg_stroke.color = c.text;
+        v.widgets.noninteractive.bg_stroke.color = c.raised;
         for (w, fill) in [
-            (&mut v.widgets.inactive, macchiato::SURFACE0),
-            (&mut v.widgets.hovered, macchiato::SURFACE1),
-            (&mut v.widgets.active, macchiato::SURFACE2),
-            (&mut v.widgets.open, macchiato::SURFACE1),
+            (&mut v.widgets.inactive, c.raised),
+            (&mut v.widgets.hovered, c.hover),
+            (&mut v.widgets.active, c.press),
+            (&mut v.widgets.open, c.hover),
         ] {
             w.weak_bg_fill = fill;
             w.bg_fill = fill;
-            w.fg_stroke.color = TEXT;
-        }
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
-        v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
-        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+            w.fg_stroke.color = c.text;
             w.corner_radius = CornerRadius::same(5);
         }
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, c.accent);
+        v.widgets.active.bg_stroke = Stroke::new(1.0, c.accent);
         s.spacing.button_padding = egui::vec2(10.0, 5.0);
         s.spacing.item_spacing = egui::vec2(8.0, 7.0);
         s.spacing.interact_size.y = 26.0;
     });
+}
+
+fn theme_button(app: &mut App, ui: &mut egui::Ui) {
+    let (label, tip) = if app.light { ("Dark", "Catppuccin Macchiato") } else { ("Light", "Catppuccin Latte") };
+    if ui.button(label).on_hover_text(format!("Switch to {tip}")).clicked() {
+        app.set_light(!app.light);
+    }
 }
 
 pub fn heading(ui: &mut egui::Ui, text: &str) {
@@ -87,11 +173,11 @@ pub fn heading(ui: &mut egui::Ui, text: &str) {
 }
 
 pub fn note(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.add(egui::Label::new(RichText::new(text).color(MUTED).size(12.5)).wrap());
+    ui.add(egui::Label::new(RichText::new(text).color(muted()).size(12.5)).wrap());
 }
 
 pub fn primary(text: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text.to_string()).color(INK).strong()).fill(ACCENT)
+    egui::Button::new(RichText::new(text.to_string()).color(ON_ACCENT).strong()).fill(accent())
 }
 
 pub fn draw(app: &mut App, root: &mut egui::Ui) {
@@ -109,7 +195,7 @@ pub fn draw(app: &mut App, root: &mut egui::Ui) {
         egui::Panel::right("inspector").default_size(300.0).show(root, |ui| {
             ui.add_enabled_ui(!locked && app.tap.is_none(), |ui| panels::inspector(app, ui));
         });
-        let frame = egui::Frame::new().fill(INK).inner_margin(12);
+        let frame = egui::Frame::new().fill(ink()).inner_margin(12);
         egui::CentralPanel::default().frame(frame).show(root, |ui| {
             if app.tap.is_some() {
                 egui::Panel::bottom("tap").show(ui, |ui| panels::tap(app, ui));
@@ -121,14 +207,14 @@ pub fn draw(app: &mut App, root: &mut egui::Ui) {
 }
 
 fn title(ui: &mut egui::Ui, size: f32) {
-    ui.label(RichText::new("CUE").font(FontId::new(size, FontFamily::Name("title".into()))).color(ACCENT));
+    ui.label(RichText::new("CUE").font(FontId::new(size, FontFamily::Name("title".into()))).color(accent()));
 }
 
 fn welcome(app: &mut App, ui: &mut egui::Ui) {
     ui.vertical_centered(|ui| {
         ui.add_space((ui.available_height() * 0.3).max(20.0));
         title(ui, 84.0);
-        ui.label(RichText::new("Captioning Utility Engine").color(MUTED));
+        ui.label(RichText::new("Captioning Utility Engine").color(muted()));
         ui.add_space(26.0);
         if ui.add(primary("Open a video").min_size(egui::vec2(190.0, 40.0))).clicked() {
             app.pick_video();
@@ -139,6 +225,8 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
         if ui.link("Credits and licences").clicked() {
             app.dialog = Some(Dialog::Credits);
         }
+        ui.add_space(10.0);
+        theme_button(app, ui);
     });
 }
 
@@ -176,11 +264,12 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
                 app.check_nvenc();
                 app.dialog = Some(Dialog::Export);
             }
+            theme_button(app, ui);
             if ui.add_enabled(!locked && app.tap.is_none(), egui::Button::new("Credits")).clicked() {
                 app.stop();
                 app.dialog = Some(Dialog::Credits);
             }
-            ui.add(egui::Label::new(RichText::new(&app.message).color(MUTED)).truncate());
+            ui.add(egui::Label::new(RichText::new(&app.message).color(muted())).truncate());
         });
     });
 }
