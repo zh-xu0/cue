@@ -55,6 +55,8 @@ pub struct App {
 
     pub selected: Option<u64>,
     pub reveal: bool,
+    /// Put the cursor in the selected caption's text box on the next frame.
+    pub edit_text: bool,
     pub scope: Scope,
     pub dialog: Option<Dialog>,
     pub draft: String,
@@ -118,6 +120,7 @@ impl App {
             volume: 0.8,
             selected: None,
             reveal: false,
+            edit_text: false,
             scope: Scope::Caption,
             dialog: None,
             draft: String::new(),
@@ -409,6 +412,14 @@ impl App {
     }
     pub fn caption_mut(&mut self, id: u64) -> Option<&mut Caption> {
         self.doc.captions.iter_mut().find(|c| c.id == id)
+    }
+
+    /// Selects a caption and starts typing in it.
+    pub fn edit(&mut self, id: u64) {
+        self.stop();
+        let showing = self.caption(id).and_then(|c| c.span()).is_some_and(|(a, b)| a <= self.t && self.t < b);
+        self.select(id, !showing);
+        self.edit_text = true;
     }
 
     pub fn select(&mut self, id: u64, go: bool) {
@@ -720,6 +731,7 @@ impl App {
             return;
         }
         let (del, i, o) = (hit(Key::Delete) || hit(Key::Backspace), hit(Key::I), hit(Key::O));
+        let enter = self.selected.filter(|_| hit(Key::Enter));
         let (left, right) = (hit(Key::ArrowLeft), hit(Key::ArrowRight));
         let (up, down) = (hit(Key::ArrowUp), hit(Key::ArrowDown));
         let cmd = |m: Modifiers, k| self.ctx.input_mut(|i| i.consume_key(m, k));
@@ -732,6 +744,9 @@ impl App {
         }
         if space.contains(&true) {
             self.toggle_play();
+        }
+        if let Some(id) = enter {
+            self.edit(id);
         }
         if del {
             self.delete_selected();

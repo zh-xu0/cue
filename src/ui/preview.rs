@@ -123,6 +123,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         }
     }
 
+    let edit = if resp.double_clicked() { hover.map(id_of) } else { None };
     if resp.clicked() {
         match hover.map(id_of) {
             Some(id) => {
@@ -131,6 +132,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
             }
             None => app.selected = None,
         }
+    }
+    if let Some(id) = edit {
+        app.edit(id);
+        return;
     }
     if resp.drag_started() {
         let origin = ui.input(|i| i.pointer.press_origin());

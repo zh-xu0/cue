@@ -21,7 +21,7 @@ pub fn captions(app: &mut App, ui: &mut egui::Ui) {
         area = area.vertical_scroll_offset((y - ui.available_height() * 0.4).max(0.0));
     }
     ui.spacing_mut().item_spacing.y = 0.0;
-    let mut click = None;
+    let (mut click, mut edit) = (None, None);
     area.show_rows(ui, H, app.doc.captions.len(), |ui, range| {
         for i in range {
             let c = &app.doc.captions[i];
@@ -53,10 +53,16 @@ pub fn captions(app: &mut App, ui: &mut egui::Ui) {
             if resp.clicked() {
                 click = Some(c.id);
             }
+            if resp.double_clicked() {
+                edit = Some(c.id);
+            }
         }
     });
     if let Some(id) = click {
         app.select(id, true);
+    }
+    if let Some(id) = edit {
+        app.edit(id);
     }
 }
 
@@ -124,8 +130,9 @@ pub fn inspector(app: &mut App, ui: &mut egui::Ui) {
         if let Some(i) = app.selected.and_then(|id| app.doc.captions.iter().position(|c| c.id == id)) {
             selected(app, ui, i);
         } else {
+            app.edit_text = false;
             heading(ui, "Selected caption");
-            note(ui, "Click a caption in the list, the video or the timeline.");
+            note(ui, "Click a caption in the list, the video or the timeline. Double-click it to change its text.");
         }
         ui.separator();
         heading(ui, "People");
@@ -143,7 +150,17 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
     heading(ui, "Selected caption");
     let id = app.doc.captions[i].id;
     ui.push_id(id, |ui| {
-        ui.add(egui::TextEdit::multiline(&mut app.doc.captions[i].text).desired_rows(2).desired_width(f32::INFINITY));
+        let label = ui.label("Text");
+        let text = ui
+            .add(egui::TextEdit::multiline(&mut app.doc.captions[i].text).desired_rows(2).desired_width(f32::INFINITY))
+            .labelled_by(label.id);
+        if std::mem::take(&mut app.edit_text) {
+            text.request_focus();
+            text.scroll_to_me(None);
+        }
+        if text.has_focus() {
+            note(ui, "Enter starts a new line. Press Esc when you are done.");
+        }
         let missing = {
             let face = app.font.face();
             app.doc.captions[i].text.chars().any(|c| !c.is_whitespace() && face.glyph_index(c).is_none())

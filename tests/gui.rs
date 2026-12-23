@@ -4,8 +4,10 @@ use cue::app::{App, Dialog, Scope};
 use cue::tools::TempDir;
 use eframe::egui::{self, pos2, vec2, Key, Pos2};
 use egui_kittest::{kittest::Queryable, Harness};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 type H = Harness<'static, Option<App>>;
@@ -37,9 +39,22 @@ fn start() -> H {
     build(false)
 }
 
+/// Tests share this lock, except the one that measures playback speed: that
+/// one holds it alone, so the others cannot slow it down.
+static COMPUTER: RwLock<()> = RwLock::new(());
+thread_local! {
+    static SHARE: RefCell<Option<RwLockReadGuard<'static, ()>>> = const { RefCell::new(None) };
+}
+
 fn build(foreign: bool) -> H {
+    SHARE.set(Some(COMPUTER.read().unwrap_or_else(|e| e.into_inner())));
+    build_alone(foreign)
+}
+
+fn build_alone(foreign: bool) -> H {
     setup();
-    let b = Harness::builder();
+    // Short steps, or two clicks would be too far apart to be a double-click.
+    let b = Harness::builder().with_step_dt(1.0 / 60.0);
     let b = if foreign { b.allow_missing_glyphs() } else { b };
     let mut h = b.with_size(vec2(1360.0, 860.0)).with_max_steps(30).wgpu().build_ui_state(
         |ui, app: &mut Option<App>| {
@@ -287,7 +302,8 @@ fn vertical_tap_to_time() {
 fn playback_keeps_real_time() {
     let tmp = TempDir::new().unwrap();
     let video = clip(tmp.path(), "v.mp4", "640x360", 6);
-    let mut h = start();
+    let _alone = COMPUTER.write().unwrap_or_else(|e| e.into_inner());
+    let mut h = build_alone(false);
     app(&mut h).open_video(&video);
     app(&mut h).dialog = None;
     app(&mut h).play();
@@ -335,6 +351,69 @@ fn written_captions_and_number_keys() {
 }
 
 /// The tests use a stand-in clipboard, so make sure the real one is built in.
+#[test]
+fn text_can_be_edited_from_anywhere() {
+    let mut h = start();
+    let dir = TempDir::new().unwrap();
+    let video = clip(dir.path(), "v.mp4", "1280x720", 6);
+    load(&mut h, &video);
+    click(&mut h, "Use this transcript");
+    app(&mut h).dialog = None;
+    settle(&mut h);
+    let type_in = |h: &mut H, s: &str| {
+        h.event(egui::Event::Text(s.into()));
+        h.run_steps(3);
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        assert!(!h.ctx.text_edit_focused());
+    };
+    let double = |h: &mut H, at: Pos2| {
+        h.hover_at(at);
+        h.step();
+        for _ in 0..2 {
+            h.drag_at(at);
+            h.step();
+            h.drop_at(at);
+            h.step();
+        }
+        h.run_steps(4);
+        assert!(h.ctx.text_edit_focused(), "a double-click at {at:?} did not start editing");
+    };
+    // Enter, on the selected caption.
+    let id = app_id(&mut h, 0);
+    app(&mut h).select(id, true);
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(4);
+    assert!(h.ctx.text_edit_focused());
+    shot(&mut h, "21-edit-text");
+    type_in(&mut h, " 1");
+    assert_eq!(app(&mut h).doc.captions[0].text, "yo go sell that 1");
+
+    // The caption on the video.
+    app(&mut h).selected = None;
+    app(&mut h).t = 1.4;
+    settle(&mut h);
+    let at = on_video(&mut h, 0.5, 0.865);
+    double(&mut h, at);
+    type_in(&mut h, "2");
+    assert_eq!(app(&mut h).doc.captions[0].text, "yo go sell that 12");
+
+    // Its block on the timeline.
+    settle(&mut h);
+    let id = app_id(&mut h, 2);
+    let at = app(&mut h).timeline.block(id).unwrap().center();
+    double(&mut h, at);
+    type_in(&mut h, " now");
+    assert_eq!(app(&mut h).doc.captions[2].text, "we need money now");
+
+    // Its row in the list.
+    settle(&mut h);
+    double(&mut h, pos2(100.0, 155.0));
+    type_in(&mut h, "!");
+    assert_eq!(app(&mut h).doc.captions[1].text, "30K!!!!!!!!");
+}
+
 #[test]
 fn background_can_be_switched_on() {
     let mut h = start();

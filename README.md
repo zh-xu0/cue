@@ -19,6 +19,7 @@ Older versions and what changed are on the [releases page](https://github.com/zh
 - Can put a box behind the captions, in any colour, see-through or solid, with square or round corners.
 - Stacks captions when people talk over each other.
 - Fills in missing times: hold Space while each line is spoken, or let Whisper match the words on your own computer.
+- Lets you fix the words: double-click a caption and type.
 - Lets you drag captions on the video and on a timeline, for one caption, one person or everyone.
 - Exports a finished MP4, or a transparent ProRes 4444 `.mov` to lay over an edit in DaVinci Resolve.
 - Has a dark and a light theme.

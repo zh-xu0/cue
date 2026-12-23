@@ -31,6 +31,7 @@ Space          play or pause (hold it while tapping along)
 Left / Right   one frame back or forward
 Up / Down      previous or next caption
 1 to 9         give the selected caption to that person, go to the next
+Enter          change the text of the selected caption (or double-click it)
 I / O          start or end the selected caption at the playhead
 Delete         delete the selected caption
 Ctrl+Z         undo (Ctrl+Shift+Z to redo)

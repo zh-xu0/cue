@@ -179,7 +179,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     if resp.double_clicked() {
         if let Some((id, ..)) = over {
-            app.select(id, true);
+            app.edit(id);
         }
     }
     let at = ui.input(|i| i.pointer.interact_pos());
