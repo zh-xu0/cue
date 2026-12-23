@@ -1,0 +1,284 @@
+//! Drives the real interface headlessly. Set CUE_SHOTS to a folder to keep
+//! screenshots, and CUE_CLIP to use a particular landscape video.
+use cue::app::{App, Dialog, Scope};
+use cue::tools::TempDir;
+use eframe::egui::{self, pos2, vec2, Key, Pos2};
+use egui_kittest::{kittest::Queryable, Harness};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+type H = Harness<'static, Option<App>>;
+
+fn setup() {
+    // Keep the tests away from the real settings folder.
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let d = std::env::temp_dir().join(format!("cue-gui-test-{}", std::process::id()));
+        std::env::set_var("XDG_DATA_HOME", &d);
+        std::env::set_var("LOCALAPPDATA", &d);
+    });
+}
+
+fn clip(dir: &Path, name: &str, size: &str, secs: u32) -> PathBuf {
+    let p = dir.join(name);
+    assert!(Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", &format!("testsrc2=s={size}:r=30:d={secs}")])
+        .args(["-f", "lavfi", "-i", &format!("sine=300:d={secs}"), "-c:v", "libx264", "-preset", "ultrafast"])
+        .args(["-pix_fmt", "yuv420p", "-c:a", "aac"])
+        .arg(&p)
+        .status()
+        .unwrap()
+        .success());
+    p
+}
+
+fn start() -> H {
+    build(false)
+}
+
+fn build(foreign: bool) -> H {
+    setup();
+    let b = Harness::builder();
+    let b = if foreign { b.allow_missing_glyphs() } else { b };
+    let mut h = b.with_size(vec2(1360.0, 860.0)).with_max_steps(30).wgpu().build_ui_state(
+        |ui, app: &mut Option<App>| {
+            let app = app.get_or_insert_with(|| {
+                let mut a = App::new(ui.ctx());
+                a.volume = 0.0;
+                a
+            });
+            app.frame(ui);
+        },
+        None,
+    );
+    h.run_steps(3);
+    h
+}
+
+fn app(h: &mut H) -> &mut App {
+    h.state_mut().as_mut().unwrap()
+}
+
+/// Steps until something is true, for work done on other threads.
+fn wait(h: &mut H, what: &str, mut ok: impl FnMut(&mut App) -> bool) {
+    let t = Instant::now();
+    loop {
+        h.step();
+        if ok(app(h)) {
+            h.run_steps(2);
+            return;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn settle(h: &mut H) {
+    for _ in 0..40 {
+        h.step();
+        std::thread::sleep(Duration::from_millis(12));
+    }
+}
+
+fn shot(h: &mut H, name: &str) {
+    if let Some(d) = std::env::var_os("CUE_SHOTS") {
+        h.render().unwrap().save(Path::new(&d).join(format!("{name}.png"))).unwrap();
+    }
+}
+
+fn click(h: &mut H, label: &str) {
+    h.get_by_label(label).click();
+    h.run_steps(4);
+}
+
+fn drag(h: &mut H, a: Pos2, b: Pos2) {
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    for i in 1..=6 {
+        h.hover_at(a + (b - a) * (i as f32 / 6.0));
+        h.step();
+    }
+    h.drop_at(b);
+    h.run_steps(3);
+}
+
+/// Screen position of a point given in video fractions.
+fn on_video(h: &mut H, x: f32, y: f32) -> Pos2 {
+    let r = app(h).stage;
+    r.min + vec2(r.width() * x, r.height() * y)
+}
+
+const SCRIPT: &str = "[00:01.00 - 00:03.00] Kai: yo go sell that\n[00:01.50 - 00:03.00] Zach: 30K!!!!!!!\n\
+    [00:04.00 - 00:05.00] Kai: we need money\nJosh: OH MY GOD!?\nZach: no such thing\n";
+
+fn load(h: &mut H, video: &Path) {
+    app(h).open_video(video);
+    h.run_steps(4);
+    assert_eq!(app(h).dialog, Some(Dialog::Transcript));
+    app(h).draft = SCRIPT.into();
+    app(h).parsed = cue::transcript::parse(SCRIPT);
+    h.run_steps(4);
+}
+
+#[test]
+fn landscape_flow() {
+    let tmp = TempDir::new().unwrap();
+    let made = clip(tmp.path(), "my vidéo 日本.mp4", "1280x720", 8);
+    let video = std::env::var_os("CUE_CLIP").map_or(made, |c| {
+        let to = tmp.path().join("clip.mp4");
+        std::fs::copy(c, &to).unwrap();
+        to
+    });
+    let mut h = build(true);
+    shot(&mut h, "1-welcome");
+    load(&mut h, &video);
+    shot(&mut h, "2-transcript");
+    click(&mut h, "Use this transcript");
+    shot(&mut h, "3-colours");
+    app(&mut h).doc.speakers[0].color = [120, 230, 255];
+    app(&mut h).doc.speakers[1].color = [255, 255, 255];
+    app(&mut h).doc.speakers[2].color = [0, 255, 0];
+    click(&mut h, "Continue");
+    assert_eq!(app(&mut h).dialog, Some(Dialog::Timing), "two lines have no time");
+    shot(&mut h, "4-timing");
+    click(&mut h, "Close");
+    assert_eq!(app(&mut h).dialog, None);
+
+    // Both speakers show at once, stacked.
+    app(&mut h).seek(2.0);
+    let first = app(&mut h).doc.captions[0].id;
+    app(&mut h).selected = Some(first);
+    wait(&mut h, "first picture", |a| a.picture.is_some());
+    settle(&mut h);
+    shot(&mut h, "5-main");
+
+    assert_eq!(app(&mut h).doc.style, cue::model::Style::default(), "looking must not edit");
+
+    // Drag one caption, then undo.
+    let before = app(&mut h).doc.clone();
+    let info = app(&mut h).info.clone().unwrap();
+    let a = app(&mut h);
+    let spots = cue::layout::place(&a.doc, &a.font, info.width, info.height);
+    let at = [spots[0].x / info.width as f32, spots[0].y / info.height as f32];
+    let from = on_video(&mut h, at[0], at[1]);
+    let to = on_video(&mut h, at[0] - 0.2, at[1] - 0.4);
+    drag(&mut h, from, to);
+    let p = app(&mut h).doc.captions[0].pos.expect("moved");
+    assert!((p[0] - (at[0] - 0.2)).abs() < 0.01 && (p[1] - (at[1] - 0.4)).abs() < 0.01, "{p:?}");
+    shot(&mut h, "6-dragged");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
+    h.run_steps(3);
+    assert_eq!(app(&mut h).doc, before);
+
+    // Moving everyone changes the shared position and leaves captions alone.
+    app(&mut h).scope = Scope::All;
+    drag(&mut h, from, from - vec2(0.0, 60.0));
+    let d = &app(&mut h).doc;
+    assert!(d.captions.iter().all(|c| c.pos.is_none()) && d.style.pos[1] < before.style.pos[1]);
+    app(&mut h).undo(false);
+    h.run_steps(3);
+    assert_eq!(app(&mut h).doc, before, "one undo reverts the whole drag");
+
+    // Drag a timeline block: later by the same amount at both ends.
+    let id = app_id(&mut h, 2);
+    let r = app(&mut h).timeline.block(id).unwrap();
+    drag(&mut h, r.center(), r.center() + vec2(60.0, 0.0));
+    let (s, e) = app(&mut h).doc.captions[2].span().unwrap();
+    assert!(s > 4.05 && (e - s - 1.0).abs() < 1e-6, "{s} {e}");
+    // And its end edge alone.
+    let id = app_id(&mut h, 2);
+    let r = app(&mut h).timeline.block(id).unwrap();
+    drag(&mut h, pos2(r.right() - 2.0, r.center().y), pos2(r.right() + 40.0, r.center().y));
+    let (s2, e2) = app(&mut h).doc.captions[2].span().unwrap();
+    assert!(s2 == s && e2 > e, "{s2} {e2}");
+
+    // Everything was saved: reopening restores it without asking for a transcript.
+    let doc = app(&mut h).doc.clone();
+    app(&mut h).open_video(&video);
+    h.run_steps(3);
+    assert_eq!(app(&mut h).doc, doc);
+    assert_eq!(app(&mut h).dialog, None);
+
+    click(&mut h, "Export");
+    settle(&mut h);
+    shot(&mut h, "7-export");
+    let out = tmp.path().join("done.mp4");
+    app(&mut h).start_export(cue::export::Kind::Burned { nvenc: false }, &out);
+    wait(&mut h, "export", |a| !a.exporting());
+    assert_eq!(app(&mut h).job.as_ref().unwrap().state(), cue::export::State::Done);
+    assert!(out.is_file());
+    shot(&mut h, "8-exported");
+}
+
+fn app_id(h: &mut H, i: usize) -> u64 {
+    app(h).doc.captions[i].id
+}
+
+#[test]
+fn vertical_tap_to_time() {
+    let tmp = TempDir::new().unwrap();
+    let video = clip(tmp.path(), "tall.mp4", "720x1280", 9);
+    let mut h = start();
+    load(&mut h, &video);
+    click(&mut h, "Use this transcript");
+    click(&mut h, "Continue");
+    click(&mut h, "Start tapping");
+    assert_eq!(app(&mut h).tap.as_ref().unwrap().queue.len(), 2);
+    settle(&mut h);
+    h.key_press(Key::Space); // starts the video
+    h.run_steps(2);
+    wait(&mut h, "playback", |a| a.player.is_some() && a.t > 4.6);
+    h.key_down(Key::Space);
+    h.run_steps(2);
+    let pressed = app(&mut h).t;
+    wait(&mut h, "half a second", |a| a.t > pressed + 0.5);
+    shot(&mut h, "9-vertical-tap");
+    h.step();
+    let released = app(&mut h).t;
+    h.key_up(Key::Space);
+    h.run_steps(2);
+    let (a, b) = app(&mut h).doc.captions[3].span().expect("timed by tapping");
+    assert!((a - (pressed - 0.12)).abs() < 0.1 && (b - released).abs() < 0.15, "{pressed} {released}: {a} {b}");
+    h.key_press(Key::Backspace);
+    h.run_steps(2);
+    assert!(app(&mut h).doc.captions[3].span().is_none(), "redo clears the line");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(app(&mut h).tap.is_none() && app(&mut h).player.is_none());
+    app(&mut h).seek(2.0);
+    settle(&mut h);
+    shot(&mut h, "10-vertical");
+}
+
+#[test]
+fn playback_keeps_real_time() {
+    let tmp = TempDir::new().unwrap();
+    let video = clip(tmp.path(), "v.mp4", "640x360", 6);
+    let mut h = start();
+    app(&mut h).open_video(&video);
+    app(&mut h).dialog = None;
+    app(&mut h).play();
+    wait(&mut h, "start", |a| a.t > 0.3);
+    let (t0, clock) = (app(&mut h).t, Instant::now());
+    wait(&mut h, "two seconds", |a| a.t > t0 + 2.0);
+    let real = clock.elapsed().as_secs_f64();
+    assert!((real - 2.0).abs() < 0.25, "2 s of video took {real:.2} s");
+    wait(&mut h, "stops at the end", |a| a.player.is_none());
+    app(&mut h).error.is_none().then_some(()).unwrap();
+}
+
+#[test]
+fn bad_files_show_an_error() {
+    let tmp = TempDir::new().unwrap();
+    let junk = tmp.path().join("junk.mp4");
+    std::fs::write(&junk, b"not a video").unwrap();
+    let mut h = start();
+    app(&mut h).open_video(&junk);
+    h.run_steps(3);
+    assert!(app(&mut h).error.is_some() && app(&mut h).info.is_none());
+    click(&mut h, "OK");
+    assert!(app(&mut h).error.is_none());
+}

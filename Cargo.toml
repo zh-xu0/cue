@@ -2,6 +2,9 @@
 name = "cue"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
+description = "Colour-coded, animated captions for videos"
+repository = "https://github.com/zh-xu0/cue"
 
 [lib]
 name = "cue"
@@ -12,7 +15,7 @@ name = "cue"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts", "system_fonts"] }
 rfd = "0.18"
 cpal = "0.18"
 serde = { version = "1", features = ["derive"] }
@@ -26,3 +29,6 @@ opt-level = 3
 lto = "thin"
 strip = true
 panic = "unwind"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu"] }

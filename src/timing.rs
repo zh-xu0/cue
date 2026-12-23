@@ -62,8 +62,29 @@ pub struct Word {
     pub end: f64,
 }
 
+/// Lowercase letters with stretched ones squeezed, so "ohhh" equals "Oh,".
 fn normal(w: &str) -> String {
-    w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    let mut out: Vec<char> = w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    out.dedup_by(|a, b| a == b && !a.is_ascii_digit());
+    let out: String = out.into_iter().collect();
+    if out == "ok" { "okay".into() } else { out }
+}
+
+/// The longest run of matches with no long silence inside it. A word matched
+/// far from the rest is a chance hit, not part of the phrase.
+fn cluster(hits: Vec<(usize, &Word)>) -> Vec<(usize, &Word)> {
+    let mut best: Vec<(usize, &Word)> = Vec::new();
+    let mut cur: Vec<(usize, &Word)> = Vec::new();
+    for h in hits {
+        if cur.last().is_some_and(|l| h.1.start - l.1.end > 0.9 + (h.0 - l.0 - 1) as f64 * 0.4) {
+            if cur.len() > best.len() {
+                best = std::mem::take(&mut cur);
+            }
+            cur.clear();
+        }
+        cur.push(h);
+    }
+    if cur.len() >= best.len() { cur } else { best }
 }
 
 fn similarity(a: &str, b: &str) -> f32 {
@@ -119,12 +140,13 @@ pub fn align(doc: &mut Doc, heard: &[Word], replace: bool) -> Outcome {
             sims[k] = (s * 100.0) as u8;
             let pair = prev[j - 1] + if s >= 0.6 { s * 2.0 } else { -0.8 };
             let (up, left) = (prev[j] + GAP, cur[j - 1] + GAP);
-            (cur[j], from[k]) = if pair >= up && pair >= left {
-                (pair, 0)
-            } else if up >= left {
-                (up, 1)
-            } else {
+            // On a tie, skip the later sound, so a repeated phrase uses its first take.
+            (cur[j], from[k]) = if left >= pair && left >= up {
                 (left, 2)
+            } else if pair >= up {
+                (pair, 0)
+            } else {
+                (up, 1)
             };
         }
         prev = cur;
@@ -154,11 +176,9 @@ pub fn align(doc: &mut Doc, heard: &[Word], replace: bool) -> Outcome {
         let mine: Vec<Option<usize>> =
             words.iter().zip(&matched).filter(|((k, _), _)| *k == ci).map(|(_, m)| *m).collect();
         let hits: Vec<(usize, &Word)> =
-            mine.iter().enumerate().filter_map(|(p, m)| m.map(|m| (p, ears[m].1))).collect();
+            cluster(mine.iter().enumerate().filter_map(|(p, m)| m.map(|m| (p, ears[m].1))).collect());
         let ok = !hits.is_empty() && hits.len() * 2 >= mine.len();
-        let spread = hits.last().zip(hits.first()).map_or(0.0, |(b, a)| b.1.end - a.1.start);
-        // Words matched far apart are chance hits, not one spoken phrase.
-        if !ok || spread > 1.5 + mine.len() as f64 * 0.9 {
+        if !ok {
             c.check = true;
             if replace {
                 (c.start, c.end) = (None, None);
@@ -192,8 +212,15 @@ impl Model {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Model::Base => "Faster (148 MB download)",
-            Model::Small => "More accurate (488 MB download)",
+            Model::Base => "Quick, but misses shouting (148 MB download)",
+            Model::Small => "Accurate, recommended (488 MB download)",
+        }
+    }
+    /// Whisper's name for this model's word-timing settings.
+    fn preset(self) -> &'static str {
+        match self {
+            Model::Base => "base",
+            Model::Small => "small",
         }
     }
     pub fn path(self) -> PathBuf {
@@ -237,7 +264,7 @@ pub fn listen(info: &VideoInfo, model: Model, wake: impl Fn() + Send + Sync + 's
             if !model.ready() {
                 download(model, &cancel, |f| say("Downloading the speech model (only needed once)", Some(f)))?;
             }
-            transcribe(&info.path, &model.path(), info.duration, &cancel, say)
+            transcribe(&info.path, &model.path(), model, info.duration, &cancel, say)
         })();
         let end = match r {
             _ if cancel.load(Ordering::Relaxed) => Status::Cancelled,
@@ -316,7 +343,7 @@ fn run(mut c: std::process::Command, cancel: &AtomicBool, name: &str) -> Result<
 }
 
 pub fn transcribe(
-    video: &Path, model: &Path, duration: f64, cancel: &AtomicBool, say: impl Fn(&str, Option<f32>),
+    video: &Path, file: &Path, model: Model, duration: f64, cancel: &AtomicBool, say: impl Fn(&str, Option<f32>),
 ) -> Result<Vec<Word>, String> {
     let tmp = TempDir::new().map_err(|e| e.to_string())?;
     say("Reading the sound", None);
@@ -331,26 +358,42 @@ pub fn transcribe(
     let mut c = tools::command("whisper-cli");
     c.current_dir(tmp.path())
         .arg("-m")
-        .arg(tools::absolute(model))
-        .args(["-f", "audio.wav", "-l", "auto", "-ml", "1", "-sow", "-oj", "-of", "words", "-t", &threads]);
+        .arg(tools::absolute(file))
+        .args(["-f", "audio.wav", "-l", "auto", "-mc", "0", "-ojf", "-of", "words", "-t", &threads])
+        // Aligned word times; Whisper's ordinary ones can be a second or more early.
+        .args(["--dtw", model.preset(), "-nfa"]);
     run(c, cancel, "whisper-cli")?;
     let json = std::fs::read(tmp.path().join("words.json")).map_err(|e| format!("Whisper gave no result: {e}"))?;
     // Whisper can cut a multi-byte character in half between words.
     parse_words(&String::from_utf8_lossy(&json))
 }
 
+/// Aligned times trail the first sound of a word slightly.
+const LAG: f64 = 0.15;
+
 fn parse_words(json: &str) -> Result<Vec<Word>, String> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let list = v["transcription"].as_array().ok_or("Whisper gave an unexpected result")?;
-    Ok(list
-        .iter()
-        .filter_map(|s| {
-            let text = s["text"].as_str()?.trim().to_string();
-            let ms = |k: &str| s["offsets"][k].as_f64().map(|v| v / 1000.0);
-            Some(Word { text, start: ms("from")?, end: ms("to")? })
-        })
-        .filter(|w| !w.text.is_empty())
-        .collect())
+    let mut words: Vec<Word> = Vec::new();
+    for tok in list.iter().filter_map(|s| s["tokens"].as_array()).flatten() {
+        let text = tok["text"].as_str().unwrap_or("");
+        if text.starts_with("[_") {
+            continue; // control token
+        }
+        let aligned = tok["t_dtw"].as_f64().filter(|t| *t >= 0.0).map(|t| t / 100.0 - LAG);
+        let Some(t) = aligned.or(tok["offsets"]["from"].as_f64().map(|t| t / 1000.0)) else { continue };
+        let t = t.max(0.0);
+        // Each token, punctuation included, marks where the previous one ended.
+        if let Some(w) = words.last_mut() {
+            w.end = t.clamp(w.start + 0.1, w.start + 0.8);
+        }
+        match words.last_mut() {
+            Some(w) if !text.starts_with(' ') => w.text.push_str(text),
+            _ => words.push(Word { text: text.trim().into(), start: t, end: t + 0.4 }),
+        }
+    }
+    words.retain(|w| w.text.chars().any(char::is_alphanumeric));
+    Ok(words)
 }
 
 #[cfg(test)]
@@ -378,6 +421,16 @@ mod tests {
         assert_eq!(d.captions[0].start, Some(0.0));
         assert_eq!(d.captions[1].start, Some(2.0));
         assert_eq!(d.captions[2].span(), Some((3.5, 4.9)));
+    }
+
+    #[test]
+    fn stretched_words_match_and_stray_hits_are_ignored() {
+        let w = |t: &str, s: f64| Word { text: t.into(), start: s, end: s + 0.3 };
+        let mut d = doc("A: yo go sell that\nB: ohhh okay");
+        let ears = [w("Yo!", 1.0), w("gonna", 5.0), w("sell", 5.3), w("that.", 5.6), w("Oh,", 8.0), w("OK.", 8.3)];
+        assert_eq!(align(&mut d, &ears, false).timed, 2);
+        assert!((d.captions[0].start.unwrap() - 4.8).abs() < 1e-9);
+        assert_eq!(d.captions[1].start, Some(8.0));
     }
 
     #[test]
@@ -414,7 +467,18 @@ mod tests {
 
     #[test]
     fn whisper_json() {
-        let w = parse_words(r#"{"transcription":[{"offsets":{"from":0,"to":10},"text":""},{"offsets":{"from":320,"to":700},"text":" hey"}]}"#).unwrap();
-        assert_eq!(w, [Word { text: "hey".into(), start: 0.32, end: 0.7 }]);
+        let w = parse_words(
+            r#"{"transcription":[{"tokens":[
+                {"text":"[_BEG_]","offsets":{"from":0},"t_dtw":-1},
+                {"text":" have","offsets":{"from":0},"t_dtw":100},
+                {"text":"n't","offsets":{"from":0},"t_dtw":120},
+                {"text":",","offsets":{"from":0},"t_dtw":140},
+                {"text":" yo","offsets":{"from":2000},"t_dtw":-1}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(w.len(), 2);
+        assert_eq!(w[0].text, "haven't,");
+        assert!((w[0].start - 0.85).abs() < 1e-9 && (w[0].end - 1.65).abs() < 1e-9);
+        assert_eq!((w[1].text.as_str(), w[1].start), ("yo", 2.0));
     }
 }

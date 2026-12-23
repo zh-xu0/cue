@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Builds CUE and opens it. Any files given are opened too: ./open video.mp4 lines.txt
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export CARGO_TARGET_DIR="$here/target"
+cargo build --release --manifest-path "$here/Cargo.toml"
+
+# Auto-time needs whisper-cli. Fetch a ready-made copy once if it is not installed.
+tools="$here/target/release/tools"
+if ! command -v whisper-cli >/dev/null && [ ! -x "$tools/whisper-cli" ] && [ "$(uname -m)" = x86_64 ]; then
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    if curl -fL --progress-bar -o "$tmp/w.tgz" https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-ubuntu-x64.tar.gz \
+        && echo "a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd  $tmp/w.tgz" | sha256sum -c --quiet; then
+        tar xzf "$tmp/w.tgz" -C "$tmp"
+        mkdir -p "$tools"
+        cp -P "$tmp"/whisper-bin-ubuntu-x64/{whisper-cli,libggml*,libwhisper*} "$tools/"
+    else
+        echo "Could not fetch whisper-cli. Everything except Auto-time will still work." >&2
+    fi
+fi
+"$here/target/release/cue" "$@"

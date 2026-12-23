@@ -1,0 +1,37 @@
+CUE (Captioning Utility Engine)
+
+1. Unzip the whole folder somewhere, for example your Desktop.
+   Keep CUE.exe and the "tools" folder together.
+2. Double-click CUE.exe.
+   Windows may say it does not recognise the app, because it is not signed.
+   Click "More info", then "Run anyway". It only asks once.
+3. Open your video, then paste or open the transcript.
+
+No proper transcript? In the transcript window, click "Copy AI prompt",
+paste it into ChatGPT, Claude or similar, and add your rough transcript
+after it. Paste the answer back into CUE.
+
+Using it with DaVinci Resolve
+Export "Captions only", then put the .mov on the track above your edit,
+lined up with the start. If the caption edges look wrong, right-click the
+clip, choose Clip Attributes, and set the alpha mode to Straight.
+
+Auto-time downloads a speech model (488 MB) the first time. After that it
+works offline. Your videos never leave your computer.
+If Auto-time says whisper-cli stopped with an error, install the
+"Microsoft Visual C++ Redistributable (x64)" from
+https://aka.ms/vc14/vc_redist.x64.exe and try again.
+
+Shortcuts
+Space          play or pause (hold it while tapping along)
+Left / Right   one frame back or forward
+Up / Down      previous or next caption
+I / O          start or end the selected caption at the playhead
+Delete         delete the selected caption
+Ctrl+Z         undo (Ctrl+Shift+Z to redo)
+Ctrl+scroll    zoom the timeline
+
+Your work saves by itself next to the video, in a file ending .cue.json.
+
+ffmpeg is included under the GPL. Its source code is at https://ffmpeg.org
+and the build comes from https://github.com/BtbN/FFmpeg-Builds

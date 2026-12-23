@@ -1,5 +1,5 @@
 //! CUE (Captioning Utility Engine): colour-coded, animated captions for short videos.
-// APP
+pub mod app;
 pub mod ass;
 pub mod export;
 pub mod font;

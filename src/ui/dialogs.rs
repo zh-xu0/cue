@@ -1,0 +1,271 @@
+//! Transcript, colours, timing, export and error windows.
+use super::{clock, heading, note, primary, MUTED, WARN};
+use crate::app::{App, Dialog};
+use crate::export::{Kind, State};
+use crate::timing::{Model, Status};
+use crate::{tools, transcript};
+use eframe::egui::{self, vec2, Id, RichText};
+use std::path::Path;
+use std::sync::atomic::Ordering;
+
+fn modal(id: Id) -> egui::Modal {
+    let frame = egui::Frame::new().fill(super::PANEL).corner_radius(8).inner_margin(18);
+    egui::Modal::new(id).frame(frame.stroke(egui::Stroke::new(1.0, super::RAISED)))
+}
+
+pub fn show(app: &mut App, root: &mut egui::Ui) {
+    let ctx = root.ctx().clone();
+    if let Some(e) = app.error.clone() {
+        let m = modal(Id::unique("error")).show(&ctx, |ui| {
+            ui.set_width(440.0);
+            heading(ui, "Something went wrong");
+            ui.add(egui::Label::new(e).wrap());
+            ui.add_space(6.0);
+            ui.add(primary("OK")).clicked()
+        });
+        if m.inner || m.should_close() {
+            app.error = None;
+        }
+        return;
+    }
+    let Some(d) = app.dialog else { return };
+    let busy = app.listener.is_some() || app.exporting();
+    let m = modal(Id::unique("dialog").with(d as u8)).show(&ctx, |ui| match d {
+        Dialog::Transcript => script(app, ui),
+        Dialog::Colours => colours(app, ui),
+        Dialog::Timing => timing(app, ui),
+        Dialog::Export => export(app, ui),
+    });
+    // A long job must be stopped with its own button, not a stray click.
+    let outside = m.should_close() && !busy && d != Dialog::Transcript;
+    let escape = !busy && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    if (m.inner || outside || escape) && app.dialog == Some(d) {
+        app.dialog = None;
+    }
+}
+
+fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
+    ui.set_width(680.0);
+    heading(ui, "Add the transcript");
+    note(ui, "Paste it below or open a file. Each line needs a name and what they said, like \"Kai: guys we haven't\". Times are optional. SRT files work too.");
+    let mut close = false;
+    ui.horizontal(|ui| {
+        if ui.button("Open file").clicked() {
+            app.pick_transcript();
+        }
+        if ui
+            .button("Copy AI prompt")
+            .on_hover_text("Paste it into ChatGPT, Claude or similar, followed by a rough transcript")
+            .clicked()
+        {
+            ui.ctx().copy_text(transcript::LLM_PROMPT.to_string());
+            app.message = "Prompt copied.".into();
+        }
+        if app.message == "Prompt copied." {
+            ui.label(RichText::new("Copied. Paste it into an AI chat, then add your rough transcript after it.").color(MUTED));
+        }
+    });
+    let edit = egui::ScrollArea::vertical().id_salt("draft").max_height(300.0).show(ui, |ui| {
+        ui.add(
+            egui::TextEdit::multiline(&mut app.draft)
+                .desired_rows(15)
+                .desired_width(f32::INFINITY)
+                .hint_text("[00:13.50 - 00:14.40] Kai: guys we haven't-\nZach: no such thing"),
+        )
+    });
+    if edit.inner.changed() {
+        app.parsed = transcript::parse(&app.draft);
+    }
+    let p = &app.parsed;
+    if !p.lines.is_empty() {
+        let mut names: Vec<String> = p.lines.iter().map(|l| l.speaker.to_lowercase()).collect();
+        names.sort();
+        names.dedup();
+        let untimed = p.lines.iter().filter(|l| l.start.is_none()).count();
+        let mut s = format!("{} captions, {} people", p.lines.len(), names.len());
+        if names.len() == 1 {
+            s = format!("{} captions, 1 person", p.lines.len());
+        }
+        if untimed > 0 {
+            s += &format!(", {untimed} without a time (you can add times next)");
+        }
+        ui.label(s);
+    }
+    if !p.warnings.is_empty() {
+        egui::ScrollArea::vertical().id_salt("warnings").max_height(90.0).show(ui, |ui| {
+            for w in &p.warnings {
+                ui.label(RichText::new(w).color(WARN).size(12.5));
+            }
+        });
+    }
+    if !app.doc.captions.is_empty() {
+        note(ui, "This replaces the captions you have now. Undo brings them back.");
+    }
+    ui.horizontal(|ui| {
+        if ui.add_enabled(!app.parsed.lines.is_empty(), primary("Use this transcript")).clicked() {
+            app.use_draft();
+        }
+        close = ui.button("Cancel").clicked();
+    });
+    close
+}
+
+fn colours(app: &mut App, ui: &mut egui::Ui) -> bool {
+    ui.set_width(460.0);
+    heading(ui, "Pick a colour for each person");
+    note(ui, "CUE remembers these by name for your next video.");
+    ui.add_space(4.0);
+    egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| super::panels::speakers(app, ui, true));
+    ui.add_space(6.0);
+    if ui.add(primary("Continue")).clicked() {
+        if app.doc.untimed() > 0 {
+            app.dialog = Some(Dialog::Timing);
+            return false;
+        }
+        if let Some(id) = app.doc.captions.iter().find(|c| c.span().is_some()).map(|c| c.id) {
+            app.select(id, true);
+        }
+        return true;
+    }
+    false
+}
+
+fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
+    ui.set_width(480.0);
+    if let Some(l) = &app.listener {
+        heading(ui, "Auto-time");
+        let s = l.status.lock().unwrap().clone();
+        if let Status::Working(what, f) = s {
+            ui.label(what);
+            match f {
+                Some(f) => {
+                    ui.add(egui::ProgressBar::new(f).show_percentage());
+                }
+                None => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("This can take as long as the video on a slower computer.").color(MUTED));
+                    });
+                }
+            }
+        }
+        let stopping = l.cancel.load(Ordering::Relaxed);
+        if ui.add_enabled(!stopping, egui::Button::new("Cancel")).clicked() {
+            l.cancel.store(true, Ordering::Relaxed);
+        }
+        return false;
+    }
+    let left = app.doc.untimed();
+    heading(ui, "When is each line spoken?");
+    ui.label(match left {
+        0 => "Every caption has a time.".into(),
+        1 => "1 caption has no time yet, so it will not show.".to_string(),
+        n => format!("{n} captions have no time yet, so they will not show."),
+    });
+    ui.checkbox(&mut app.retime_all, "Redo the ones that already have a time too");
+    let any = left > 0 || app.retime_all;
+    ui.separator();
+    heading(ui, "Tap along");
+    note(ui, "Watch the video and hold Space while each line is spoken. Best for shouting and people talking over each other.");
+    if ui.add_enabled(any, primary("Start tapping")).clicked() {
+        app.start_tap(app.retime_all);
+        return true;
+    }
+    ui.separator();
+    heading(ui, "Auto-time");
+    note(ui, "CUE listens to the video on this computer and matches the words to your lines. A good first pass. Lines it is unsure about are left for you.");
+    for m in [Model::Small, Model::Base] {
+        let label = if m.ready() { m.label().split(" (").next().unwrap() } else { m.label() };
+        ui.radio_value(&mut app.whisper_model, m, label);
+    }
+    let sound = app.info.as_ref().is_some_and(|i| i.audio_codec.is_some());
+    let tool = tools::available("whisper-cli");
+    if ui.add_enabled(any && sound && tool, primary("Auto-time")).clicked() {
+        app.start_whisper();
+    }
+    if !tool {
+        ui.label(RichText::new("whisper-cli was not found next to CUE, so this is switched off.").color(WARN));
+    } else if !sound {
+        ui.label(RichText::new("This video has no sound.").color(WARN));
+    }
+    ui.separator();
+    ui.button("Close").clicked()
+}
+
+fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
+    ui.set_width(480.0);
+    if let Some(job) = &app.job {
+        let name = job.output.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        match job.state() {
+            State::Running(f) => {
+                heading(ui, "Exporting");
+                ui.label(name);
+                ui.add(egui::ProgressBar::new(f).show_percentage());
+                let stopping = job.cancel.load(Ordering::Relaxed);
+                if ui.add_enabled(!stopping, egui::Button::new("Cancel")).clicked() {
+                    job.cancel.store(true, Ordering::Relaxed);
+                }
+                return false;
+            }
+            State::Done => {
+                heading(ui, "Export finished");
+                ui.label(name);
+                let out = job.output.clone();
+                let mut close = false;
+                ui.horizontal(|ui| {
+                    if ui.add(primary("Show in folder")).clicked() {
+                        reveal(&out);
+                    }
+                    close = ui.button("Close").clicked();
+                });
+                return close;
+            }
+            State::Failed(e) => {
+                heading(ui, "The export did not work");
+                ui.add(egui::Label::new(e).wrap());
+                if ui.button("Back").clicked() {
+                    app.job = None;
+                }
+                return false;
+            }
+            State::Cancelled => app.job = None,
+        }
+    }
+    heading(ui, "Export");
+    let left = app.doc.untimed();
+    if left > 0 {
+        ui.label(RichText::new(format!("{left} without a time will be left out.")).color(WARN));
+    }
+    ui.separator();
+    heading(ui, "Finished video (.mp4)");
+    note(ui, "The video with the captions in it, ready to upload.");
+    if app.nvenc_ok.get() == Some(&true) {
+        ui.checkbox(&mut app.nvenc, "Use the NVIDIA graphics card (faster, slightly larger file)");
+    }
+    if ui.add(primary("Export video").min_size(vec2(170.0, 0.0))).clicked() {
+        app.pick_export(Kind::Burned { nvenc: app.nvenc && app.nvenc_ok.get() == Some(&true) });
+    }
+    ui.separator();
+    heading(ui, "Captions only, for DaVinci Resolve (.mov)");
+    note(ui, "A see-through video the same length as yours. Put it on the track above your edit, lined up with the start. The file is large.");
+    if ui.add(primary("Export captions").min_size(vec2(170.0, 0.0))).clicked() {
+        app.pick_export(Kind::Overlay);
+    }
+    ui.separator();
+    if let Some(i) = &app.info {
+        note(ui, format!("{}x{}, {:.2} frames per second, {}", i.width, i.height, i.fps, clock(i.duration)));
+    }
+    ui.button("Close").clicked()
+}
+
+fn reveal(p: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", p.display())).spawn();
+    }
+    #[cfg(not(windows))]
+    if let Some(d) = p.parent() {
+        let _ = std::process::Command::new("xdg-open").arg(d).spawn();
+    }
+}

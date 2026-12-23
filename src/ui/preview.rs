@@ -1,0 +1,177 @@
+//! The video with live captions that can be dragged.
+use super::{rgb, ACCENT};
+use crate::app::{App, Scope};
+use crate::layout::{place, pop_scale, Placed};
+use crate::raster::{self, Mask};
+use eframe::egui::{self, pos2, vec2, Color32, Rect, Sense, Stroke, StrokeKind, TextureHandle};
+
+#[derive(PartialEq, Eq, Hash, Clone)]
+pub struct MaskKey {
+    lines: Vec<String>,
+    /// Quarter pixels.
+    size: u32,
+    blur: u32,
+}
+
+pub struct Masks {
+    text: TextureHandle,
+    shadow: TextureHandle,
+    size: egui::Vec2,
+    used: u64,
+}
+
+pub struct Drag {
+    id: u64,
+    grab: egui::Pos2,
+    /// Position being changed, as it was when the drag began.
+    from: [f32; 2],
+}
+
+fn upload(ctx: &egui::Context, m: &Mask) -> TextureHandle {
+    let pixels = m.a.iter().map(|&a| Color32::from_rgba_premultiplied(a, a, a, a)).collect();
+    ctx.load_texture("caption", egui::ColorImage::new([m.w, m.h], pixels), egui::TextureOptions::LINEAR)
+}
+
+fn masks<'a>(app: &'a mut App, p: &Placed, px: f32) -> &'a Masks {
+    let fs = p.fs * px;
+    let sigma = app.doc.style.shadow_blur * fs;
+    let key = MaskKey { lines: p.lines.clone(), size: (fs * 4.0) as u32, blur: (sigma * 8.0) as u32 };
+    let now = app.ctx.cumulative_pass_nr();
+    if app.masks.len() > 64 {
+        app.masks.retain(|_, m| m.used + 2 >= now);
+    }
+    let (ctx, font) = (&app.ctx, &app.font);
+    let m = app.masks.entry(key).or_insert_with(|| {
+        let text = raster::text(font, &p.lines, fs, sigma * 3.0 + 2.0);
+        let shadow = raster::blur(&text, sigma);
+        Masks {
+            size: vec2(text.w as f32, text.h as f32),
+            text: upload(ctx, &text),
+            shadow: upload(ctx, &shadow),
+            used: now,
+        }
+    });
+    m.used = now;
+    m
+}
+
+pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
+    let Some(info) = app.info.clone() else { return };
+    let (vw, vh) = (info.width as f32, info.height as f32);
+    let room = ui.available_rect_before_wrap();
+    let k = (room.width() / vw).min(room.height() / vh).max(0.01);
+    let view = Rect::from_center_size(room.center(), vec2(vw, vh) * k);
+    app.stage = view;
+    let paint = ui.painter_at(view);
+    paint.rect_filled(view, 0.0, Color32::BLACK);
+    if let Some(t) = &app.picture {
+        paint.image(t.id(), view, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
+
+    let ppp = ui.ctx().pixels_per_point();
+    let st = app.doc.style.clone();
+    let mut now: Vec<Placed> = place(&app.doc, &app.font, info.width, info.height);
+    let t = app.t;
+    now.retain(|p| p.start <= t && t < p.end);
+    let to_screen = |x: f32, y: f32| view.min + vec2(x, y) * k;
+    // All shadows sit beneath all text, as in the export.
+    for shadow in [true, false] {
+        for p in &now {
+            let s = pop_scale(&st, t - p.start);
+            if s <= 0.0 || (shadow && !st.shadow) {
+                continue;
+            }
+            let m = masks(app, p, k * ppp);
+            let off = if shadow { st.shadow_offset * p.fs } else { 0.0 };
+            let r = Rect::from_center_size(to_screen(p.x + off, p.y + off), m.size / ppp * s);
+            let (tex, tint) = if shadow {
+                (&m.shadow, Color32::from_black_alpha((st.shadow_opacity.clamp(0.0, 1.0) * 255.0) as u8))
+            } else {
+                (&m.text, rgb(p.color))
+            };
+            paint.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+        }
+    }
+    if !enabled || app.tap.is_some() {
+        return;
+    }
+
+    let resp = ui.interact(view, ui.scope_id().with("stage"), Sense::click_and_drag());
+    let area = |p: &Placed| Rect::from_center_size(to_screen(p.x, p.y), vec2(p.width, p.height()) * k).expand(4.0);
+    let id_of = |p: &Placed| app.doc.captions[p.index].id;
+    let hover = resp.hover_pos().and_then(|m| now.iter().rev().find(|p| area(p).contains(m)));
+    if let Some(p) = now.iter().find(|p| Some(id_of(p)) == app.selected) {
+        paint.rect_stroke(area(p), 3.0, Stroke::new(1.5, ACCENT), StrokeKind::Outside);
+    }
+    if let Some(p) = hover {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        if Some(id_of(p)) != app.selected {
+            paint.rect_stroke(area(p), 3.0, Stroke::new(1.0, Color32::from_white_alpha(140)), StrokeKind::Outside);
+        }
+    }
+
+    if resp.clicked() {
+        match hover.map(id_of) {
+            Some(id) => {
+                app.selected = Some(id);
+                app.reveal = true;
+            }
+            None => app.selected = None,
+        }
+    }
+    if resp.drag_started() {
+        let origin = ui.input(|i| i.pointer.press_origin());
+        let hit = origin.and_then(|m| now.iter().rev().find(|p| area(p).contains(m)).map(|p| (m, p)));
+        if let Some((grab, p)) = hit {
+            app.stop();
+            let c = &app.doc.captions[p.index];
+            let from = match app.scope {
+                Scope::Caption => [p.x / vw, p.y / vh],
+                _ if c.pos.is_some() => [p.x / vw, (p.y + (p.height() - p.fs) / 2.0) / vh],
+                Scope::Speaker => app.doc.speakers[c.speaker].pos.unwrap_or(st.pos),
+                Scope::All => app.doc.speakers[c.speaker].pos.unwrap_or(st.pos),
+            };
+            let id = c.id;
+            app.selected = Some(id);
+            app.reveal = true;
+            app.drag = Some(Drag { id, grab, from });
+        }
+    }
+    if let (Some(d), Some(m)) = (&app.drag, ui.input(|i| i.pointer.interact_pos())) {
+        let by = (m - d.grab) / k;
+        let mut x = (d.from[0] + by.x / vw).clamp(0.0, 1.0);
+        let y = (d.from[1] + by.y / vh).clamp(0.0, 1.0);
+        if (x - 0.5).abs() < 0.012 {
+            x = 0.5;
+            let line = [pos2(view.center().x, view.top()), pos2(view.center().x, view.bottom())];
+            paint.line_segment(line, Stroke::new(1.0, ACCENT));
+        }
+        let (id, scope) = (d.id, app.scope);
+        if by.length() > 0.0 {
+            set_position(app, id, scope, [x, y]);
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    }
+    if !ui.input(|i| i.pointer.any_down()) {
+        app.drag = None;
+    }
+}
+
+/// Moves a caption, its speaker, or everyone, clearing any narrower setting
+/// on that caption that would hide the change.
+pub fn set_position(app: &mut App, id: u64, scope: Scope, pos: [f32; 2]) {
+    let Some(i) = app.doc.captions.iter().position(|c| c.id == id) else { return };
+    let s = app.doc.captions[i].speaker;
+    match scope {
+        Scope::Caption => app.doc.captions[i].pos = Some(pos),
+        Scope::Speaker => {
+            app.doc.captions[i].pos = None;
+            app.doc.speakers[s].pos = Some(pos);
+        }
+        Scope::All => {
+            app.doc.captions[i].pos = None;
+            app.doc.speakers[s].pos = None;
+            app.doc.style.pos = pos;
+        }
+    }
+}
