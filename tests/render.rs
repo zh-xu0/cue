@@ -131,6 +131,51 @@ fn overlay_is_transparent_with_straight_colour() {
     assert!(edge.len() > 20 && mean > 200.0, "{} edge pixels, mean green {mean}", edge.len());
 }
 
+/// The box in the export has the size, colour and strength the preview draws.
+#[test]
+fn background_box_matches_preview() {
+    let (w, h) = (1280usize, 720usize);
+    let tmp = TempDir::new().unwrap();
+    let info = clip(tmp.path(), "in.mp4", w as u32, h as u32, 1.0, "white");
+    let mut d = doc("[00:00.00 - 00:01.00] Kai: guys we haven't really made any money today, bro", &info);
+    d.speakers[0].color = [255, 255, 255];
+    d.style.shadow = false;
+    d.style.back = true;
+    let p = place(&d, &Font::resolve(None).0, w as u32, h as u32).remove(0);
+    let (bw, bh, _) = p.back(&d.style).unwrap();
+    let want = (p.x - bw / 2.0, p.y - bh / 2.0, p.x + bw / 2.0, p.y + bh / 2.0);
+    let corner = (want.1 as usize + 3) * w + want.0 as usize + 3;
+    let centre = (want.1 as usize + 3) * w + w / 2;
+    let burned = |d: &Doc, name: &str| {
+        let out = render(d, &info, Kind::Burned { nvenc: false }, tmp.path().join(name));
+        frame(&out, 0.5, w as u32, h as u32)
+    };
+
+    let px = burned(&d, "square.mp4");
+    let got = bounds(w, w * h, |i| px[i * 4] < 180);
+    let got = (got.0, got.1, got.2 + 1.0, got.3 + 1.0);
+    for (a, b) in [(got.0, want.0), (got.1, want.1), (got.2, want.2), (got.3, want.3)] {
+        assert!((a - b).abs() <= 1.5, "export {got:?}, preview {want:?}");
+    }
+    // 60% black over white leaves 40% of the light.
+    for i in [corner, centre] {
+        assert!((px[i * 4] as i32 - 102).abs() < 6, "{:?}", &px[i * 4..i * 4 + 3]);
+    }
+
+    d.style.back_round = 1.0;
+    let px = burned(&d, "round.mp4");
+    assert!(px[corner * 4] > 245 && (px[centre * 4] as i32 - 102).abs() < 6);
+
+    // In the transparent overlay the box keeps its own colour and strength.
+    d.style.back_color = [200, 40, 90];
+    let out = render(&d, &info, Kind::Overlay, tmp.path().join("o.mov"));
+    let px = frame(&out, 0.5, w as u32, h as u32);
+    for (got, want) in px[centre * 4..centre * 4 + 4].iter().zip([200, 40, 90, 153]) {
+        assert!((*got as i32 - want).abs() < 8, "{:?}", &px[centre * 4..centre * 4 + 4]);
+    }
+    assert_eq!(px[corner * 4 + 3], 0);
+}
+
 #[test]
 fn refuses_to_overwrite_the_source_and_cancels_cleanly() {
     let tmp = TempDir::new().unwrap();

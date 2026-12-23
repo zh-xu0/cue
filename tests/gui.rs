@@ -336,6 +336,30 @@ fn written_captions_and_number_keys() {
 
 /// The tests use a stand-in clipboard, so make sure the real one is built in.
 #[test]
+fn background_can_be_switched_on() {
+    let mut h = start();
+    let dir = TempDir::new().unwrap();
+    let video = clip(dir.path(), "v.mp4", "1280x720", 3);
+    load(&mut h, &video);
+    let a = app(&mut h);
+    a.dialog = None;
+    a.doc.speakers.clear();
+    let text = "[00:00.00 - 00:03.00] Kai: guys we haven't really made any money today, bro\n[00:00.00 - 00:03.00] Zach: no such thing";
+    cue::transcript::apply(&cue::transcript::parse(text), &mut a.doc);
+    a.t = 1.0;
+    settle(&mut h);
+    click(&mut h, "Background");
+    let st = &app(&mut h).doc.style;
+    assert!(st.back && st.back_color == [0, 0, 0] && st.back_opacity == 0.6);
+    h.get_by_label("Pop-in animation");
+    shot(&mut h, "19-background");
+    let st = &mut app(&mut h).doc.style;
+    (st.back_color, st.back_round, st.back_opacity) = ([60, 20, 120], 0.6, 0.8);
+    settle(&mut h);
+    shot(&mut h, "20-background-round");
+}
+
+#[test]
 fn model_download_shows_amount_and_speed() {
     use cue::timing::{Download, Listener, Status};
     let mut h = start();

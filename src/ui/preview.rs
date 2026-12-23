@@ -74,6 +74,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     let t = app.t;
     now.retain(|p| p.start <= t && t < p.end);
     let to_screen = |x: f32, y: f32| view.min + vec2(x, y) * k;
+    // Boxes sit beneath everything else.
+    for p in &now {
+        let s = pop_scale(&st, t - p.start);
+        if let (true, Some((w, h, r))) = (s > 0.0, p.back(&st)) {
+            let [cr, cg, cb] = st.back_color;
+            let fill = Color32::from_rgba_unmultiplied(cr, cg, cb, (st.back_opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
+            let area = Rect::from_center_size(to_screen(p.x, p.y), vec2(w, h) * k * s);
+            paint.rect_filled(area, (r * k * s).min(255.0), fill);
+        }
+    }
     // All shadows sit beneath all text, as in the export.
     for shadow in [true, false] {
         for p in &now {
@@ -97,7 +107,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     }
 
     let resp = ui.interact(view, ui.scope_id().with("stage"), Sense::click_and_drag());
-    let area = |p: &Placed| Rect::from_center_size(to_screen(p.x, p.y), vec2(p.width, p.height()) * k).expand(4.0);
+    let area = |p: &Placed| {
+        let (w, h) = p.back(&st).map_or((p.width, p.height()), |(w, h, _)| (w, h));
+        Rect::from_center_size(to_screen(p.x, p.y), vec2(w, h) * k).expand(4.0)
+    };
     let id_of = |p: &Placed| app.doc.captions[p.index].id;
     let hover = resp.hover_pos().and_then(|m| now.iter().rev().find(|p| area(p).contains(m)));
     if let Some(p) = now.iter().find(|p| Some(id_of(p)) == app.selected) {

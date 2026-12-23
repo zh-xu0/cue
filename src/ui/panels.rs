@@ -284,6 +284,16 @@ fn style(app: &mut App, ui: &mut egui::Ui) {
         slider(ui, "Distance", &mut s.shadow_offset, 0.0, 200.0, 1000.0);
         slider(ui, "Softness", &mut s.shadow_blur, 0.0, 200.0, 1000.0);
     }
+    ui.checkbox(&mut s.back, "Background");
+    if s.back {
+        ui.horizontal(|ui| {
+            side_label(ui, "Colour");
+            ui.color_edit_button_srgb(&mut s.back_color).on_hover_text("Pick any colour");
+        });
+        slider(ui, "Opacity %", &mut s.back_opacity, 0.0, 100.0, 100.0);
+        slider(ui, "Padding", &mut s.back_pad, 0.0, 60.0, 100.0);
+        slider(ui, "Round corners", &mut s.back_round, 0.0, 100.0, 100.0);
+    }
     ui.checkbox(&mut s.pop, "Pop-in animation");
     if s.pop {
         slider(ui, "Bounce %", &mut s.overshoot, 100.0, 160.0, 100.0);

@@ -16,6 +16,7 @@ Older versions and what changed are on the [releases page](https://github.com/zh
 - Can write the captions itself: Whisper detects the language and listens on your own computer. It cannot tell voices apart, so you press 1, 2, 3 to say who said each line.
 - Includes an AI prompt that turns a rough transcript into the right format.
 - Gives each person a colour and remembers it by name for the next video.
+- Can put a box behind the captions, in any colour, see-through or solid, with square or round corners.
 - Stacks captions when people talk over each other.
 - Fills in missing times: hold Space while each line is spoken, or let Whisper match the words on your own computer.
 - Lets you drag captions on the video and on a timeline, for one caption, one person or everyone.

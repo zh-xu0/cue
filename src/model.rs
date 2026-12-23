@@ -67,6 +67,14 @@ pub struct Style {
     /// Shadow offset and blur, in line heights.
     pub shadow_offset: f32,
     pub shadow_blur: f32,
+    /// A box behind each caption.
+    pub back: bool,
+    pub back_color: [u8; 3],
+    pub back_opacity: f32,
+    /// Space around the text, in line heights.
+    pub back_pad: f32,
+    /// 0 = square corners, 1 = fully round ends on a one-line caption.
+    pub back_round: f32,
     pub pop: bool,
     pub overshoot: f32,
     pub grow_ms: u32,
@@ -85,6 +93,11 @@ impl Default for Style {
             shadow_opacity: 0.85,
             shadow_offset: 0.045,
             shadow_blur: 0.04,
+            back: false,
+            back_color: [0, 0, 0],
+            back_opacity: 0.6,
+            back_pad: 0.2,
+            back_round: 0.0,
             pop: true,
             overshoot: 1.2,
             grow_ms: 67,

@@ -22,6 +22,21 @@ impl Placed {
     pub fn height(&self) -> f32 {
         self.fs * self.lines.len() as f32
     }
+    /// Width, height and corner radius of the box behind this caption, which
+    /// shares its centre.
+    pub fn back(&self, st: &Style) -> Option<(f32, f32, f32)> {
+        let (x, y) = back_pad(st)?;
+        let (w, h) = (self.width + 2.0 * x * self.fs, self.height() + 2.0 * y * self.fs);
+        let line = self.fs * (1.0 + 2.0 * y);
+        Some((w, h, st.back_round.clamp(0.0, 1.0) * line.min(w) / 2.0))
+    }
+}
+
+/// Space beside and above the text, in line heights. A line already has some
+/// room above and below its letters, so less is added there.
+fn back_pad(st: &Style) -> Option<(f32, f32)> {
+    let pad = st.back_pad.max(0.0);
+    st.back.then_some((pad, (pad - 0.15).max(0.0)))
 }
 
 fn wrap(text: &str, max: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
@@ -72,6 +87,7 @@ pub fn place(doc: &Doc, font: &Font, w: u32, h: u32) -> Vec<Placed> {
         doc.captions[a].start.partial_cmp(&doc.captions[b].start).unwrap().then(a.cmp(&b))
     });
     let mut out: Vec<Placed> = Vec::new();
+    let (side, above) = back_pad(st).unwrap_or_default();
     // Captions at an automatic position, which later ones must not cover.
     let mut auto: Vec<usize> = Vec::new();
     for i in order {
@@ -89,15 +105,17 @@ pub fn place(doc: &Doc, font: &Font, w: u32, h: u32) -> Vec<Placed> {
         if c.pos.is_none() {
             // The anchor is the bottom line, so wrapped text grows upwards.
             p.y -= (p.height() - fs) / 2.0;
-            let gap = (st.stack_gap - 1.0).max(0.0) * fs;
             let mut busy: Vec<&Placed> = auto
                 .iter()
                 .map(|&k| &out[k])
                 .filter(|o| o.end > start + 0.001 && o.start < end)
-                .filter(|o| (o.x - p.x).abs() < (o.width + p.width) / 2.0)
+                .filter(|o| (o.x - p.x).abs() < (o.width + p.width) / 2.0 + side * (o.fs + fs))
                 .collect();
             busy.sort_by(|a, b| b.y.partial_cmp(&a.y).unwrap());
             for o in busy {
+                // Boxes must not overlap either: that would show as a darker band.
+                let boxes = if st.back { above * (o.fs + fs) + 0.06 * fs } else { 0.0 };
+                let gap = ((st.stack_gap - 1.0).max(0.0) * fs).max(boxes);
                 let need = (o.height() + p.height()) / 2.0 + gap;
                 if (o.y - p.y).abs() < need - 0.01 {
                     p.y = o.y - need;
@@ -159,6 +177,19 @@ mod tests {
                     assert!((a.y - b.y).abs() >= (a.height() + b.height()) / 2.0);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn boxes_of_stacked_captions_never_overlap() {
+        let mut d = doc(&[("A", "30K", 0.0, 3.0), ("B", "two\nlines", 1.0, 5.0), ("C", "me", 2.0, 2.5)]);
+        d.speakers[1].scale = Some(1.5);
+        d.style.back = true;
+        for pad in [0.0, 0.2, 0.6] {
+            d.style.back_pad = pad;
+            let p = place(&d, &Font::bundled(), 1920, 1080);
+            let h = |i: usize| p[i].back(&d.style).unwrap().1;
+            assert!(p[0].y - p[1].y > (h(0) + h(1)) / 2.0 && p[1].y - p[2].y > (h(1) + h(2)) / 2.0, "padding {pad}");
         }
     }
 

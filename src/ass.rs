@@ -36,6 +36,26 @@ fn pop_tags(s: &Style) -> String {
 /// Gaussian sigma that libass produces for `\blur1`.
 pub const BLUR_SIGMA: f32 = 0.849_32;
 
+/// A rectangle as ASS drawing commands, in eighths of a pixel.
+fn rectangle(w: f32, h: f32, r: f32) -> String {
+    let n = |v: f32| (v * 8.0).round() as i32;
+    let (w8, h8, r8) = (n(w), n(h), n(r));
+    if r8 == 0 {
+        return format!("m 0 0 l {w8} 0 {w8} {h8} 0 {h8}");
+    }
+    // Where the handles of a curve go to make a quarter circle.
+    let c = n(r * (1.0 - 0.552_28));
+    format!(
+        "m {r8} 0 l {a} 0 b {b} 0 {w8} {c} {w8} {r8} l {w8} {d} b {w8} {e} {b} {h8} {a} {h8} \
+         l {r8} {h8} b {c} {h8} 0 {e} 0 {d} l 0 {r8} b 0 {c} {c} 0 {r8} 0",
+        a = w8 - r8, b = w8 - c, d = h8 - r8, e = h8 - c
+    )
+}
+
+fn alpha(opacity: f32) -> u8 {
+    ((1.0 - opacity.clamp(0.0, 1.0)) * 255.0).round() as u8
+}
+
 fn event(out: &mut String, p: &Placed, st: &Style) {
     let (a, b) = (time(p.start), time(p.end));
     if a == b {
@@ -43,20 +63,28 @@ fn event(out: &mut String, p: &Placed, st: &Style) {
     }
     let text = p.lines.iter().map(|l| escape(l)).collect::<Vec<_>>().join("\\N");
     let pop = pop_tags(st);
+    if let Some((w, h, r)) = p.back(st) {
+        let [r8, g, b8] = st.back_color;
+        let _ = writeln!(
+            out,
+            "Dialogue: 0,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\1c&H{b8:02X}{g:02X}{r8:02X}&\\1a&H{:02X}&{pop}\\p4}}{}",
+            p.x, p.y, alpha(st.back_opacity), rectangle(w, h, r)
+        );
+    }
     if st.shadow {
         let off = st.shadow_offset * p.fs;
         let blur = st.shadow_blur * p.fs / BLUR_SIGMA;
-        let alpha = ((1.0 - st.shadow_opacity.clamp(0.0, 1.0)) * 255.0).round() as u8;
+        let alpha = alpha(st.shadow_opacity);
         let _ = writeln!(
             out,
-            "Dialogue: 0,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}\\blur{blur:.2}\\1c&H000000&\\1a&H{alpha:02X}&{pop}}}{text}",
+            "Dialogue: 1,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}\\blur{blur:.2}\\1c&H000000&\\1a&H{alpha:02X}&{pop}}}{text}",
             p.x + off, p.y + off, p.fs
         );
     }
     let [r, g, bl] = p.color;
     let _ = writeln!(
         out,
-        "Dialogue: 1,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}\\1c&H{bl:02X}{g:02X}{r:02X}&{pop}}}{text}",
+        "Dialogue: 2,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}\\1c&H{bl:02X}{g:02X}{r:02X}&{pop}}}{text}",
         p.x, p.y, p.fs
     );
 }
