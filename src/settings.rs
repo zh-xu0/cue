@@ -30,6 +30,9 @@ pub struct Settings {
     pub wide: Option<Style>,
     pub tall: Option<Style>,
     pub sizes: Sizes,
+    pub volume: Option<f32>,
+    /// Where each video was left, in seconds. Newest first.
+    pub places: Vec<(PathBuf, f64)>,
     /// The kind of finished video made last.
     pub export: crate::export::Video,
     /// Whether to export with the graphics card.
@@ -38,6 +41,7 @@ pub struct Settings {
 
 const FRIENDS: usize = 60;
 const RECENT: usize = 5;
+const PLACES: usize = 50;
 
 /// Names that were made up because nobody typed one.
 pub fn made_up(name: &str) -> bool {
@@ -90,6 +94,18 @@ impl Settings {
         self.friends.retain(|f| f.name.to_lowercase() != name.to_lowercase());
         self.friends.insert(0, Friend { name: name.into(), color });
         self.friends.truncate(FRIENDS);
+    }
+
+    pub fn remember_place(&mut self, video: &Path, t: f64) {
+        self.places.retain(|p| p.0 != video);
+        self.places.insert(0, (video.to_path_buf(), t));
+        self.places.truncate(PLACES);
+    }
+
+    /// Where to continue a video: from the start if it was watched to the end.
+    pub fn place(&self, video: &Path, duration: f64) -> f64 {
+        let t = self.places.iter().find(|p| p.0 == video).map_or(0.0, |p| p.1);
+        if t < duration - 0.5 { t.max(0.0) } else { 0.0 }
     }
 
     pub fn remember_video(&mut self, path: &Path) {

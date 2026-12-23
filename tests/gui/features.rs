@@ -226,3 +226,38 @@ fn emoji_can_be_typed() {
     settle(&mut h);
     shot(&mut h, "emoji");
 }
+
+/// The spot in each video and the volume are there again next time.
+#[test]
+fn continues_where_it_was_left() {
+    let (mut h, _d, video) = ready(6, FOUR);
+    let other = clip(video.parent().unwrap(), "other.mp4", "320x240", 2);
+    app(&mut h).volume = 0.3;
+    app(&mut h).seek(2.5);
+    app(&mut h).open_video(&other);
+    h.run_steps(3);
+    assert_eq!(app(&mut h).t, 0.0, "a new video starts at the start");
+    app(&mut h).seek(2.0);
+    app(&mut h).shut_down();
+    let file = app(&mut h).settings_file.clone();
+
+    let mut again = App::with_settings(&eframe::egui::Context::default(), file);
+    assert_eq!(again.volume, 0.3);
+    again.open_video(&video);
+    assert_eq!(again.t, 2.5);
+    again.open_video(&other);
+    assert_eq!(again.t, 0.0, "watched to the end, so from the start");
+}
+
+#[test]
+fn f11_goes_fullscreen_even_while_typing() {
+    let (mut h, _d, _v) = ready(6, FOUR);
+    let id = app_id(&mut h, 0);
+    app(&mut h).edit(id);
+    h.run_steps(3);
+    // Only the press: the answer has to be read in the same frame.
+    h.event(egui::Event::Key { key: Key::F11, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+    h.step();
+    let asked = h.output().viewport_output.values().flat_map(|v| &v.commands).any(|c| *c == egui::ViewportCommand::Fullscreen(true));
+    assert!(asked);
+}

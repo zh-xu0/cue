@@ -58,6 +58,7 @@ Delete         delete the selected captions
 Ctrl+Z         undo (Ctrl+Shift+Z to redo)
 Scroll         move along the timeline (or drag the bar under it)
 Ctrl+scroll    zoom the timeline
+F11            fullscreen, or back to a window
 
 Your work saves by itself next to the video, in a file ending .cue.json. If
 that folder cannot be written to, CUE keeps it in its own folder instead.

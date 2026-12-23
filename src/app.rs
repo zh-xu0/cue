@@ -158,7 +158,7 @@ impl App {
             picture: None,
             wave: None,
             speed: 1.0,
-            volume: 0.8,
+            volume: settings.volume.unwrap_or(0.8).clamp(0.0, 1.0),
             selected: None,
             group: BTreeSet::new(),
             reveal: false,
@@ -218,6 +218,15 @@ impl App {
         self.keep_settings();
     }
 
+    /// Remembers the volume and the place in the video, for next time.
+    fn keep_place(&mut self) {
+        self.settings.volume = Some(self.volume);
+        if let Some(info) = &self.info {
+            self.settings.remember_place(&info.path, self.t);
+        }
+        self.keep_settings();
+    }
+
     fn keep_settings(&mut self) {
         if self.settings != self.settings_saved {
             self.settings.save(&self.settings_file);
@@ -273,6 +282,7 @@ impl App {
         self.finish_edit();
         self.save(true);
         self.stop();
+        self.keep_place();
         self.tap = None;
         self.listener = None;
         self.selected = None;
@@ -321,12 +331,13 @@ impl App {
         self.scrubber = Some(Scrubber::new(&info, move || ctx.request_repaint()));
         let ctx = self.ctx.clone();
         self.wave = media::Wave::start(&info, move || ctx.request_repaint());
+        let place = self.settings.place(&info.path, info.duration);
         self.timeline = Default::default();
         let title = format!("{}  {}x{}  {}", info.path.file_name().unwrap_or_default().to_string_lossy(), info.width, info.height, ui::clock(info.duration));
         self.say(title);
         self.info = Some(info);
         self.placed = Default::default();
-        self.seek(0.0);
+        self.seek(place);
         if self.doc.captions.is_empty() {
             self.dialog = Some(Dialog::Transcript);
         }
@@ -1159,6 +1170,11 @@ impl App {
     }
 
     pub fn frame(&mut self, root: &mut egui::Ui) {
+        // Works everywhere, even while typing.
+        if self.ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F11)) {
+            let full = self.ctx.input(|i| i.viewport().fullscreen == Some(true));
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+        }
         self.background();
         self.keys();
         ui::draw(self, root);
@@ -1173,7 +1189,7 @@ impl App {
         self.player = None;
         self.finish_edit();
         self.save(true);
-        self.keep_settings();
+        self.keep_place();
         // Give running helpers a moment to stop, so none is left behind.
         use std::sync::atomic::Ordering::Relaxed;
         if let Some(j) = &self.job {
@@ -1234,5 +1250,9 @@ impl eframe::App for App {
     }
     fn persist_egui_memory(&self) -> bool {
         false
+    }
+    /// Often, so that the size from before going fullscreen is known.
+    fn auto_save_interval(&self) -> Duration {
+        Duration::from_secs(3)
     }
 }

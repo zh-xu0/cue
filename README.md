@@ -28,6 +28,7 @@ Older versions and what changed are on the [releases page](https://github.com/zh
 - Or exports only the captions, as a transparent ProRes 4444 `.mov` to lay over an edit in DaVinci Resolve.
 - Draws colour emoji, the same in the preview and the export. In a caption, press Windows + . to pick one.
 - Has a dark and a light theme.
+- Opens the way you left it: window size, place on the screen, fullscreen, panels, volume and your spot in each video. (On Linux with Wayland, the desktop decides where windows go.)
 - Saves as you go, next to the video, in a file ending `.cue.json`.
 
 ## Transcript format

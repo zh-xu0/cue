@@ -38,6 +38,9 @@ fn run() -> eframe::Result {
             .with_inner_size([1360.0, 860.0])
             .with_min_inner_size([960.0, 620.0])
             .with_drag_and_drop(true),
+        // The window opens where and how it was last closed.
+        persist_window: true,
+        persistence_path: Some(cue::tools::data_dir().join("window.ron")),
         ..Default::default()
     };
     let files: Vec<_> = std::env::args_os().skip(1).map(std::path::PathBuf::from).collect();

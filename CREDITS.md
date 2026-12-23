@@ -50,6 +50,6 @@ CUE is made by Zachary Xu and is under the [GNU GPL, version 3 or later](LICENSE
 
 ## Everything else
 
-CUE also uses 297 Rust libraries in total, counting the ones above and the libraries they need. They are all listed, with full licence texts, in [THIRD-PARTY-LICENCES.txt](THIRD-PARTY-LICENCES.txt).
+CUE also uses 300 Rust libraries in total, counting the ones above and the libraries they need. They are all listed, with full licence texts, in [THIRD-PARTY-LICENCES.txt](THIRD-PARTY-LICENCES.txt).
 
 CUE is an independent project. It is not made or endorsed by any of the projects or companies named here.

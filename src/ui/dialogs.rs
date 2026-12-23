@@ -384,6 +384,7 @@ const SHORTCUTS: &[(&str, &[(&[&str], &str)])] = &[
         (&["Ctrl", "+", "F"], "Find and replace words"),
         (&["Scroll"], "Move along the timeline"),
         (&["Ctrl", "+", "Scroll"], "Zoom the timeline"),
+        (&["F11"], "Fullscreen, or back to a window"),
         (&["F1"], "Show this list"),
     ]),
 ];
