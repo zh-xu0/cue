@@ -16,8 +16,37 @@ pub fn note(ui: &mut egui::Ui, text: impl Into<String>) {
 }
 
 /// The main button of a view.
-pub fn primary(text: &str) -> egui::Button<'static> {
-    egui::Button::new(bold(text, 13.5).color(ON_ACCENT)).fill(accent()).corner_radius(18)
+pub fn primary(text: &str) -> Primary {
+    Primary(egui::Button::new(bold(text, 13.5).color(ON_ACCENT)).corner_radius(18))
+}
+
+pub struct Primary(egui::Button<'static>);
+
+impl Primary {
+    pub fn min_size(self, size: egui::Vec2) -> Self {
+        Primary(self.0.min_size(size))
+    }
+}
+
+impl egui::Widget for Primary {
+    fn ui(self, ui: &mut egui::Ui) -> Response {
+        let before = ui.style().clone();
+        let w = &mut ui.visuals_mut().widgets;
+        // Clearly different under the mouse, and again when it is pressed.
+        for (state, t) in [(&mut w.inactive, 0.0), (&mut w.hovered, 0.35), (&mut w.active, 0.5)] {
+            state.weak_bg_fill = accent().lerp_to_gamma(if is_light() { Color32::BLACK } else { Color32::WHITE }, if is_light() { t * 0.4 } else { t });
+        }
+        let r = ui.add(self.0);
+        ui.set_style(before);
+        r
+    }
+}
+
+/// Shows which control the keyboard is on.
+pub fn focus_ring(ui: &egui::Ui, r: &Response, area: Rect, round: f32) {
+    if r.has_focus() {
+        ui.painter().rect_stroke(area, round, Stroke::new(2.0, super::text()), StrokeKind::Outside);
+    }
 }
 
 /// A quieter button in the accent colour.
@@ -40,6 +69,12 @@ pub fn named(r: Response, name: &str) -> Response {
     r
 }
 
+/// The same, with the middle of its left side at `at`.
+pub fn short_line(p: &egui::Painter, at: egui::Pos2, text: &str, font: FontId, col: Color32, width: f32) {
+    let tall = p.layout_no_wrap("A".into(), font.clone(), col).size().y;
+    short_text(p, at - vec2(0.0, tall / 2.0), text, font, col, width);
+}
+
 /// Writes one line, with "…" where it runs out of room.
 pub fn short_text(p: &egui::Painter, at: egui::Pos2, text: &str, font: FontId, col: Color32, width: f32) {
     let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, col);
@@ -59,6 +94,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> Response {
         ui.painter().rect_filled(r, 10.0, if resp.is_pointer_button_down_on() { hover() } else { raised() });
     }
     icons::draw(ui.painter(), r.center(), 19.0, icon, dim(ui, super::text()));
+    focus_ring(ui, &resp, r.shrink(1.0), 10.0);
     resp.on_hover_text(tip)
 }
 
@@ -69,6 +105,7 @@ pub fn menu_item(ui: &mut egui::Ui, icon: Icon, label: &str, on: bool) -> bool {
         if resp.hovered() || resp.has_focus() {
             ui.painter().rect_filled(r, 10.0, raised());
         }
+        focus_ring(ui, &resp, r.shrink(2.0), 9.0);
         icons::draw(ui.painter(), r.left_center() + vec2(20.0, 0.0), 18.0, icon, dim(ui, accent_text()));
         ui.painter().text(r.left_center() + vec2(42.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), dim(ui, super::text()));
         resp.clicked()
@@ -101,9 +138,7 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> Response {
     let off = if resp.hovered() { colours().press } else { hover() };
     let p = ui.painter();
     p.rect_filled(r, 11.0, dim(ui, off.lerp_to_gamma(accent(), t)));
-    if resp.has_focus() {
-        p.rect_stroke(r.expand(2.0), 13.0, Stroke::new(1.0, accent()), StrokeKind::Outside);
-    }
+    focus_ring(ui, &resp, r.expand(1.0), 12.0);
     let x = egui::lerp(r.left() + 11.0..=r.right() - 11.0, t);
     p.circle_filled(pos2(x, r.center().y), 8.0, dim(ui, if *on { ON_ACCENT } else { panel() }));
     resp
@@ -122,9 +157,16 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut egui::Ui, now: &mut T, choices: &[(T, 
         if on || resp.hovered() {
             ui.painter().rect_filled(one, 10.0, if on { picked() } else { raised() });
         }
+        if on && is_light() {
+            ui.painter().rect_stroke(one, 10.0, Stroke::new(1.0, accent()), StrokeKind::Inside);
+        }
+        focus_ring(ui, &resp, one.shrink(1.0), 9.0);
         let font = FontId::new(12.5, super::bold_family());
         let col = dim(ui, if on { accent_text() } else { muted() });
-        ui.painter_at(one.shrink2(vec2(4.0, 0.0))).text(one.center(), Align2::CENTER_CENTER, label, font, col);
+        let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), font, col);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(w - 10.0);
+        let text = ui.painter().layout_job(job);
+        ui.painter().galley(one.center() - text.size() / 2.0, text, col);
         if resp.clicked() {
             *now = *v;
         }
@@ -137,6 +179,7 @@ pub fn section(ui: &mut egui::Ui, title: &str, mut on: Option<&mut bool>, add: i
         let id = ui.scope_id().with(("section", title));
         let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(on.is_none());
         let (r, head) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+        focus_ring(ui, &head, r.expand(2.0), 8.0);
         let usable = on.as_ref().is_none_or(|b| **b);
         head.widget_info(|| WidgetInfo::labeled(Role::Button, usable, format!("{title} settings")));
         if head.clicked() && usable {
@@ -181,8 +224,8 @@ pub fn whole(ui: &mut egui::Ui, name: &str, value: f32, lo: f32, hi: f32, unit: 
     let shown = value.round().clamp(lo, hi);
     let mut v = shown;
     ui.spacing_mut().button_padding.x = 6.0;
-    ui.spacing_mut().interact_size.x = 58.0;
-    ui.spacing_mut().slider_width = (ui.available_width() - 58.0 - ui.spacing().item_spacing.x).max(40.0);
+    ui.spacing_mut().interact_size.x = 64.0;
+    ui.spacing_mut().slider_width = (ui.available_width() - 64.0 - ui.spacing().item_spacing.x).max(40.0);
     ui.visuals_mut().selection.bg_fill = accent();
     named(ui.add(egui::Slider::new(&mut v, lo..=hi).fixed_decimals(0).suffix(unit)), name);
     (v != shown).then_some(v)
@@ -195,6 +238,7 @@ pub fn colour_dot(ui: &mut egui::Ui, color: &mut [u8; 3], inside: &str, tip: &st
     let p = ui.painter();
     p.circle_filled(r.center(), 13.0, rgb(*color));
     p.circle_stroke(r.center(), 13.0, if resp.hovered() { Stroke::new(2.0, accent()) } else { Stroke::new(1.0, line()) });
+    focus_ring(ui, &resp, r, 14.0);
     p.text(r.center(), Align2::CENTER_CENTER, inside, FontId::new(12.5, super::bold_family()), on_colour(*color));
     egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).gap(6.0).show(|ui| {
         ui.horizontal(|ui| swatches(ui, color));
@@ -221,6 +265,7 @@ pub fn swatches(ui: &mut egui::Ui, color: &mut [u8; 3]) {
         if *color == c {
             ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(2.0, accent()));
         }
+        focus_ring(ui, &resp, r.expand(1.0), 12.0);
         if resp.clicked() {
             *color = c;
         }

@@ -42,6 +42,29 @@ pub struct Settings {
     /// The kind of transcript exported last, and whether it leaves out who is speaking.
     pub words: crate::transcript::Form,
     pub hide_names: bool,
+    /// The file could not be read, so it is not written either.
+    #[serde(skip)]
+    pub keep_file: bool,
+}
+
+/// Reads the settings one by one if need be, so that one that is damaged, or
+/// from a newer CUE, does not take the others with it.
+fn read(bytes: &[u8], file: &Path) -> Settings {
+    if let Ok(s) = serde_json::from_slice(bytes) {
+        return s;
+    }
+    let mut backup = file.as_os_str().to_os_string();
+    backup.push(".bak");
+    let _ = std::fs::write(backup, bytes);
+    let Ok(serde_json::Value::Object(all)) = serde_json::from_slice(bytes) else { return Settings::default() };
+    let mut good = serde_json::Map::new();
+    for (name, value) in all {
+        good.insert(name.clone(), value);
+        if serde_json::from_value::<Settings>(good.clone().into()).is_err() {
+            good.remove(&name);
+        }
+    }
+    serde_json::from_value(good.into()).unwrap_or_default()
 }
 
 const FRIENDS: usize = 60;
@@ -63,7 +86,13 @@ impl Settings {
     }
 
     pub fn load(file: &Path) -> Settings {
-        if let Some(mut s) = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Settings>(&b).ok()) {
+        let bytes = match std::fs::read(file) {
+            Ok(b) => Some(b),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            // There, but busy or not ours: leave it alone.
+            Err(_) => return Settings { keep_file: true, ..Default::default() },
+        };
+        if let Some(mut s) = bytes.map(|b| read(&b, file)) {
             s.wide.iter_mut().chain(&mut s.tall).for_each(Style::sanitize);
             return s;
         }
@@ -80,9 +109,13 @@ impl Settings {
 
     pub fn save(&self, file: &Path) {
         // Losing these is a small thing, so a failure is not reported.
+        let Ok(text) = serde_json::to_vec_pretty(self) else { return };
+        if self.keep_file {
+            return;
+        }
         let _ = std::fs::create_dir_all(file.parent().unwrap_or(file));
-        let new = file.with_extension("tmp");
-        if std::fs::write(&new, serde_json::to_vec_pretty(self).unwrap_or_default()).is_ok() {
+        let new = file.with_extension(format!("{}.tmp", std::process::id()));
+        if std::fs::write(&new, text).is_ok() {
             let _ = std::fs::rename(&new, file);
         }
     }
@@ -109,6 +142,9 @@ impl Settings {
     }
 
     pub fn remember_place(&mut self, video: &Path, t: f64) {
+        if video.to_str().is_none() {
+            return; // cannot be written down
+        }
         self.places.retain(|p| p.0 != video);
         self.places.insert(0, (video.to_path_buf(), t));
         self.places.truncate(PLACES);
@@ -121,6 +157,9 @@ impl Settings {
     }
 
     pub fn remember_video(&mut self, path: &Path) {
+        if path.to_str().is_none() {
+            return;
+        }
         self.recent.retain(|p| p != path);
         self.recent.insert(0, path.into());
         self.recent.truncate(RECENT);
@@ -153,5 +192,27 @@ mod tests {
         assert_eq!((s.recent.len(), s.recent[0].to_str()), (RECENT, Some("1.mp4")));
         s.save(&file);
         assert_eq!(Settings::load(&file), s);
+    }
+
+    #[test]
+    fn one_bad_setting_does_not_take_the_others_with_it() {
+        let dir = tools::TempDir::new().unwrap();
+        let file = dir.path().join("settings.json");
+        let mut s = Settings { light: true, ..Default::default() };
+        s.remember_friend("Kai", [1, 2, 3]);
+        s.save(&file);
+        let text = std::fs::read_to_string(&file).unwrap().replace("H264", "AV1");
+        std::fs::write(&file, &text).unwrap();
+        assert_eq!(Settings::load(&file), s);
+        assert_eq!(std::fs::read_to_string(dir.path().join("settings.json.bak")).unwrap(), text);
+        std::fs::write(&file, "{oops").unwrap();
+        assert_eq!(Settings::load(&file), Settings::default());
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            s.remember_video(Path::new(std::ffi::OsStr::from_bytes(b"a\xff.mp4")));
+            s.save(&file);
+            assert_eq!(Settings::load(&file).friends.len(), 1);
+        }
     }
 }

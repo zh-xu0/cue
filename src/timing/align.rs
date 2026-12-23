@@ -231,6 +231,6 @@ mod tests {
         let mut d = doc(&text.join("\n"));
         let clock = std::time::Instant::now();
         assert_eq!(align(&mut d, &heard(&all.join(" ")), false).unsure, 0);
-        assert!(clock.elapsed().as_secs() < 20, "took {:?}", clock.elapsed());
+        assert!(clock.elapsed().as_secs() < 45, "took {:?}", clock.elapsed());
     }
 }

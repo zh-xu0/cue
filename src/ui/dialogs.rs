@@ -1,6 +1,6 @@
 //! Transcript, colours, timing, export and error windows.
 use super::{accent, card, clock, heading, muted, named, note, plain, primary, small_heading, switch, tabs, warn};
-use crate::app::{App, Dialog, ExportAs, Tab};
+use crate::app::{App, Ask, Dialog, ExportAs, Tab};
 use crate::credits::{CREDITS, LICENCES};
 use crate::export::{Format, Kind, State, Video};
 use crate::timing::{Model, Status, LANGUAGES};
@@ -15,20 +15,93 @@ fn modal(id: Id) -> egui::Modal {
     egui::Modal::new(id).frame(frame.stroke(egui::Stroke::new(1.0, super::line())))
 }
 
+/// The main button of a window. Enter presses it too, unless something else
+/// has the keyboard.
+fn main_button(ui: &mut egui::Ui, text: &str, on: bool, why: &str) -> bool {
+    let r = ui.add_enabled(on, primary(text));
+    let free = on && ui.data(|d| d.get_temp::<bool>(Id::unique("enter"))).unwrap_or(false);
+    let mut enter = false;
+    if free {
+        ui.input_mut(|i| {
+            i.events.retain(|e| {
+                let hit = matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, .. });
+                enter |= hit;
+                !hit
+            })
+        });
+    }
+    if why.is_empty() { r.clicked() || enter } else { r.on_disabled_hover_text(why).clicked() || enter }
+}
+
+/// What went wrong in plain words, with the technical part folded away.
+fn problem(ui: &mut egui::Ui, text: &str) {
+    let (what, details) = text.split_once("\n\n").unwrap_or((text, ""));
+    ui.add(egui::Label::new(what).wrap());
+    if !details.trim().is_empty() {
+        egui::CollapsingHeader::new(RichText::new("Details").color(muted())).id_salt(what).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(details.trim()).color(muted()).size(12.5)).wrap());
+            });
+        });
+    }
+}
+
+/// A question with two answers. Esc and clicks outside mean the safe one.
+fn question(app: &mut App, ctx: &egui::Context, ask: &Ask) {
+    let lost = || format!("CUE could not save them. If you go on, the latest changes are lost.\n\n{}", app.unsaved.clone().unwrap_or_default());
+    // The first button, and what it answers, is the safe one.
+    let (title, text, safe, other) = match ask {
+        Ask::Open(_) => ("Your captions are not saved", lost(), ("Go back", false), "Open anyway"),
+        Ask::Close => ("Your captions are not saved", lost(), ("Go back", false), "Close anyway"),
+        Ask::Busy if app.listener.is_some() => ("CUE is still listening", "If you close it now, that work is lost.".into(), ("Keep going", false), "Close CUE"),
+        Ask::Busy => ("The export is not finished", "If you close CUE now, there will be no video.".into(), ("Keep going", false), "Close CUE"),
+        Ask::Changed => (
+            "Two different versions",
+            "Another CUE window saved other captions for this video. Which ones do you want? A copy of the others is kept beside the video.".into(),
+            ("Keep mine", true),
+            "Use the others",
+        ),
+    };
+    let m = modal(Id::unique("ask")).show(ctx, |ui| {
+        ui.set_width(440.0);
+        heading(ui, title);
+        problem(ui, &text);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if main_button(ui, safe.0, true, "") {
+                return Some(safe.1);
+            }
+            ui.add(plain(other)).clicked().then_some(!safe.1)
+        })
+        .inner
+    });
+    let away = m.should_close() && *ask != Ask::Changed;
+    if let Some(yes) = m.inner.or(away.then_some(false)) {
+        app.answer(yes);
+    }
+}
+
 pub fn show(app: &mut App, root: &mut egui::Ui) {
     let ctx = root.ctx().clone();
+    // Decided before anything is drawn: Enter that ends typing must not also
+    // press a button.
+    let free = ctx.memory(|m| m.focused().is_none()) && !egui::Popup::is_any_open(&ctx);
+    ctx.data_mut(|d| d.insert_temp(Id::unique("enter"), free));
     if let Some(e) = app.error.clone() {
         let m = modal(Id::unique("error")).show(&ctx, |ui| {
             ui.set_width(440.0);
             heading(ui, "Something went wrong");
-            ui.add(egui::Label::new(e).wrap());
+            problem(ui, &e);
             ui.add_space(6.0);
-            ui.add(primary("OK")).clicked()
+            main_button(ui, "OK", true, "")
         });
         if m.inner || m.should_close() {
             app.error = None;
         }
         return;
+    }
+    if let Some(ask) = app.ask.clone() {
+        return question(app, &ctx, &ask);
     }
     let Some(d) = app.dialog else { return };
     let busy = app.locked();
@@ -46,13 +119,16 @@ pub fn show(app: &mut App, root: &mut egui::Ui) {
     let outside = m.should_close() && !busy && !popup && d != Dialog::Transcript;
     let escape = !busy && !popup && ctx.input(|i| i.key_pressed(egui::Key::Escape));
     if (m.inner || outside || escape) && app.dialog == Some(d) {
+        if d == Dialog::Colours {
+            app.remember_people();
+        }
         app.dialog = None;
     }
 }
 
 fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
     ui.set_width(680.0);
-    heading(ui, "Add the transcript");
+    heading(ui, if app.doc.captions.is_empty() { "Add the transcript" } else { "Change the transcript" });
     note(ui, "Paste who said what, or open a file. Times are optional.");
     let mut close = false;
     ui.horizontal(|ui| {
@@ -68,19 +144,25 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
             app.copied = true;
         }
         if app.copied {
-            ui.label(RichText::new("Copied. Paste it into an AI chat, then add your rough transcript after it.").color(muted()));
+            let text = RichText::new("Copied. Paste it into an AI chat, then add your rough transcript.").color(muted());
+            ui.add(egui::Label::new(text).truncate());
         }
     });
-    let edit = egui::ScrollArea::vertical().id_salt("draft").max_height(220.0).show(ui, |ui| {
+    // Everything else must still fit under it in a small window.
+    let warned = if app.parsed.warnings.is_empty() { 0.0 } else { 98.0 };
+    let tall = (ui.ctx().content_rect().height() - 440.0 - warned).clamp(80.0, 220.0);
+    let gap = std::mem::replace(&mut ui.spacing_mut().scroll.floating_allocated_width, 0.0);
+    let edit = egui::ScrollArea::vertical().id_salt("draft").max_height(tall).show(ui, |ui| {
         ui.add(
             egui::TextEdit::multiline(&mut app.draft)
-                .desired_rows(11)
+                .desired_rows((tall / 20.0) as usize)
                 .desired_width(f32::INFINITY)
                 .hint_text("[00:13.50 - 00:14.40] Kai: guys we haven't-\nZach: no such thing"),
         )
     });
+    ui.spacing_mut().scroll.floating_allocated_width = gap;
     if edit.inner.changed() {
-        app.parsed = transcript::parse(&app.draft);
+        app.read_draft();
     }
     named(edit.inner, "Transcript");
     let p = &app.parsed;
@@ -97,6 +179,12 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
             s += &format!(", {untimed} without a time (you can add times next)");
         }
         ui.label(s);
+        let end = app.duration();
+        let late = p.lines.iter().filter(|l| end > 0.0 && l.start.is_some_and(|s| s >= end)).count();
+        if late > 0 {
+            let n = if late == 1 { "1 caption starts".into() } else { format!("{late} captions start") };
+            ui.label(RichText::new(format!("{n} after the video has ended. Is this the right video?")).color(warn()));
+        }
     }
     if !p.warnings.is_empty() {
         egui::ScrollArea::vertical().id_salt("warnings").max_height(90.0).show(ui, |ui| {
@@ -115,7 +203,7 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
             language(app, ui);
         });
         if !app.whisper_model.ready() {
-            note(ui, "Downloads a speech model the first time (488 MB).");
+            note(ui, format!("Downloads a speech model the first time ({} MB).", app.whisper_model.megabytes()));
         }
         why_not(app, ui);
     });
@@ -124,8 +212,8 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
         note(ui, "This replaces the captions you have now. Undo brings them back.");
     }
     ui.horizontal(|ui| {
-        let used = ui.add_enabled(!app.parsed.lines.is_empty(), primary("Use this transcript"));
-        if used.on_disabled_hover_text("Paste or open a transcript first").clicked() {
+        let why = if app.draft.trim().is_empty() { "Paste or open a transcript first" } else { "Nothing was changed" };
+        if main_button(ui, "Use this transcript", !app.parsed.lines.is_empty(), why) {
             app.use_draft();
         }
         close = ui.add(plain("Cancel")).clicked();
@@ -140,6 +228,8 @@ fn can_listen(app: &App) -> bool {
 fn why_not(app: &App, ui: &mut egui::Ui) {
     if !tools::available("whisper-cli") {
         ui.label(RichText::new("whisper-cli was not found next to CUE, so this is switched off.").color(warn()));
+    } else if app.info.is_none() {
+        note(ui, "Open a video first.");
     } else if !can_listen(app) {
         ui.label(RichText::new("This video has no sound.").color(warn()));
     }
@@ -164,8 +254,12 @@ fn colours(app: &mut App, ui: &mut egui::Ui) -> bool {
     egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| super::panels::speakers(app, ui, true));
     super::panels::add_person(app, ui);
     ui.add_space(6.0);
-    if ui.add(primary("Continue")).clicked() {
+    if main_button(ui, "Continue", true, "") {
         app.writing = false;
+        app.remember_people();
+        if app.info.is_none() {
+            return true;
+        }
         if app.doc.untimed() > 0 {
             app.dialog = Some(Dialog::Timing);
             return false;
@@ -207,7 +301,7 @@ fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
         return false;
     }
     let left = app.doc.untimed();
-    heading(ui, "When is each line spoken?");
+    heading(ui, "When is each caption spoken?");
     ui.label(match left {
         0 => "Every caption has a time.".into(),
         1 => "1 caption has no time yet, so it will not show.".to_string(),
@@ -225,12 +319,28 @@ fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
         ui.label("Redo the ones that have a time too");
     });
     let any = left > 0 || app.retime_all;
+    let who = app.tap_who;
+    let mine = app.doc.captions.iter().filter(|c| who.is_none_or(|w| w == c.speaker));
+    let some = mine.filter(|c| app.retime_all || c.span().is_none()).count() > 0;
     let mut tapping = false;
     card(ui, |ui| {
         small_heading(ui, "Tap along");
-        note(ui, "Hold Space while each line is spoken. Best for shouting.");
-        let b = ui.add_enabled(any, primary("Start tapping"));
-        tapping = b.on_disabled_hover_text("Nothing is left to time").clicked();
+        note(ui, "Hold Space while each caption is spoken. Best for shouting.");
+        if app.retime_all && app.selected.is_some() {
+            note(ui, "Starts at the selected caption.");
+        }
+        ui.horizontal(|ui| {
+            tapping = main_button(ui, "Start tapping", some, "Nothing is left to time");
+            if app.doc.speakers.len() > 1 {
+                let name = |k: Option<usize>| k.and_then(|k| app.doc.speakers.get(k)).map_or("Everyone".to_string(), |s| s.name.clone());
+                let r = egui::ComboBox::from_id_salt("tap-who").selected_text(name(app.tap_who)).show_ui(ui, |ui| {
+                    for k in std::iter::once(None).chain((0..app.doc.speakers.len()).map(Some)) {
+                        ui.selectable_value(&mut app.tap_who, k, name(k));
+                    }
+                });
+                r.response.on_hover_text("Tap one person at a time when people talk over each other");
+            }
+        });
     });
     if tapping {
         app.start_tap(app.retime_all);
@@ -238,7 +348,7 @@ fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
     }
     card(ui, |ui| {
     small_heading(ui, "Auto-time");
-    note(ui, "CUE listens and finds the times. Lines it is unsure about are left for you.");
+    note(ui, "CUE listens and finds the times. Captions it is unsure about are left for you.");
     tabs(ui, &mut app.whisper_model, &[(Model::Small, "Accurate"), (Model::Base, "Quick")]);
     let m = app.whisper_model;
     let about = if m == Model::Small { "Best for most videos." } else { "Faster, but misses shouting." };
@@ -283,7 +393,7 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
                 }
                 let mut close = false;
                 ui.horizontal(|ui| {
-                    if ui.add(primary("Show in folder")).clicked() {
+                    if main_button(ui, "Show in folder", true, "") {
                         reveal(&out);
                     }
                     close = ui.add(plain("Close")).clicked();
@@ -292,8 +402,8 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
             }
             State::Failed(e) => {
                 heading(ui, "The export did not work");
-                ui.add(egui::Label::new(e).wrap());
-                if ui.add(plain("Back")).clicked() {
+                problem(ui, &e);
+                if main_button(ui, "Back", true, "") {
                     app.job = None;
                 }
                 return false;
@@ -302,9 +412,28 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
         }
     }
     heading(ui, "Export");
-    let left = app.doc.untimed();
-    if left > 0 && (app.export_as != ExportAs::Transcript || app.settings.words != Form::Text) {
-        ui.label(RichText::new(format!("{left} without a time will be left out.")).color(warn()));
+    let words = app.export_as == ExportAs::Transcript;
+    let mut hidden = app.hidden();
+    // A text file has every caption in it.
+    hidden.retain(|h| !words || app.settings.words != Form::Text && !h.1.starts_with("after"));
+    if let Some(&(first, _)) = hidden.first() {
+        let mut show = false;
+        ui.horizontal(|ui| {
+            let mut why: Vec<&str> = hidden.iter().map(|h| h.1).collect();
+            why.dedup();
+            why.sort();
+            why.dedup();
+            let n = if hidden.len() == 1 { "1 caption".into() } else { format!("{} captions", hidden.len()) };
+            ui.label(RichText::new(format!("{n} will be left out: {}.", why.join(", "))).color(warn()));
+            show = ui.add(plain("Show me")).clicked();
+        });
+        if show {
+            app.group.clear();
+            app.select(first, true);
+            app.reveal = true;
+            app.tab = Tab::Caption;
+            return true;
+        }
     }
     tabs(ui, &mut app.export_as, &[(ExportAs::Video, "Video"), (ExportAs::Captions, "Captions only"), (ExportAs::Transcript, "Transcript")]);
     ui.add_space(4.0);
@@ -332,13 +461,13 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
             }
         }
         let v = Video { card: card.filter(|_| app.settings.use_card), ..*v };
-        if ui.add(primary("Export video")).clicked() {
+        if main_button(ui, "Export video", true, "") {
             pick = Some(Kind::Burned(v));
         }
     }),
     ExportAs::Captions => card(ui, |ui| {
         note(ui, "A see-through .mov for DaVinci Resolve. Put it on the track above your edit. The file is large.");
-        if ui.add(primary("Export captions")).clicked() {
+        if main_button(ui, "Export captions", true, "") {
             pick = Some(Kind::Overlay);
         }
     }),
@@ -356,7 +485,7 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
             ui.label("Include who is speaking");
             s.hide_names = !names;
         });
-        if ui.add(primary("Export transcript")).clicked() {
+        if main_button(ui, "Export transcript", true, "") {
             app.pick_words(app.settings.words);
         }
     }),
@@ -376,26 +505,31 @@ const SHORTCUTS: &[(&str, &[(&[&str], &str)])] = &[
         (&["Up", "Down"], "Go to the previous or next caption"),
         (&["Enter"], "Start or finish typing"),
         (&["Shift", "+", "Enter"], "New line while typing"),
-        (&["1", "to", "9"], "Set who said it, then go on"),
+        (&["1", "to", "9"], "Set who said it, then play the next"),
+        (&["N"], "Add a caption here"),
         (&["I"], "Start the caption here"),
         (&["O"], "End the caption here"),
         (&["S"], "Split the caption here"),
-        (&["M"], "Join it with the next one"),
+        (&["M"], "Join it with that person's next one"),
         (&["Delete"], "Delete the caption"),
-        (&["Shift", "+", "Click"], "Choose all up to this one"),
-        (&["Ctrl", "+", "Click"], "Choose one more caption"),
-        (&["Ctrl", "+", "A"], "Choose every caption"),
+        (&["Shift", "+", "Up", "Down"], "Select more, or less"),
+        (&["Shift", "+", "Click"], "Select all up to this one"),
+        (&["Ctrl", "+", "Click"], "Select one more, or one less"),
+        (&["Ctrl", "+", "A"], "Select every caption"),
+        (&["Click", "a name"], "Select all of that person's captions"),
     ]),
     ("Video", &[
         (&["Space"], "Play or pause"),
         (&["Left", "Right"], "Go back or forward one frame"),
         (&["Shift", "+", "Left"], "Go back one second"),
         (&["Shift", "+", "Right"], "Go forward one second"),
-        (&["L"], "Repeat the caption until paused"),
+        (&["Home", "End"], "Go to the start or end"),
+        (&["L"], "Repeat the selected caption, or stop"),
     ]),
     ("Tapping along", &[
-        (&["Space"], "Hold while the line is spoken"),
-        (&["Backspace"], "Redo the last line"),
+        (&["Space"], "Hold while the caption is spoken"),
+        (&["Backspace"], "Redo the last caption"),
+        (&["Down"], "Skip this caption"),
         (&["P"], "Play or pause"),
         (&["Esc"], "Stop tapping"),
     ]),
@@ -403,15 +537,20 @@ const SHORTCUTS: &[(&str, &[(&[&str], &str)])] = &[
         (&["Ctrl", "+", "Z"], "Undo"),
         (&["Ctrl", "+", "Y"], "Redo"),
         (&["Ctrl", "+", "F"], "Find and replace words"),
+        (&["Ctrl", "+", "O"], "Open a video"),
+        (&["Ctrl", "+", "S"], "Save now (CUE also saves by itself)"),
+        (&["Ctrl", "+", "E"], "Export"),
         (&["Scroll"], "Move along the timeline"),
         (&["Ctrl", "+", "Scroll"], "Zoom the timeline"),
+        (&["Ctrl", "+", "Plus", "Minus"], "Zoom the timeline"),
+        (&["Ctrl", "+", "0"], "Show the whole video"),
         (&["F11"], "Fullscreen, or back to a window"),
         (&["F1"], "Show this list"),
     ]),
 ];
 
 fn shortcuts(ui: &mut egui::Ui) -> bool {
-    ui.set_width(740.0);
+    ui.set_width(810.0);
     heading(ui, "Keyboard shortcuts");
     ui.add_space(4.0);
     let height = (ui.ctx().content_rect().height() - 190.0).max(160.0);
@@ -426,8 +565,8 @@ fn shortcuts(ui: &mut egui::Ui) -> bool {
                 ui.add_space(2.0);
                 for (keys, what) in *list {
                     ui.horizontal(|ui| {
-                        ui.allocate_ui_with_layout(vec2(126.0, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.set_min_width(126.0);
+                        ui.allocate_ui_with_layout(vec2(156.0, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_min_width(156.0);
                             ui.spacing_mut().item_spacing.x = 4.0;
                             for k in *keys {
                                 key(ui, k);
@@ -445,7 +584,7 @@ fn shortcuts(ui: &mut egui::Ui) -> bool {
 
 /// One key, drawn as a key cap. The words between keys are plain text.
 fn key(ui: &mut egui::Ui, name: &str) {
-    if matches!(name, "to" | "+") {
+    if matches!(name, "to" | "+" | "a name") {
         ui.label(RichText::new(name).color(muted()));
         return;
     }
@@ -512,6 +651,9 @@ fn reveal(p: &Path) {
     }
     #[cfg(not(windows))]
     if let Some(d) = p.parent() {
-        let _ = std::process::Command::new("xdg-open").arg(d).spawn();
+        if let Ok(mut c) = std::process::Command::new("xdg-open").arg(d).spawn() {
+            // Waited for, or it stays in the list of programs after it ends.
+            std::thread::spawn(move || c.wait());
+        }
     }
 }

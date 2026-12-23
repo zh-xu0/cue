@@ -10,12 +10,28 @@ pub struct Tap {
     pub done: usize,
     /// Media time when the key went down.
     pub pressed: Option<f64>,
+    /// The times that each line so far had before, and whether it was timed now.
+    before: Vec<(Option<f64>, Option<f64>, bool)>,
 }
 
 impl Tap {
-    pub fn new(doc: &Doc, all: bool) -> Tap {
-        let queue = doc.captions.iter().filter(|c| all || c.span().is_none()).map(|c| c.id).collect();
-        Tap { queue, done: 0, pressed: None }
+    /// Every line, or only those without a time; of everyone, or of one
+    /// person; from the first, or from a certain one.
+    pub fn new(doc: &Doc, all: bool, who: Option<usize>, from: Option<u64>) -> Tap {
+        let start = doc.captions.iter().position(|c| Some(c.id) == from).unwrap_or(0);
+        let mine = doc.captions[start..].iter().filter(|c| who.is_none_or(|w| w == c.speaker));
+        let queue = mine.filter(|c| all || c.span().is_none()).map(|c| c.id).collect();
+        Tap { queue, done: 0, pressed: None, before: Vec::new() }
+    }
+    /// How many lines were timed, without those that were skipped.
+    pub fn timed(&self) -> usize {
+        self.before.iter().filter(|b| b.2).count()
+    }
+    pub fn skip(&mut self, doc: &Doc) {
+        let Some(c) = self.current().and_then(|id| doc.captions.iter().find(|c| c.id == id)) else { return };
+        self.pressed = None;
+        self.before.push((c.start, c.end, false));
+        self.done += 1;
     }
     pub fn current(&self) -> Option<u64> {
         self.queue.get(self.done).copied()
@@ -28,6 +44,7 @@ impl Tap {
     pub fn release(&mut self, t: f64, speed: f64, doc: &mut Doc) {
         let (Some(id), Some(p)) = (self.current(), self.pressed.take()) else { return };
         if let Some(c) = doc.captions.iter_mut().find(|c| c.id == id) {
+            self.before.push((c.start, c.end, true));
             let start = (p - REACTION * speed).max(0.0);
             c.start = Some(start);
             c.end = Some(t.max(start + 0.2));
@@ -41,8 +58,9 @@ impl Tap {
         self.done = self.done.checked_sub(1)?;
         let id = self.current()?;
         let c = doc.captions.iter_mut().find(|c| c.id == id)?;
-        let t = c.start.take();
-        c.end = None;
+        let (start, end, timed) = self.before.pop()?;
+        let t = c.start.filter(|_| timed);
+        (c.start, c.end) = (start, end);
         t.map(|t| (t - 1.5).max(0.0))
     }
 }
@@ -55,7 +73,7 @@ mod tests {
     #[test]
     fn tap_press_release_and_back() {
         let mut d = doc("A: one\n[00:05.00] A: timed\nA: two");
-        let mut t = Tap::new(&d, false);
+        let mut t = Tap::new(&d, false, None, None);
         assert_eq!(t.queue.len(), 2);
         t.release(1.0, 1.0, &mut d); // release without a press does nothing
         assert_eq!(t.done, 0);
@@ -65,5 +83,19 @@ mod tests {
         assert!(t.back(&mut d).is_some());
         assert!(d.captions[0].span().is_none());
         assert_eq!(t.current(), Some(d.captions[0].id));
+    }
+
+    #[test]
+    fn one_person_from_a_line_with_a_skip() {
+        let mut d = doc("[00:01.00 - 00:02.00] A: one\nB: b\nA: two\n[00:05.00 - 00:06.00] A: three\nA: four");
+        let mut t = Tap::new(&d, true, Some(0), Some(d.captions[2].id));
+        assert_eq!(t.queue, [3, 4, 5]);
+        t.skip(&d);
+        t.press(7.0);
+        t.release(8.0, 1.0, &mut d);
+        assert_eq!((t.timed(), t.done, d.captions[3].end), (1, 2, Some(8.0)));
+        assert!(t.back(&mut d).is_some());
+        assert_eq!(d.captions[3].span(), Some((5.0, 6.0)), "the old time is back");
+        assert!(t.back(&mut d).is_none() && t.current() == Some(3));
     }
 }

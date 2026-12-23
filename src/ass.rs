@@ -5,8 +5,11 @@ use crate::layout::{place, Placed};
 use crate::model::{Doc, Style};
 use std::fmt::Write;
 
-fn time(t: f64) -> String {
-    let cs = (t.max(0.0) * 100.0).round() as u64;
+/// Times here are hundredths of a second. Rounded down from the frame that
+/// they fall on, they never miss it. `fps` is none if frames come unevenly.
+fn time(t: f64, fps: Option<f64>) -> String {
+    let t = fps.map_or(t, |f| (t * f - 0.01).ceil() / f);
+    let cs = (t.max(0.0) * 100.0 + 0.001).floor() as u64;
     format!("{}:{:02}:{:02}.{:02}", cs / 360_000, cs / 6000 % 60, cs / 100 % 60, cs % 100)
 }
 
@@ -32,7 +35,8 @@ fn pop_tags(s: &Style) -> String {
     }
     let peak = (s.overshoot * 100.0).round();
     let (g, e) = (s.grow_ms.max(1), s.grow_ms.max(1) + s.settle_ms.max(1));
-    format!("\\fscx0\\fscy0\\t(0,{g},\\fscx{peak}\\fscy{peak})\\t({g},{e},\\fscx100\\fscy100)")
+    let from = (crate::layout::POP_FROM * 100.0).round();
+    format!("\\fscx{from}\\fscy{from}\\t(0,{g},\\fscx{peak}\\fscy{peak})\\t({g},{e},\\fscx100\\fscy100)")
 }
 
 /// Gaussian sigma that libass produces for `\blur1`.
@@ -91,12 +95,15 @@ fn drawing<'a>(spot: &Spot, shapes: impl IntoIterator<Item = &'a Shape>) -> Stri
     out
 }
 
-fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u8; 3]) -> [u8; 3]) {
-    let (a, b) = (time(p.start), time(p.end));
+fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u8; 3]) -> [u8; 3], fps: Option<f64>) {
+    let (a, b) = (time(p.start, fps), time(p.end, fps));
     if a == b {
         return;
     }
     let text = p.lines.iter().map(|l| line(font, l, p.fs)).collect::<Vec<_>>().join("\\N");
+    // The font's own weight, or libass makes it bolder. In a style, every
+    // number but zero would mean bold.
+    let text = format!("{{\\b{}}}{text}", font.weight);
     let emoji: Vec<(Spot, Vec<Shape>)> =
         font.emoji(&p.lines, p.fs).into_iter().map(|s| { let shapes = emoji::shapes(s.glyph); (s, shapes) }).collect();
     let pop = pop_tags(st);
@@ -152,8 +159,12 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u
     }
 }
 
+/// The font is called this in the script, whatever its own name is. So libass
+/// cannot mistake another font of the same family for it.
+pub const FONT: &str = "CUE Caption Font";
+
 /// `hdr` is the brightness curve of the video that is written, if it is HDR.
-pub fn script(doc: &Doc, font: &Font, w: u32, h: u32, hdr: Option<&str>) -> String {
+pub fn script(doc: &Doc, font: &Font, w: u32, h: u32, hdr: Option<&str>, fps: Option<f64>) -> String {
     let tone = |c| hdr.map_or(c, |curve| crate::media::to_hdr(curve, c));
     let mut out = format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nLayoutResX: {w}\nLayoutResY: {h}\n\
@@ -161,12 +172,11 @@ pub fn script(doc: &Doc, font: &Font, w: u32, h: u32, hdr: Option<&str>) -> Stri
          [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, \
          Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, \
          Alignment, MarginL, MarginR, MarginV, Encoding\n\
-         Style: D,{},100,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,{},{},0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\n\
-         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
-        font.family, -(font.bold as i32), -(font.italic as i32)
+         Style: D,{FONT},100,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     );
     for p in place(doc, font, w, h) {
-        event(&mut out, &p, font, &doc.style, &tone);
+        event(&mut out, &p, font, &doc.style, &tone, fps);
     }
     out
 }
@@ -178,8 +188,18 @@ mod tests {
 
     #[test]
     fn times_and_escaping() {
-        assert_eq!(time(3661.239), "1:01:01.24");
-        assert_eq!(time(59.999), "0:01:00.00");
+        assert_eq!(time(3661.239, None), "1:01:01.23");
+        assert_eq!(time(59.9999, Some(30.0)), "0:01:00.00");
+        // Every frame is reached exactly, neither early nor late.
+        for fps in [24000.0 / 1001.0, 25.0, 30000.0 / 1001.0, 50.0, 60000.0 / 1001.0, 60.0] {
+            for n in 1..2000 {
+                let text = time(n as f64 / fps, Some(fps));
+                let (rest, s) = text.rsplit_once(':').unwrap();
+                let m: f64 = rest.rsplit_once(':').unwrap().1.parse().unwrap();
+                let t = m * 60.0 + s.parse::<f64>().unwrap();
+                assert!(t <= n as f64 / fps + 1e-6 && t > (n - 1) as f64 / fps, "frame {n} at {fps}: {text}");
+            }
+        }
         assert_eq!(escape("a{b}\\N"), "a\\{b\\}\\\u{2060}N");
     }
 
@@ -191,10 +211,10 @@ mod tests {
         d.captions.push(Caption {
             id: 1, speaker: s, text: "hi".into(), start: Some(0.0), end: Some(1.0), pos: None, scale: None, check: false,
         });
-        let a = script(&d, &Font::bundled(), 1920, 1080, None);
+        let a = script(&d, &Font::bundled(), 1920, 1080, None, None);
         assert_eq!(a.matches("Dialogue:").count(), 2);
         assert!(a.contains("\\1c&H332211&"));
         d.style.shadow = false;
-        assert_eq!(script(&d, &Font::bundled(), 1920, 1080, None).matches("Dialogue:").count(), 1);
+        assert_eq!(script(&d, &Font::bundled(), 1920, 1080, None, None).matches("Dialogue:").count(), 1);
     }
 }

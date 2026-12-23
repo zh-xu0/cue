@@ -128,11 +128,19 @@ pub fn start(doc: &Doc, font: &Font, info: &VideoInfo, kind: Kind, output: &Path
             *state.lock().unwrap() = State::Running(f);
             wake();
         };
-        let mut result = run(&doc, &font, &info, kind, &output, &cancel, &progress);
-        if let (Err(_), Kind::Burned(v @ Video { card: Some(_), .. })) = (&result, kind) {
+        let run = |kind, progress: &dyn Fn(f32)| {
+            let work = || run(&doc, &font, &info, kind, &output, &cancel, progress);
+            // Whatever happens, the window must hear about it.
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| Err("CUE made a mistake while exporting.".into()))
+        };
+        let mut result = run(kind, &progress);
+        // A full disk is not the fault of the graphics card.
+        let hopeless = |e: &String| e.starts_with(FULL) || e.starts_with(DENIED) || e.starts_with(ORIGINAL);
+        let again = result.as_ref().is_err_and(|e| !hopeless(e));
+        if let (true, Kind::Burned(v @ Video { card: Some(_), .. })) = (again, kind) {
             without_card.store(true, Ordering::Relaxed);
             progress(0.0);
-            result = run(&doc, &font, &info, Kind::Burned(Video { card: None, ..v }), &output, &cancel, &progress);
+            result = run(Kind::Burned(Video { card: None, ..v }), &progress);
         }
         let end = match result {
             Ok(Some(p)) => State::Done(p),
@@ -143,6 +151,35 @@ pub fn start(doc: &Doc, font: &Font, info: &VideoInfo, kind: Kind, output: &Path
         wake();
     });
     job
+}
+
+const FULL: &str = "The drive is full.";
+const DENIED: &str = "CUE may not write in that folder.";
+const ORIGINAL: &str = "Choose a different file name: that is the original video.";
+
+/// Says in plain words why ffmpeg stopped. The details come after an empty line.
+fn explain(log: &str) -> String {
+    let log = tools::tail(log);
+    let low = log.to_lowercase();
+    let has = |all: &[&str]| all.iter().any(|w| low.contains(w));
+    let what = if has(&["no space left", "not enough space", "disk full"]) {
+        format!("{FULL} Free some space, or save the video on another drive.")
+    } else if has(&["permission denied", "access is denied", "read-only file system"]) {
+        format!("{DENIED} Choose another one, such as your Videos folder.")
+    } else if has(&["file name too long"]) {
+        "That file name is too long. Choose a shorter one.".into()
+    } else if has(&["no such file"]) {
+        "The video, or the folder to save in, is not there any more.".into()
+    } else {
+        "The video could not be made. Try another format.".into()
+    };
+    format!("{what}\n\n{log}")
+}
+
+/// Reads a rate such as "30000/1001".
+fn rate(text: &str) -> Option<f64> {
+    let (a, b) = text.split_once('/')?;
+    Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?).filter(|f| f.is_finite() && *f > 0.0)
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -160,14 +197,15 @@ pub fn run(
 ) -> Result<Option<PathBuf>, String> {
     let output = tools::absolute(output);
     if same_file(&info.path, &output) {
-        return Err("Pick a different file name: that is the original video.".into());
+        return Err(ORIGINAL.into());
     }
     // ffmpeg runs inside this folder, so no path needs filter escaping.
     let tmp = TempDir::new().map_err(|e| format!("Could not create a temporary folder: {e}"))?;
     let fonts = tmp.path().join("fonts");
     std::fs::create_dir(&fonts).map_err(|e| e.to_string())?;
-    std::fs::write(fonts.join("caption.ttf"), &*font.data).map_err(|e| e.to_string())?;
-    let script = crate::ass::script(doc, font, info.width, info.height, kept_hdr(info, kind));
+    std::fs::write(fonts.join("caption.ttf"), font.renamed(crate::ass::FONT)).map_err(|e| e.to_string())?;
+    let fps = (!info.uneven || kind == Kind::Overlay).then(|| if kind == Kind::Overlay { rate(&info.steady).unwrap_or(info.fps) } else { info.fps });
+    let script = crate::ass::script(doc, font, info.width, info.height, kept_hdr(info, kind), fps);
     std::fs::write(tmp.path().join("captions.ass"), script).map_err(|e| e.to_string())?;
 
     let mut part = output.as_os_str().to_os_string();
@@ -258,11 +296,11 @@ fn args(c: &mut Command, info: &VideoInfo, kind: Kind) {
                 Format::H265 => (String::new(), "yuv420p"),
                 Format::ProRes => ("format=yuv422p10le,".into(), "yuv422p10le"),
             };
-            c.arg("-vf").arg(format!("{before}{ASS},{even},format={after}"));
+            c.arg("-vf").arg(format!("{}{before}{ASS},{even},format={after}", info.prepare()));
             c.args(encoder(v, info.deep()));
             if v.format == Format::ProRes {
                 c.args(["-c:a", "pcm_s24le"]);
-            } else if matches!(info.audio_codec.as_deref(), Some("aac" | "mp3" | "ac3" | "alac")) {
+            } else if info.tracks.iter().all(|t| matches!(t.as_str(), "aac" | "mp3" | "ac3" | "alac")) {
                 c.args(["-c:a", "copy"]);
             } else {
                 c.args(["-c:a", "aac", "-b:a", "320k"]);
@@ -272,13 +310,16 @@ fn args(c: &mut Command, info: &VideoInfo, kind: Kind) {
         Kind::Overlay => {
             let src = format!(
                 "color=c=black@0:s={}x{}:r={}:d={:.6},format=gbrap",
-                info.width, info.height, info.fps_text, info.duration
+                info.width, info.height, info.steady, info.duration
             );
             // Blending onto clear black gives premultiplied colour; editors expect
             // straight alpha in ProRes 4444, otherwise edges go dark.
-            let vf = format!("{ASS}:alpha=1,setparams=alpha_mode=premultiplied,unpremultiply=inplace=1,format=yuva444p10le");
+            let vf = format!("{ASS}:alpha=1,setparams=alpha_mode=premultiplied,unpremultiply=inplace=1,\
+                 scale=out_color_matrix=bt709:out_range=tv,format=yuva444p10le");
             c.args(["-f", "lavfi", "-i", &src, "-vf", &vf]);
             c.args(["-c:v", "prores_ks", "-profile:v", "4444", "-vendor", "apl0", "-alpha_bits", "16"]);
+            // Without these, editors have to guess the colours.
+            c.args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]);
         }
     }
 }
@@ -311,6 +352,6 @@ fn supervise(mut c: Command, duration: f64, cancel: &AtomicBool, progress: impl 
     if status.success() {
         Ok(true)
     } else {
-        Err(format!("ffmpeg could not finish the export.\n{}", tools::tail(&log)))
+        Err(explain(&log))
     }
 }

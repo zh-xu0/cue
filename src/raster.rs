@@ -152,30 +152,55 @@ pub fn emoji(spots: &[Spot], w: usize, h: usize) -> Option<Vec<[u8; 4]>> {
 
 /// Thickens the letters by `r` pixels on every side, with round corners.
 pub fn grow(m: &Mask, r: f32) -> Mask {
-    let n = r.ceil() as isize;
-    let mut a = m.a.clone();
-    for dy in -n..=n {
-        for dx in -n..=n {
-            // Pixels at the rim of the circle count in part.
-            let part = (r + 0.5 - ((dx * dx + dy * dy) as f32).sqrt()).clamp(0.0, 1.0);
-            if part == 0.0 {
+    // The squared distance from every pixel to the nearest letter, first down
+    // each column and then along each row (Felzenszwalb and Huttenlocher).
+    const FAR: f32 = 1e12;
+    let n = m.w.max(m.h);
+    let (mut line, mut found) = (vec![0f32; n], vec![0f32; n]);
+    let (mut spots, mut ends) = (vec![0usize; n], vec![0f32; n + 1]);
+    let mut nearest = |f: &[f32], out: &mut [f32]| {
+        let cross = |q: usize, p: usize| ((f[q] + (q * q) as f32) - (f[p] + (p * p) as f32)) / (2.0 * (q as f32 - p as f32));
+        let mut k = 0;
+        (spots[0], ends[0], ends[1]) = (0, -FAR, FAR);
+        for q in 1..f.len() {
+            let mut s = cross(q, spots[k]);
+            while k > 0 && s <= ends[k] {
+                k -= 1;
+                s = cross(q, spots[k]);
+            }
+            if s <= ends[k] {
+                spots[k] = q;
+                ends[k + 1] = FAR;
                 continue;
             }
-            let part = (part * 256.0) as u32;
-            for y in 0..m.h as isize {
-                let from = y - dy;
-                if from < 0 || from >= m.h as isize {
-                    continue;
-                }
-                let (x0, x1) = (dx.max(0) as usize, (m.w as isize + dx.min(0)).max(0) as usize);
-                let row = &mut a[y as usize * m.w..][..m.w];
-                let src = &m.a[from as usize * m.w..][..m.w];
-                for x in x0..x1 {
-                    row[x] = row[x].max((src[(x as isize - dx) as usize] as u32 * part >> 8) as u8);
-                }
+            k += 1;
+            (spots[k], ends[k], ends[k + 1]) = (q, s, FAR);
+        }
+        k = 0;
+        for (q, o) in out.iter_mut().enumerate() {
+            while ends[k + 1] < q as f32 {
+                k += 1;
             }
+            let d = q as f32 - spots[k] as f32;
+            *o = d * d + f[spots[k]];
+        }
+    };
+    // A pixel that a letter covers in part is that much further away.
+    let mut d: Vec<f32> = m.a.iter().map(|&a| if a < 8 { FAR } else { (1.0 - a as f32 / 255.0).powi(2) }).collect();
+    for x in 0..m.w {
+        for y in 0..m.h {
+            line[y] = d[y * m.w + x];
+        }
+        nearest(&line[..m.h], &mut found[..m.h]);
+        for y in 0..m.h {
+            d[y * m.w + x] = found[y];
         }
     }
+    for row in d.chunks_mut(m.w) {
+        line[..m.w].copy_from_slice(row);
+        nearest(&line[..m.w], row);
+    }
+    let a = d.iter().zip(&m.a).map(|(d, a)| (*a).max(((r + 0.5 - d.sqrt()).clamp(0.0, 1.0) * 255.0) as u8)).collect();
     Mask { w: m.w, h: m.h, a }
 }
 
@@ -207,4 +232,29 @@ pub fn blur(m: &Mask, sigma: f32) -> Mask {
     let x = pass(&src, m.w, m.h, 1, m.w);
     let y = pass(&x, m.h, m.w, m.w, 1);
     Mask { w: m.w, h: m.h, a: y.iter().map(|v| (v + 0.5) as u8).collect() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outlines_are_round_and_quick() {
+        let mut m = Mask { w: 41, h: 31, a: vec![0; 41 * 31] };
+        m.a[15 * 41 + 20] = 255;
+        let g = grow(&m, 8.0);
+        for y in 0..31 {
+            for x in 0..41 {
+                let d = ((x as f32 - 20.0).powi(2) + (y as f32 - 15.0).powi(2)).sqrt();
+                let want = (8.5 - d).clamp(0.0, 1.0) * 255.0;
+                assert!((g.a[y * 41 + x] as f32 - want).abs() <= 2.0, "{x},{y}: {} not {want}", g.a[y * 41 + x]);
+            }
+        }
+        assert!(grow(&Mask { w: 9, h: 9, a: vec![0; 81] }, 3.0).a.iter().all(|a| *a == 0));
+        let big = text(&Font::bundled(), &["thick and large".into(), "two lines".into()], 300.0, 60.0);
+        let clock = std::time::Instant::now();
+        grow(&big, 45.0);
+        println!("{}x{}: {:?}", big.w, big.h, clock.elapsed());
+        assert!(clock.elapsed().as_millis() < 700);
+    }
 }

@@ -43,8 +43,14 @@ fn plain(data: Vec<u8>, index: u32) -> Result<Vec<u8>, String> {
         .table_records
         .into_iter()
         .filter(|r| !adjustable || !ADJUST.iter().any(|t| r.tag == ttf_parser::Tag::from_bytes(t)))
-        .filter_map(|r| Some((r.tag, r.check_sum, raw.table(r.tag)?)))
+        .filter_map(|r| Some((r.tag.to_bytes(), raw.table(r.tag)?)))
         .collect();
+    Ok(assemble(&tables))
+}
+
+/// Writes a font file with these tables, which must be in order.
+fn assemble(tables: &[([u8; 4], &[u8])]) -> Vec<u8> {
+    let has = |tag: &[u8; 4]| tables.iter().any(|t| t.0 == *tag);
     let n = tables.len() as u16;
     let steps = n.max(1).ilog2() as u16;
     let mut out = Vec::new();
@@ -53,18 +59,44 @@ fn plain(data: Vec<u8>, index: u32) -> Result<Vec<u8>, String> {
         out.extend(v.to_be_bytes());
     }
     let mut at = 12 + 16 * tables.len();
-    for (tag, sum, t) in &tables {
-        out.extend(tag.to_bytes());
-        for v in [*sum, at as u32, t.len() as u32] {
+    for (tag, t) in tables {
+        let word = |c: &[u8]| c.iter().chain(&[0; 4]).take(4).fold(0u32, |v, b| v << 8 | *b as u32);
+        let sum = t.chunks(4).fold(0u32, |sum, c| sum.wrapping_add(word(c)));
+        out.extend(tag);
+        for v in [sum, at as u32, t.len() as u32] {
             out.extend(v.to_be_bytes());
         }
         at += t.len().next_multiple_of(4);
     }
-    for (_, _, t) in &tables {
+    for (_, t) in tables {
         out.extend(*t);
         out.resize(out.len().next_multiple_of(4), 0);
     }
-    Ok(out)
+    out
+}
+
+/// A font's table of names with only this name in it.
+fn name_table(name: &str) -> Vec<u8> {
+    let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    let compact: Vec<u8> = name.bytes().filter(|b| *b != b' ').collect();
+    let compact: Vec<u8> = compact.iter().flat_map(|b| [0, *b]).collect();
+    // Family, style, unique name, full name, and the name for PostScript.
+    let regular: Vec<u8> = "Regular".encode_utf16().flat_map(u16::to_be_bytes).collect();
+    let all = [(1u16, &wide), (2, &regular), (3, &wide), (4, &wide), (6, &compact)];
+    let mut out = Vec::new();
+    for v in [0u16, all.len() as u16, 6 + 12 * all.len() as u16] {
+        out.extend(v.to_be_bytes());
+    }
+    let mut at = 0;
+    for (id, text) in all {
+        // For Windows, in Unicode, in English.
+        for v in [3u16, 1, 0x409, id, text.len() as u16, at] {
+            out.extend(v.to_be_bytes());
+        }
+        at += text.len() as u16;
+    }
+    all.iter().for_each(|(_, text)| out.extend(*text));
+    out
 }
 
 #[derive(Clone)]
@@ -75,6 +107,8 @@ pub struct Font {
     /// Its place in its family, which libass needs to find it.
     pub bold: bool,
     pub italic: bool,
+    /// From 100 to 900.
+    pub weight: u16,
     /// Font units.
     pub ascent: f32,
     pub descent: f32,
@@ -92,7 +126,7 @@ pub struct Spot {
 
 impl Font {
     pub fn from_bytes(data: Vec<u8>, path: Option<PathBuf>) -> Result<Font, String> {
-        let (family, bold, italic, ascent, descent, capital) = {
+        let (family, bold, italic, weight, ascent, descent, capital) = {
             let face = Face::parse(&data, 0).map_err(|e| format!("not a usable font: {e}"))?;
             let names = |id| {
                 face.names()
@@ -116,9 +150,9 @@ impl Font {
             }
             let tall = face.glyph_index('H').and_then(|g| face.glyph_bounding_box(g)).map(|b| b.y_max as f32);
             let capital = tall.filter(|t| (0.2..1.0).contains(&(t / (a + d)))).unwrap_or(0.6 * (a + d));
-            (family, face.is_bold(), face.is_italic(), a, d, capital)
+            (family, face.is_bold(), face.is_italic(), face.weight().to_number().clamp(100, 900), a, d, capital)
         };
-        Ok(Font { data: Arc::new(data), family, path, bold, italic, ascent, descent, capital })
+        Ok(Font { data: Arc::new(data), family, path, bold, italic, weight, ascent, descent, capital })
     }
 
     pub fn bundled() -> Font {
@@ -154,6 +188,21 @@ impl Font {
         (f, note)
     }
 
+    /// The font file under another name.
+    pub fn renamed(&self, name: &str) -> Vec<u8> {
+        let Ok(raw) = ttf_parser::RawFace::parse(&self.data, 0) else { return self.data.to_vec() };
+        let names = name_table(name);
+        let mut tables: Vec<([u8; 4], &[u8])> = raw
+            .table_records
+            .into_iter()
+            .filter(|r| ![*b"name", *b"DSIG"].contains(&r.tag.to_bytes()))
+            .filter_map(|r| Some((r.tag.to_bytes(), raw.table(r.tag)?)))
+            .collect();
+        tables.push((*b"name", &names));
+        tables.sort_by_key(|t| t.0);
+        assemble(&tables)
+    }
+
     pub fn face(&self) -> Face<'_> {
         Face::parse(&self.data, 0).expect("font was checked when loaded")
     }
@@ -173,8 +222,12 @@ impl Font {
             .chars()
             .filter(|&c| !emoji::hidden(c))
             .map(|c| {
-                let g = face.glyph_index(c).unwrap_or_default();
-                face.glyph_hor_advance(g).unwrap_or(0) as f32
+                match face.glyph_index(c) {
+                    Some(g) => face.glyph_hor_advance(g).unwrap_or(0) as f32,
+                    // The export borrows such letters from another font. These
+                    // are their usual widths, so that a line of them still fits.
+                    None => (self.ascent + self.descent) * if c as u32 >= 0x2E80 { 0.72 } else { 0.5 },
+                }
             })
             .sum();
         units * self.scale(fs)

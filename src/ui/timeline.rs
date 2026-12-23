@@ -1,11 +1,13 @@
 //! Transport controls and the caption blocks, one row per person.
 use super::icons::Icon;
-use super::{accent, clock, edge, icon_button, icons, ink, is_light, line, muted, name_colour, on_colour, rgb};
+use super::{accent, clock, edge, icon_button, icons, ink, is_light, line, muted, name_colour, on_colour, rgb, short_line};
 use crate::app::App;
-use eframe::egui::{self, pos2, vec2, Align2, FontId, PointerButton, Rect, Sense, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, FontId, PointerButton, Rect, Sense, Stroke, StrokeKind};
 
 /// Height of a row to start with, and the most it grows to.
 const ROW: f32 = 28.0;
+/// With more people than fit at this height, the rows scroll.
+const LOW: f32 = 18.0;
 const TALL: f32 = 110.0;
 const RULER: f32 = 22.0;
 const NAMES: f32 = 84.0;
@@ -34,6 +36,8 @@ pub struct Timeline {
     /// Points per second; 0 means fit the whole video.
     zoom: f32,
     scroll: f64,
+    /// How far the rows are scrolled up, in points.
+    down: f32,
     drag: Option<Drag>,
     /// Where each visible block was last drawn.
     blocks: Vec<(u64, Rect)>,
@@ -63,6 +67,10 @@ impl Timeline {
     pub fn block_top(&self) -> f32 {
         self.top
     }
+    /// Shows the whole video.
+    pub fn fit(&mut self) {
+        self.zoom = 0.0;
+    }
     fn shows(&self, t: f64) -> bool {
         (self.scroll..=self.scroll + self.span).contains(&t)
     }
@@ -71,7 +79,7 @@ impl Timeline {
 impl Default for Timeline {
     fn default() -> Self {
         Timeline {
-            zoom: 0.0, scroll: 0.0, drag: None, blocks: Vec::new(), span: 0.0, width: 0.0,
+            zoom: 0.0, scroll: 0.0, down: 0.0, drag: None, blocks: Vec::new(), span: 0.0, width: 0.0,
             handle: Rect::ZERO, hold: None, top: 0.0, was: (0.0, false),
         }
     }
@@ -85,10 +93,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     transport(app, ui);
     let rows = app.doc.speakers.len().max(1);
     let visible = ui.available_height() - RULER - BAR - 4.0;
-    let row = (visible / rows as f32).clamp(9.0, TALL);
-    let (rect, resp) = ui.allocate_exact_size(ui.available_size() - vec2(0.0, BAR), Sense::click_and_drag());
+    let row = (visible / rows as f32).clamp(LOW, TALL);
+    let hidden = (row * rows as f32 - visible).max(0.0);
+    let (rect, resp) = ui.allocate_exact_size(ui.available_size() - vec2(0.0, BAR), Sense::CLICK | Sense::DRAG);
     let lane = Rect::from_min_max(pos2(rect.left() + NAMES, rect.bottom() + 4.0), pos2(rect.right(), rect.bottom() + BAR));
-    let bar = ui.interact(lane, ui.scope_id().with("scroll"), Sense::click_and_drag());
+    let bar = ui.interact(lane, ui.scope_id().with("scroll"), Sense::CLICK | Sense::DRAG);
+    let names = Rect::from_min_max(pos2(rect.left(), rect.top() + RULER), pos2(lane.left(), rect.bottom()));
+    if app.reveal {
+        // Brings the row of the selected caption into view.
+        if let Some(k) = app.selected.and_then(|id| app.caption(id)).map(|c| c.speaker as f32) {
+            app.timeline.down = app.timeline.down.clamp((row * (k + 1.0) - visible).max(0.0), row * k);
+        }
+    }
     let paint = ui.painter_at(rect);
     paint.rect_filled(rect, 12.0, ink());
     let track = Rect::from_min_max(pos2(rect.left() + NAMES, rect.top()), rect.max);
@@ -107,11 +123,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             app.timeline.zoom = pps;
             app.timeline.scroll = at - ((m - track.left()) / pps) as f64;
         }
-        app.timeline.scroll -= ((scroll.x + scroll.y * WHEEL) / pps) as f64;
+        if hidden > 0.0 && resp.hover_pos().is_some_and(|m| names.contains(m)) {
+            app.timeline.down -= scroll.y;
+        } else {
+            app.timeline.scroll -= ((scroll.x + scroll.y * WHEEL) / pps) as f64;
+        }
         // The middle button takes hold of the timeline itself.
         let pull = ui.input(|i| if i.pointer.middle_down() { i.pointer.delta().x } else { 0.0 });
         app.timeline.scroll -= (pull / pps) as f64;
     }
+    app.timeline.down = app.timeline.down.clamp(0.0, hidden);
+    let down = app.timeline.down;
     let span = (track.width() / pps) as f64;
     let room = (total - span).max(0.0);
     (app.timeline.span, app.timeline.width) = (span, track.width());
@@ -137,7 +159,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             paint.line_segment([pos2(x, rect.top() + 14.0), pos2(x, rect.bottom())], Stroke::new(1.0, line()));
             let label = clock(n * step);
             let label = if step >= 1.0 { &label[..label.len() - 3] } else { &label };
-            paint.text(pos2(x + 3.0, rect.top() + 4.0), Align2::LEFT_TOP, label, FontId::proportional(10.5), muted());
+            let label = paint.layout_no_wrap(label.into(), FontId::proportional(10.5), muted());
+            if x + 3.0 + label.size().x <= track.right() {
+                paint.galley(pos2(x + 3.0, rect.top() + 4.0), label, muted());
+            }
         }
         n += 1.0;
     }
@@ -147,29 +172,39 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     app.timeline.top = top;
     let mouse = resp.hover_pos();
     let mut over = None;
-    let clip = ui.painter_at(track);
+    let blocks = Rect::from_min_max(pos2(track.left(), top), track.max);
+    let clip = ui.painter_at(blocks);
+    let mut all_of = None;
     for (i, s) in app.doc.speakers.iter().enumerate() {
-        let y = top + row * i as f32;
-        ui.painter_at(Rect::from_min_max(rect.min, pos2(track.left() - 4.0, rect.bottom()))).text(
-            pos2(rect.left() + if is_light() { 16.0 } else { 12.0 }, y + row / 2.0),
-            Align2::LEFT_CENTER,
-            &s.name,
-            FontId::proportional((row * 0.55).min(13.0)),
-            name_colour(s.color),
-        );
+        let y = top + row * i as f32 - down;
+        let side = Rect::from_min_size(pos2(rect.left(), y), vec2(NAMES - 4.0, row)).intersect(names);
+        if !side.is_positive() {
+            continue;
+        }
+        let paint = ui.painter_at(names);
+        let left = rect.left() + if is_light() { 16.0 } else { 12.0 };
+        short_line(&paint, pos2(left, y + row / 2.0), &s.name, FontId::proportional((row * 0.6).min(13.0)), name_colour(s.color), track.left() - 6.0 - left);
+        let name = ui.interact(side, ui.scope_id().with(("name", i)), Sense::CLICK);
+        name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Select all of {}", s.name)));
+        if app.tap.is_none() && name.on_hover_text("Click to select all of this person's captions").clicked() {
+            all_of = Some(i);
+        }
         if is_light() {
             let dot = Rect::from_min_size(pos2(rect.left() + 7.0, y + row * 0.25), vec2(5.0, row * 0.5));
             paint.rect_filled(dot, 1.5, rgb(s.color));
             paint.rect_stroke(dot, 1.5, edge(), StrokeKind::Outside);
         }
     }
+    if let Some(i) = all_of {
+        app.choose_person(i);
+    }
     app.timeline.blocks.clear();
     let chosen = app.chosen();
     for c in &app.doc.captions {
         let Some((a, b)) = c.span() else { continue };
-        let y = top + row * c.speaker as f32;
+        let y = top + row * c.speaker as f32 - down;
         let r = Rect::from_min_max(pos2(x_of(a), y + 2.0), pos2(x_of(b).max(x_of(a) + 3.0), y + row - 2.0));
-        if r.right() < track.left() || r.left() > track.right() {
+        if !r.intersects(blocks) {
             continue;
         }
         app.timeline.blocks.push((c.id, r));
@@ -180,17 +215,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if sel {
             clip.rect_stroke(r, 7.0, Stroke::new(2.0, accent()), StrokeKind::Outside);
         }
-        if r.width() > 24.0 && row > 14.0 {
+        if r.width() > 24.0 {
             let ink = on_colour(app.doc.speakers[c.speaker].color);
-            clip.with_clip_rect(r.shrink(3.0).intersect(track)).text(
-                r.left_center() + vec2(8.0, 0.0),
-                Align2::LEFT_CENTER,
-                &c.text,
-                FontId::proportional((row * 0.42).clamp(11.5, 15.0)),
-                ink,
-            );
+            let font = FontId::proportional((row * 0.42).clamp(10.5, 15.0));
+            short_line(&clip, r.left_center() + vec2(8.0, 0.0), &c.text.replace('\n', " "), font, ink, r.width() - 12.0);
         }
-        if let Some(m) = mouse.filter(|m| track.contains(*m) && r.expand2(vec2(3.0, 0.0)).contains(*m)) {
+        if let Some(m) = mouse.filter(|m| blocks.contains(*m) && r.expand2(vec2(3.0, 0.0)).contains(*m)) {
             let edge = (r.width() / 4.0).min(7.0);
             let grip = if m.x < r.left() + edge {
                 Grip::Start
@@ -204,10 +234,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let x = x_of(app.t);
     // Starts below the times, so that it does not cross them out.
-    clip.line_segment([pos2(x, top - 4.0), pos2(x, rect.bottom())], Stroke::new(2.0, accent()));
-    clip.rect_filled(Rect::from_center_size(pos2(x, top - 2.0), vec2(9.0, 9.0)), 3.0, accent());
+    if (track.left() - 1.0..=track.right() + 1.0).contains(&x) {
+        paint.line_segment([pos2(x, top - 4.0), pos2(x, rect.bottom())], Stroke::new(2.0, accent()));
+        paint.rect_filled(Rect::from_center_size(pos2(x, top - 2.0), vec2(9.0, 9.0)), 3.0, accent());
+    }
+    if hidden > 0.0 {
+        // Shows that there are more rows, and moves them.
+        let lane = Rect::from_min_max(pos2(names.left() + 1.0, top), pos2(names.left() + 7.0, rect.bottom() - 4.0));
+        let bar = ui.interact(lane, ui.scope_id().with("rows"), Sense::CLICK | Sense::DRAG);
+        let len = (lane.height() * visible / (visible + hidden)).max(14.0).min(lane.height());
+        let free = lane.height() - len;
+        let handle = Rect::from_min_size(lane.min + vec2(1.0, free * down / hidden), vec2(4.0, len));
+        paint.rect_filled(handle, 2.0, if bar.hovered() || bar.dragged() { accent() } else { muted().gamma_multiply(0.6) });
+        if bar.dragged() && free > 0.0 {
+            app.timeline.down += bar.drag_delta().y * hidden / free;
+        }
+    }
 
-    if app.tap.is_some() {
+    // The names have clicks of their own.
+    let beside = ui.input(|i| i.pointer.press_origin()).is_some_and(|o| o.x < track.left());
+    if app.tap.is_some() || beside {
         return;
     }
     let icon = app.timeline.drag.as_ref().map(|d| d.grip).or(over.map(|o| o.1));
@@ -402,6 +448,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
     let play = ui.interact(middle, ui.scope_id().with("play"), Sense::click());
     let (icon, name) = if app.player.is_some() { (Icon::Pause, "Pause") } else { (Icon::Play, "Play") };
     play.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
+    super::focus_ring(ui, &play, middle.expand(1.0), 21.0);
     ui.painter().circle_filled(middle.center(), if play.hovered() { 20.0 } else { 18.5 }, accent());
     icons::draw(ui.painter(), middle.center(), 21.0, icon, super::ON_ACCENT);
     if play.on_hover_text("Space").clicked() {
@@ -414,7 +461,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         let now = app.speed;
         egui::ComboBox::from_id_salt("speed").width(62.0).selected_text(format!("{now}x")).show_ui(ui, |ui| {
-            for s in [0.5, 0.75, 1.0] {
+            for s in [0.5, 0.75, 1.0, 1.5, 2.0] {
                 ui.selectable_value(&mut app.speed, s, format!("{s}x"));
             }
         });
@@ -424,10 +471,10 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.scope_builder(layout(true), |ui| {
         if app.tap.is_none() {
-            if icon_button(ui, Icon::Fit, "Show the whole video").clicked() {
-                app.timeline.zoom = 0.0;
+            if icon_button(ui, Icon::Fit, "Show the whole video (Ctrl+0)").clicked() {
+                app.timeline.fit();
             }
-            for (icon, tip, f) in [(Icon::Plus, "Zoom in (Ctrl+scroll)", 1.6f32), (Icon::Minus, "Zoom out (Ctrl+scroll)", 1.0 / 1.6)] {
+            for (icon, tip, f) in [(Icon::Plus, "Zoom in (Ctrl+plus)", 1.6f32), (Icon::Minus, "Zoom out (Ctrl+minus)", 1.0 / 1.6)] {
                 if icon_button(ui, icon, tip).clicked() {
                     zoom(app, f);
                 }
@@ -447,7 +494,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
-fn zoom(app: &mut App, f: f32) {
+pub fn zoom(app: &mut App, f: f32) {
     let fit = (app.timeline.width / app.duration().max(0.1) as f32).max(0.01);
     let old = app.timeline.zoom.max(fit);
     let new = (old * f).clamp(fit, 600.0f32.max(fit));

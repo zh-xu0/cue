@@ -12,17 +12,17 @@ Older versions and what changed are on the [releases page](https://github.com/zh
 
 ## What it does
 
-- Reads a simple transcript format, SRT or VTT, and reports lines it cannot read by number.
+- Reads a simple transcript format, SRT, VTT, a transcript copied from YouTube, or an answer from an AI chat, and reports lines it cannot read by number.
 - Can write the captions itself: Whisper detects the language and listens on your own computer. It cannot tell voices apart, so you press 1, 2, 3 to say who said each line.
 - Includes an AI prompt that turns a rough transcript into the right format.
 - Gives each person a colour, and remembers your friends, your style and your recent videos.
 - Can outline the letters, and shows what phone apps cover when you move a caption on a vertical video.
 - Can put a box behind the captions, in any colour, see-through or solid, with square or round corners.
 - Stacks captions when people talk over each other, upwards at the bottom of the video and downwards at the top.
-- Fills in missing times: hold Space while each line is spoken, or let Whisper match the words on your own computer.
+- Fills in missing times: hold Space while each caption is spoken, for everyone or one person at a time, or let Whisper match the words on your own computer.
 - Lets you fix the words: double-click a caption and type, split or join captions, or find and replace.
 - Shows the sound on the timeline, and can repeat one caption while you adjust it.
-- Moves, deletes or hands over several captions at once.
+- Moves, deletes or hands over several captions at once. Click a name on the timeline to select everything that person says.
 - Lets you drag captions on the video and on a timeline, for one caption, one person or everyone.
 - Exports a finished video as MP4 (H.264), as MP4 (H.265, which keeps HDR and 10-bit colour and can make the smallest files) or as ProRes 422 HQ for more editing. Each MP4 comes in best quality or a smaller file, and can be made faster with an NVIDIA or AMD graphics card.
 - Or exports only the captions, as a transparent ProRes 4444 `.mov` to lay over an edit in DaVinci Resolve.
@@ -31,7 +31,7 @@ Older versions and what changed are on the [releases page](https://github.com/zh
 - Draws colour emoji, the same in the preview and the export. In a caption, press Windows + . to pick one.
 - Has a dark and a light theme.
 - Opens the way you left it: window size, place on the screen, fullscreen, panels, volume and your spot in each video. (On Linux with Wayland, the desktop decides where windows go.)
-- Saves as you go, next to the video, in a file ending `.cue.json`.
+- Saves as you go, next to the video, in a file ending `.cue.json`. If two windows change the same video, it asks which version to use and keeps both.
 
 ## Transcript format
 

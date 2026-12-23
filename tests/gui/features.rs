@@ -156,6 +156,7 @@ fn looks_friends_sizes_and_videos_are_remembered() {
     app(&mut h).doc.style.size = 0.15;
     app(&mut h).settings.sizes.left = Some(300.0);
     h.run_steps(3);
+    app(&mut h).remember_people();
     app(&mut h).shut_down();
     let file = app(&mut h).settings_file.clone();
 

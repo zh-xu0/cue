@@ -23,6 +23,29 @@ pub struct VideoInfo {
     /// ordinary screens; none for all other videos.
     pub hdr: Option<&'static str>,
     pub audio_codec: Option<String>,
+    /// The kind of every sound track.
+    pub tracks: Vec<String>,
+    /// The rate for a video made from nothing, such as only the captions. It
+    /// differs from `fps_text` when the recorder left out frames.
+    pub steady: String,
+    /// Frames do not come at an even pace.
+    pub uneven: bool,
+    /// Pixels are not square, so the picture has to be stretched.
+    pub stretch: bool,
+    /// Nothing says which colours it has.
+    pub untagged: bool,
+}
+
+/// Puts the sound where it belongs if it starts late or has gaps.
+pub const IN_STEP: &str = "aresample=async=1:first_pts=0";
+
+/// What to say when a file is of no use. The details come after an empty line.
+pub fn cannot_open(path: &Path, why: &str) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if !path.exists() {
+        return format!("{name} is not there any more. It was moved, renamed or deleted.\n\n{}", path.display());
+    }
+    format!("CUE cannot open {name}. Choose a video (such as MP4, MOV or MKV) or a transcript (TXT, SRT or VTT).\n\n{why}")
 }
 
 pub fn probe(path: &Path) -> Result<VideoInfo, String> {
@@ -34,16 +57,30 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
         .output()
         .map_err(|e| format!("Could not start ffprobe: {e}"))?;
     if !out.status.success() {
-        return Err(format!("This file could not be read as a video.\n{}", tools::tail(&String::from_utf8_lossy(&out.stderr))));
+        return Err(cannot_open(&path, &tools::tail(&String::from_utf8_lossy(&out.stderr))));
     }
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
     let streams = v["streams"].as_array().cloned().unwrap_or_default();
     let of = |kind: &str| {
         streams.iter().find(|s| s["codec_type"] == kind && s["disposition"]["attached_pic"] != 1)
     };
-    let s = of("video").ok_or("This file has no video in it.")?;
-    let dim = |k: &str| s[k].as_u64().filter(|v| *v > 0).ok_or("The video size could not be read.");
+    let s = of("video").ok_or_else(|| match of("audio") {
+        Some(_) => "This file has only sound in it. CUE needs a video.".to_string(),
+        None => cannot_open(&path, "No video was found in it."),
+    })?;
+    let dim = |k: &str| s[k].as_u64().filter(|v| *v > 0).ok_or_else(|| cannot_open(&path, "The size of the picture could not be read."));
     let (mut width, mut height) = (dim("width")? as u32, dim("height")? as u32);
+    // Old cameras and discs store pixels that are not square.
+    let shape = s["sample_aspect_ratio"].as_str().and_then(|r| {
+        let (a, b) = r.split_once(':')?;
+        Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?).filter(|r| r.is_finite() && (0.2..5.0).contains(r))
+    });
+    let shape = shape.unwrap_or(1.0);
+    let stretch = (shape - 1.0).abs() > 0.005;
+    if stretch {
+        let even = |v: f64| ((v / 2.0).round() as u32 * 2).max(2);
+        if shape > 1.0 { width = even(width as f64 * shape) } else { height = even(height as f64 / shape) }
+    }
     let rotation = s["side_data_list"]
         .as_array()
         .and_then(|l| l.iter().find_map(|d| d["rotation"].as_f64()))
@@ -58,10 +95,26 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
         (f.is_finite() && (1.0..=480.0).contains(&f)).then(|| (f, t.to_string()))
     };
     let (fps, fps_text) = rate("avg_frame_rate").or_else(|| rate("r_frame_rate")).unwrap_or((30.0, "30/1".into()));
-    let secs = |j: &serde_json::Value| j.as_str().and_then(|d| d.parse::<f64>().ok()).filter(|d| *d > 0.0);
+    let usual = [24.0, 25.0, 30.0, 50.0, 60.0, 120.0].into_iter().flat_map(|f| [f, f * 1000.0 / 1001.0]);
+    let whole = rate("r_frame_rate").filter(|(f, _)| usual.clone().any(|u| (u - f).abs() < 0.01));
+    let steady = whole.filter(|(f, _)| fps < *f && fps > f * 0.8).map_or(fps_text.clone(), |w| w.1);
+    let uneven = rate("r_frame_rate").is_some_and(|(f, _)| (f - fps).abs() > fps * 0.002);
+    let number = |j: &serde_json::Value| j.as_str().and_then(|d| d.parse::<f64>().ok());
+    let secs = |j: &serde_json::Value| number(j).filter(|d| *d > 0.0);
+    // Everything is counted from where the file starts. In an MKV its length
+    // is counted from zero instead.
+    let begin = number(&v["format"]["start_time"]).unwrap_or(0.0);
+    let late = number(&s["start_time"]).map_or(0.0, |t| (t - begin).max(0.0));
+    let mkv = v["format"]["format_name"].as_str().is_some_and(|n| n.contains("matroska"));
     let duration = secs(&s["duration"])
-        .or_else(|| secs(&v["format"]["duration"]))
-        .ok_or("The video length could not be read.")?;
+        .map(|d| d + late)
+        .or_else(|| secs(&v["format"]["duration"]).map(|d| if mkv && begin > 0.1 && d > begin { d - begin } else { d }))
+        .ok_or_else(|| cannot_open(&path, "The length of the video could not be read."))?;
+    let tracks: Vec<String> =
+        streams.iter().filter(|s| s["codec_type"] == "audio").map(|s| s["codec_name"].as_str().unwrap_or("").to_string()).collect();
+    let pix_fmt = s["pix_fmt"].as_str().unwrap_or("").to_string();
+    let known = |k: &str| s[k].as_str().is_some_and(|v| v != "unknown");
+    let untagged = !known("color_space") && !known("color_primaries") && pix_fmt.starts_with("yuv");
     Ok(VideoInfo {
         path,
         width,
@@ -69,7 +122,12 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
         duration,
         fps,
         fps_text,
-        pix_fmt: s["pix_fmt"].as_str().unwrap_or("").into(),
+        pix_fmt,
+        tracks,
+        steady,
+        uneven,
+        stretch,
+        untagged,
         hdr: ["smpte2084", "arib-std-b67"].into_iter().find(|t| s["color_transfer"] == *t),
         audio_codec: of("audio").and_then(|a| a["codec_name"].as_str()).map(String::from),
     })
@@ -80,6 +138,19 @@ impl VideoInfo {
     pub fn deep(&self) -> bool {
         let depth = self.pix_fmt.trim_end_matches("le").trim_end_matches("be");
         self.hdr.is_some() || ["p10", "p12", "p14", "p16", "p010", "p012", "p016", "p210"].iter().any(|d| depth.ends_with(d))
+    }
+
+    /// ffmpeg filters that come before all others: they give the picture square
+    /// pixels, and the usual colours if it does not say which it has.
+    pub fn prepare(&self) -> String {
+        let mut f = String::new();
+        if self.untagged && self.width.min(self.height) >= 720 {
+            f += "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709,";
+        }
+        if self.stretch {
+            f += &format!("scale={}:{}:flags=bicubic,setsar=1,", self.width, self.height);
+        }
+        f
     }
 
     /// ffmpeg filters that turn an HDR picture into an ordinary one.
@@ -195,7 +266,7 @@ pub fn grab(info: &VideoInfo, t: f64) -> Option<Frame> {
     let out = tools::command("ffmpeg")
         .args(["-v", "error", "-nostdin", "-ss", &format!("{t:.4}"), "-i"])
         .arg(&info.path)
-        .args(["-map", "0:v:0", "-frames:v", "1", "-vf", &format!("scale={w}:{h}:flags=bilinear,{}null", info.flatten()), "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
+        .args(["-map", "0:v:0", "-frames:v", "1", "-vf", &format!("{}scale={w}:{h}:flags=bilinear,{}null", info.prepare(), info.flatten()), "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
         .stdin(Stdio::null())
         .output()
         .ok()?;
@@ -222,7 +293,7 @@ impl Wave {
             let child = tools::command("ffmpeg")
                 .args(["-v", "error", "-nostdin", "-i"])
                 .arg(&path)
-                .args(["-map", "0:a:0", "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", &HZ.to_string(), "-f", "s16le", "-"])
+                .args(["-map", "0:a:0", "-af", IN_STEP, "-ac", "1", "-ar", &HZ.to_string(), "-f", "s16le", "-"])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
                 .stdout(Stdio::piped())
@@ -295,7 +366,7 @@ fn open_audio(info: &VideoInfo, from: f64, speed: f64, volume: f32) -> Option<Au
     let mut cmd = tools::command("ffmpeg");
     cmd.args(["-v", "error", "-nostdin", "-ss", &format!("{from:.4}"), "-i"])
         .arg(&info.path)
-        .args(["-map", "0:a:0", "-af", &format!("aresample=async=1:first_pts=0,atempo={speed}")])
+        .args(["-map", "0:a:0", "-af", &format!("{IN_STEP},atempo={speed}")])
         .args(["-ac", "2", "-ar", &rate.to_string(), "-f", "f32le", "-"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -344,14 +415,15 @@ fn open_audio(info: &VideoInfo, from: f64, speed: f64, volume: f32) -> Option<Au
                             Err(TryRecvError::Empty) => {}
                         }
                     }
-                    let (l, r) = if pos + 1 < cur.len() {
+                    let ready = pos + 1 < cur.len();
+                    let (l, r) = if ready {
                         pos += 2;
                         (cur[pos - 2] * volume, cur[pos - 1] * volume)
                     } else {
                         (0.0, 0.0)
                     };
                     // While waiting for data the clock waits too; after the end it runs on.
-                    if l != 0.0 || r != 0.0 || pos > 0 && pos <= cur.len() && !cur.is_empty() || ended {
+                    if ready || ended {
                         count += 1;
                     }
                     match frame {
@@ -402,7 +474,7 @@ impl Player {
         let mut cmd = tools::command("ffmpeg");
         cmd.args(["-v", "error", "-nostdin", "-ss", &format!("{from:.4}"), "-i"])
             .arg(&info.path)
-            .args(["-map", "0:v:0", "-vf", &format!("fps={fps},scale={w}:{h}:flags=bilinear,{}null", info.flatten()), "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
+            .args(["-map", "0:v:0", "-vf", &format!("{}fps={fps},scale={w}:{h}:flags=bilinear,{}null", info.prepare(), info.flatten()), "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .stdout(Stdio::piped());

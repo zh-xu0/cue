@@ -202,6 +202,7 @@ pub fn theme(ctx: &egui::Context, light: bool) {
         v.selection.stroke = Stroke::new(1.0, c.accent_text);
         v.hyperlink_color = c.accent_text;
         v.warn_fg_color = c.warn;
+        v.weak_text_color = Some(c.muted);
         v.widgets.noninteractive.fg_stroke.color = c.text;
         v.widgets.noninteractive.bg_stroke.color = c.raised;
         for (w, fill) in [
@@ -215,6 +216,8 @@ pub fn theme(ctx: &egui::Context, light: bool) {
             w.fg_stroke.color = c.text;
             w.corner_radius = CornerRadius::same(10);
         }
+        // Where the keyboard is.
+        v.widgets.active.bg_stroke = Stroke::new(2.0, c.text);
         // Ticks and slider rails, which must show up on a card too.
         v.widgets.inactive.bg_fill = c.hover;
         v.widgets.hovered.bg_fill = c.press;
@@ -256,7 +259,7 @@ fn sheet(root: &mut egui::Ui, name: &str, area: Rect, fill: Color32, pad: f32, a
 /// The gap between two panels, which can be dragged. Returns how far it moved
 /// along `x` or `y`, and whether it was double-clicked to go back to normal.
 fn splitter(root: &mut egui::Ui, name: &str, area: Rect, sideways: bool) -> (f32, bool) {
-    let r = root.interact(area, root.scope_id().with(name), Sense::click_and_drag());
+    let r = root.interact(area, root.scope_id().with(name), Sense::CLICK | Sense::DRAG);
     let hot = r.hovered() || r.dragged();
     if hot {
         root.ctx().set_cursor_icon(if sideways { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical });
@@ -386,7 +389,11 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
             app.pick_video();
         }
         ui.add_space(4.0);
-        note(ui, "or drop one here");
+        if app.doc.captions.is_empty() {
+            note(ui, "or drop one here");
+        } else {
+            ui.label(RichText::new("The transcript is ready. Now open its video.").color(accent_text()));
+        }
         if !app.recent.is_empty() {
             ui.add_space(26.0);
             let mut open = None;
@@ -443,10 +450,7 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
             let ready = free && app.doc.captions.iter().any(|c| c.span().is_some());
             let export = ui.add_enabled(ready, primary("Export").min_size(vec2(92.0, 34.0)));
             if export.on_disabled_hover_text("Needs at least one caption with a time").clicked() {
-                app.stop();
-                app.job = None;
-                app.find_cards();
-                app.dialog = Some(Dialog::Export);
+                app.open_export();
             }
             ui.add_enabled_ui(free, |ui| {
                 if icon_button(ui, Icon::Keyboard, "Shortcuts (F1)").clicked() {
@@ -478,8 +482,7 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
             app.pick_video();
         }
         if menu_item(ui, Icon::Lines, "Transcript", true) {
-            app.stop();
-            app.dialog = Some(Dialog::Transcript);
+            app.open_script();
         }
         if menu_item(ui, Icon::Find, "Find and replace", !app.doc.captions.is_empty()) {
             app.find.get_or_insert_default().focus = true;

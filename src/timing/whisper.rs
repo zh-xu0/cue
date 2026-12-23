@@ -64,7 +64,7 @@ pub fn transcribe(
     c.current_dir(tmp.path())
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(tools::absolute(video))
-        .args(["-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "audio.wav"]);
+        .args(["-map", "0:a:0", "-af", crate::media::IN_STEP, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "audio.wav"]);
     run(c, cancel, "ffmpeg")?;
     say(&format!("Listening to {} of speech", crate::ui::clock(duration)));
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)).to_string();

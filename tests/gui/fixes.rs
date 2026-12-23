@@ -73,11 +73,8 @@ fn keys_do_nothing_behind_an_open_menu() {
     assert_eq!(app(&mut h).doc.captions.len(), 2);
     h.key_press(Key::Escape);
     h.run_steps(3);
-    // Backspace is for typing, and too easy to press by accident.
+    // Backspace does the same as Delete, as in other editors.
     h.key_press(Key::Backspace);
-    h.run_steps(3);
-    assert_eq!(app(&mut h).doc.captions.len(), 2);
-    h.key_press(Key::Delete);
     h.run_steps(3);
     assert_eq!(app(&mut h).doc.captions.len(), 1);
 }
@@ -197,7 +194,7 @@ fn a_failed_save_is_kept_elsewhere_and_tried_again() {
     // Stand in for a folder that cannot be written to.
     let blocked = |p: PathBuf| {
         let mut p = p.into_os_string();
-        p.push(".tmp");
+        p.push(format!(".{}.tmp", std::process::id()));
         PathBuf::from(p)
     };
     let (beside, spare) = (blocked(model::project_path(&video)), blocked(model::spare_path(&video)));

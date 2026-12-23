@@ -1,4 +1,5 @@
-//! Reads the transcript format, plus SRT/VTT. Nothing is dropped silently.
+//! Reads the transcript format, plus SRT/VTT, and what chat programs make of
+//! them. Nothing is dropped silently.
 use crate::model::{Caption, Doc};
 use serde::{Deserialize, Serialize};
 
@@ -92,7 +93,8 @@ pub struct Parsed {
     pub warnings: Vec<String>,
 }
 
-/// `1:02:03.5`, `02:03,500`, `13.5` (seconds need a decimal point or an `s`).
+/// `1:02:03.5`, `02:03,500`, `13.5` (seconds need a decimal point or an `s`),
+/// or `01:02:03:12`, which ends in a frame number.
 pub fn parse_time(s: &str) -> Option<f64> {
     let s = s.trim();
     let (s, secs_suffix) = match s.strip_suffix('s') {
@@ -100,9 +102,14 @@ pub fn parse_time(s: &str) -> Option<f64> {
         None => (s, false),
     };
     let s = s.replace(',', ".");
-    let parts: Vec<&str> = s.split(':').collect();
-    if parts.len() > 3 || (parts.len() == 1 && !secs_suffix && !s.contains('.')) {
+    let mut parts: Vec<&str> = s.split(':').collect();
+    if parts.len() > 4 || (parts.len() == 1 && !secs_suffix && !s.contains('.')) {
         return None;
+    }
+    let mut frames = 0.0;
+    if parts.len() == 4 {
+        // The frame rate is not known here, so this is a close guess.
+        frames = parts.pop()?.parse::<u8>().ok()? as f64 / 30.0;
     }
     let mut total = 0.0;
     for (i, p) in parts.iter().enumerate() {
@@ -112,11 +119,13 @@ pub fn parse_time(s: &str) -> Option<f64> {
         }
         total = total * 60.0 + p.parse::<f64>().ok()?;
     }
-    Some(total)
+    Some(total + frames.min(0.97))
 }
 
-fn parse_range(s: &str) -> Option<(f64, Option<f64>)> {
-    for sep in ["-->", "->", "–", "—", "-", " to "] {
+type Time = (f64, Option<f64>);
+
+fn parse_range(s: &str) -> Option<Time> {
+    for sep in ["-->", "->", "--", "–", "—", "−", "~", "-", " to "] {
         if let Some((a, b)) = s.split_once(sep) {
             if let (Some(a), Some(b)) = (parse_time(a), parse_time(b)) {
                 return Some((a, Some(b)));
@@ -127,7 +136,7 @@ fn parse_range(s: &str) -> Option<(f64, Option<f64>)> {
 }
 
 /// Takes a leading timestamp off a line: `[..]`, `(..)`, or bare `00:12 - 00:13`.
-fn take_time(s: &str) -> (Option<(f64, Option<f64>)>, &str) {
+fn take_time(s: &str) -> (Option<Time>, &str) {
     let t = s.trim_start();
     for (open, close) in [('[', ']'), ('(', ')')] {
         if let Some(rest) = t.strip_prefix(open) {
@@ -141,8 +150,10 @@ fn take_time(s: &str) -> (Option<(f64, Option<f64>)>, &str) {
     }
     // Bare: the longest run of time-ish characters that parses.
     let end = t
-        .find(|c: char| !(c.is_ascii_digit() || ":.,->–— ".contains(c)))
+        .find(|c: char| !(c.is_ascii_digit() || ":.,->–—−~ ".contains(c)))
         .unwrap_or(t.len());
+    // No time is longer than this, so a long line of digits is not tried for ever.
+    let end = t.char_indices().map(|c| c.0).chain([t.len()]).filter(|&i| i <= end.min(48)).last().unwrap_or(0);
     let mut head = &t[..end];
     while !head.is_empty() {
         if head.contains(':') {
@@ -155,69 +166,236 @@ fn take_time(s: &str) -> (Option<(f64, Option<f64>)>, &str) {
     (None, t)
 }
 
-fn split_speaker(s: &str) -> Option<(&str, &str)> {
-    // The colon of a time such as 10:30 does not follow a name.
-    let clock = |i: usize| {
-        let (before, after) = (s[..i].bytes().last(), s[i + 1..].as_bytes());
-        before.is_some_and(|b| b.is_ascii_digit())
-            && after.len() >= 2
-            && after[..2].iter().all(u8::is_ascii_digit)
-            && !after.get(2).is_some_and(u8::is_ascii_alphanumeric)
-    };
-    let at = s.match_indices(':').map(|m| m.0).find(|&i| !clock(i))?;
-    let (name, text) = (&s[..at], &s[at + 1..]);
-    let name = name.trim().trim_matches('*').trim();
-    let ok = !name.is_empty() && name.chars().count() <= 32 && name.split_whitespace().count() <= 4;
-    ok.then(|| (name, text.trim().trim_start_matches("**").trim()))
-}
-
-pub fn parse(input: &str) -> Parsed {
-    let input = input.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
-    let is_srt = input.lines().any(|l| {
-        l.split_once("-->").is_some_and(|(a, b)| {
-            // After the times there may be settings such as "align:start", but no words.
-            let mut rest = b.split_whitespace();
-            parse_time(a).is_some()
-                && rest.next().is_some_and(|b| parse_time(b).is_some())
-                && rest.all(|w| w.split_once(':').is_some_and(|(k, v)| !k.is_empty() && !v.is_empty()))
-        })
-    });
-    let mut out = if is_srt { parse_srt(&input) } else { parse_plain(&input) };
-    if input.starts_with("WEBVTT") {
-        for l in &mut out.lines {
-            for s in [&mut l.speaker, &mut l.text] {
-                *s = s.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&amp;", "&");
+/// Removes what chat programs put in front of a line: bullets, numbers, quote
+/// marks and stars.
+fn bare(line: &str) -> &str {
+    let mut s = line.trim().trim_matches('`').trim();
+    loop {
+        let before = s;
+        s = s.trim_start_matches('>').trim_start();
+        for mark in ["- ", "* ", "+ ", "• ", "– ", "— ", "· ", "| "] {
+            s = s.strip_prefix(mark).map_or(s, str::trim_start);
+        }
+        // "12. " or "12) ", but not the time 12.5.
+        let digits = s.bytes().take_while(u8::is_ascii_digit).count();
+        if (1..=4).contains(&digits) {
+            if let Some(rest) = [". ", ") "].iter().find_map(|m| s[digits..].strip_prefix(m)) {
+                s = rest.trim_start();
             }
         }
+        // Stars around a time belong to nothing that is shown.
+        if let Some(rest) = s.strip_prefix("**").or(s.strip_prefix("__")) {
+            if take_time(rest).0.is_some() {
+                s = rest;
+            }
+        }
+        if s == before {
+            return s;
+        }
     }
+}
+
+/// The time at the start of a line, and the rest without the marks between.
+fn time_and_rest(line: &str) -> (Option<Time>, &str) {
+    let (mut time, mut rest) = take_time(line);
+    if time.is_none() {
+        return (None, rest);
+    }
+    let skip = |s: &str| -> usize {
+        let t = s.trim_start_matches(|c: char| c.is_whitespace() || "-–—−|".contains(c));
+        s.len() - t.len()
+    };
+    if let Some(r) = rest.strip_prefix("**").or(rest.strip_prefix("__")) {
+        rest = r.trim_start();
+    }
+    let after = &rest[skip(rest)..];
+    if let (Some((a, None)), true, true) = (time, after.len() < rest.len(), after.starts_with(['[', '('])) {
+        // "[00:13.50] - [00:14.40] Kai: ..."
+        if let (Some((b, None)), more) = take_time(after) {
+            time = Some((a, Some(b)));
+            return (time, &more[skip(more)..]);
+        }
+    }
+    (time, after)
+}
+
+/// Splits "Kai: hello". Whether that really is a name is decided later.
+fn split_speaker(s: &str) -> Option<(&str, &str)> {
+    // The colon of a time such as 10:30, or of a link, does not follow a name.
+    let other = |i: usize| {
+        let (before, after) = (s[..i].bytes().last(), s[i + 1..].as_bytes());
+        after.starts_with(b"//")
+            || before.is_some_and(|b| b.is_ascii_digit())
+                && after.len() >= 2
+                && after[..2].iter().all(u8::is_ascii_digit)
+                && !after.get(2).is_some_and(u8::is_ascii_alphanumeric)
+    };
+    let at = s.match_indices(':').map(|m| m.0).find(|&i| !other(i))?;
+    let (name, mut text) = (&s[..at], s[at + 1..].trim());
+    let name = name.trim().trim_matches(['*', '_']).trim();
+    let ok = !name.is_empty() && name.chars().count() <= 32 && name.split_whitespace().count() <= 4;
+    // Half a pair of stars is left over from "**Kai:** hello".
+    if text.matches("**").count() % 2 == 1 {
+        text = text.strip_prefix("**").or(text.strip_suffix("**")).unwrap_or(text).trim();
+    }
+    ok.then_some((name, text))
+}
+
+/// The times of an SRT or VTT caption: a line with nothing else on it, except
+/// for settings such as "align:start".
+fn cue_time(l: &str) -> Option<(f64, f64)> {
+    let (a, b) = l.split_once("-->").or_else(|| l.split_once("->"))?;
+    let mut rest = b.split_whitespace();
+    let times = (parse_time(a)?, parse_time(rest.next()?)?);
+    let setting = |w: &str| {
+        w.split_once(':').is_some_and(|(k, v)| {
+            !v.is_empty() && ["align", "line", "position", "size", "region", "vertical", "X1", "X2", "Y1", "Y2"].contains(&k)
+        })
+    };
+    rest.all(setting).then_some(times)
+}
+
+fn is_number(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 6 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A caption as it was found, before it is known which names are real.
+struct Raw {
+    line: usize,
+    who: Option<String>,
+    body: String,
+    time: Option<Time>,
+}
+
+type Warnings = Vec<(usize, String)>;
+
+pub fn parse(input: &str) -> Parsed {
+    parse_with(input, &|_| false)
+}
+
+/// `friend` tells whether a name is known from an earlier video.
+pub fn parse_with(input: &str, friend: &dyn Fn(&str) -> bool) -> Parsed {
+    let input = input.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
+    let input = input.replace(['\u{200b}', '\u{200e}', '\u{200f}', '\u{feff}'], "");
+    let lines: Vec<&str> = input.lines().map(str::trim).collect();
+    // Captions have one line of times for every few lines of words. A time
+    // on a line of its own in an ordinary transcript is not that.
+    let times = lines.iter().filter(|l| cue_time(l).is_some()).count();
+    let others = lines.iter().filter(|l| !l.is_empty() && !is_number(l) && !l.starts_with("```")).count();
+    let captions = times > 0 && (input.starts_with("WEBVTT") || times * 5 >= others);
+    let mut warnings = Vec::new();
+    let raw = if captions { read_captions(&lines, &mut warnings) } else { read_plain(&lines, &mut warnings) };
+    let mut out = settle(raw, captions, friend, warnings);
     fill_ends(&mut out.lines);
     out
 }
 
-fn check_range(n: usize, r: Option<(f64, Option<f64>)>, w: &mut Vec<String>) -> (Option<f64>, Option<f64>) {
-    match r {
-        Some((a, Some(b))) if b <= a => {
-            w.push(format!("Line {n}: the end time is not after the start time, so only the start was kept"));
-            (Some(a), None)
+/// Decides which names are people, and writes the final lines.
+fn settle(raw: Vec<Raw>, captions: bool, friend: &dyn Fn(&str) -> bool, mut warnings: Warnings) -> Parsed {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    // Around a transcript with times, a chat program may say something itself.
+    let timed = raw.iter().any(|r| r.time.is_some());
+    let (mut named, mut lines) = (0, 0);
+    for r in &raw {
+        let counts = (!timed || r.time.is_some()) as usize;
+        lines += counts;
+        if let Some(n) = r.who.as_deref().or(split_speaker(&r.body).map(|s| s.0)) {
+            *seen.entry(n.to_lowercase()).or_default() += 1;
+            named += counts;
         }
-        Some((a, b)) => (Some(a), b),
-        None => (None, None),
     }
-}
-
-fn parse_plain(input: &str) -> Parsed {
+    // "so I was thinking: no" is not somebody called "so I was thinking".
+    let sentence = |n: &str| {
+        let words = n.split_whitespace().count();
+        words >= 4 || words == 3 && n.starts_with(char::is_lowercase)
+    };
+    let most = named * 2 >= lines;
+    let person = |n: &str| friend(n) || !sentence(n) && (most || seen[&n.to_lowercase()] > 1) || sentence(n) && seen[&n.to_lowercase()] > 2;
     let mut out = Parsed::default();
-    for (i, raw) in input.lines().enumerate() {
-        let n = i + 1;
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with("```") || line.starts_with('#') {
+    let mut nameless = Vec::new();
+    for r in &raw {
+        let (speaker, text) = match (&r.who, split_speaker(&r.body)) {
+            (Some(w), _) => (w.as_str(), r.body.trim()),
+            (None, Some((n, t))) if person(n) || (t.is_empty() && !captions) => (n, t),
+            _ => {
+                nameless.push(r.line);
+                (UNKNOWN, r.body.trim())
+            }
+        };
+        if text.is_empty() {
+            nameless.retain(|n| *n != r.line);
+            warnings.push((r.line, format!("Line {}: there is no text to show, so it was skipped", r.line)));
             continue;
         }
-        let (mut time, rest) = take_time(line);
+        let (start, end) = match r.time {
+            Some((a, Some(b))) if b <= a => {
+                let what = "the end time is not after the start time, so only the start was kept";
+                warnings.push((r.line, format!("Line {}: {what}", r.line)));
+                (Some(a), None)
+            }
+            Some((a, b)) => (Some(a), b),
+            None => (None, None),
+        };
+        out.lines.push(Line { speaker: speaker.into(), text: text.into(), start, end });
+    }
+    if nameless.len() > 3 {
+        warnings.push((0, format!("{} captions have no name, so they were given to \"{UNKNOWN}\"", nameless.len())));
+    } else {
+        warnings.extend(nameless.iter().map(|n| (*n, format!("Line {n}: no speaker name, so it was given to \"{UNKNOWN}\""))));
+    }
+    warnings.sort_by_key(|w| w.0);
+    out.warnings = warnings.into_iter().map(|w| w.1).collect();
+    out
+}
+
+/// "3 seconds" or "1 minute, 3 seconds", which YouTube puts after a time.
+fn spoken_time(s: &str) -> bool {
+    let words: Vec<&str> = s.split([' ', ',']).filter(|w| !w.is_empty()).collect();
+    words.len() >= 2
+        && words.len() % 2 == 0
+        && words.chunks(2).all(|w| is_number(w[0]) && ["second", "minute", "hour"].contains(&w[1].trim_end_matches('s')))
+}
+
+fn read_plain(lines: &[&str], warnings: &mut Warnings) -> Vec<Raw> {
+    let mut out: Vec<Raw> = Vec::new();
+    // A time, and maybe a name, on a line above the words they belong to.
+    let mut above: Option<(usize, Option<String>, Time)> = None;
+    let lost = |a: &Option<(usize, Option<String>, Time)>, w: &mut Warnings| {
+        if let Some((n, ..)) = a {
+            w.push((*n, format!("Line {n}: there is no text to show, so it was skipped")));
+        }
+    };
+    for (i, raw) in lines.iter().enumerate() {
+        let n = i + 1;
+        let mut line = bare(raw);
+        if line.is_empty() || raw.starts_with("```") || line.chars().all(|c| "-=_*|: ".contains(c)) {
+            continue;
+        }
+        // The number of an SRT caption among ordinary lines.
+        if is_number(line) && lines.get(n).is_some_and(|l| cue_time(l).is_some()) {
+            continue;
+        }
+        let heading = line.trim_start_matches('#');
+        if heading.len() < line.len() && heading.starts_with(' ') {
+            if split_speaker(heading).is_none_or(|s| s.1.is_empty()) {
+                warnings.push((n, format!("Line {n}: it looks like a heading, so it was skipped")));
+                continue;
+            }
+            line = heading.trim();
+        }
+        let (mut time, rest) = time_and_rest(line);
+        if time.is_some() && rest.is_empty() {
+            lost(&above, warnings);
+            above = Some((n, None, time.unwrap()));
+            continue;
+        }
+        if above.is_some() && spoken_time(line) {
+            continue;
+        }
         if time.is_none() && (line.starts_with('[') || line.starts_with('(')) {
             let inside: String = line[1..].chars().take_while(|c| !"])".contains(*c)).collect();
             if inside.starts_with(|c: char| c.is_ascii_digit()) {
-                out.warnings.push(format!("Line {n}: could not read the time \"{inside}\""));
+                warnings.push((n, format!("Line {n}: could not read the time \"{inside}\"")));
             }
         }
         // An unreadable [12:xx] must not be mistaken for the speaker's name.
@@ -227,9 +405,9 @@ fn parse_plain(input: &str) -> Parsed {
             }
             _ => rest,
         };
-        // Also accept "Kai [00:12]: text".
         let mut owned = None;
         if time.is_none() {
+            // Also "Kai [00:12]: text".
             if let Some(p) = body.find(['[', '(']) {
                 let (t, after) = take_time(&body[p..]);
                 if t.is_some() && p > 0 && p <= 32 && after.starts_with(':') {
@@ -237,35 +415,54 @@ fn parse_plain(input: &str) -> Parsed {
                     owned = Some(format!("{}{}", body[..p].trim(), after));
                 }
             }
-        }
-        let body = owned.as_deref().unwrap_or(body);
-        let (speaker, text) = match split_speaker(body) {
-            Some(x) => x,
-            None => {
-                out.warnings.push(format!("Line {n}: no speaker name, so it was given to \"{UNKNOWN}\""));
-                (UNKNOWN, body)
+            // And "Kai  0:12" above the words.
+            let name = body.trim_end_matches(|c: char| c.is_ascii_digit() || ":.()[]".contains(c));
+            let t = body[name.len()..].trim_matches(['(', ')', '[', ']']);
+            let name = name.trim();
+            let named = !name.is_empty() && !name.contains(':') && name.chars().count() <= 32 && name.split_whitespace().count() <= 3;
+            let words_follow = lines[n..].iter().map(|l| bare(l)).find(|l| !l.is_empty()).is_some_and(|l| time_and_rest(l).0.is_none());
+            if let (true, true, true, Some(t)) = (owned.is_none() && named, t.contains(':'), words_follow, parse_time(t)) {
+                if name.starts_with(char::is_uppercase) {
+                    lost(&above, warnings);
+                    above = Some((n, Some(name.into()), (t, None)));
+                    continue;
+                }
             }
-        };
-        if text.is_empty() {
-            out.warnings.push(format!("Line {n}: there is no text to show, so it was skipped"));
-            continue;
         }
-        let (start, end) = check_range(n, time, &mut out.warnings);
-        out.lines.push(Line { speaker: speaker.into(), text: text.into(), start, end });
+        let (mut who, mut line) = (None, n);
+        if time.is_none() {
+            if let Some((_, w, t)) = above.take() {
+                (who, time, line) = (w, Some(t), n);
+            }
+        } else {
+            lost(&above, warnings);
+            above = None;
+        }
+        out.push(Raw { line, who, body: owned.unwrap_or_else(|| body.to_string()), time });
     }
+    lost(&above, warnings);
     out
 }
 
+/// Removes the marks that subtitle files use for looks: <i>, <c.red>,
+/// <00:00:01.000> and {\an8}. Anything else in brackets is words.
 fn strip_tags(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
-    while let Some(p) = rest.find('<') {
-        let tag_len = rest[p..].find('>');
-        let looks_like_tag = rest[p + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/');
-        match tag_len {
-            Some(e) if looks_like_tag => {
+    while let Some(p) = rest.find(['<', '{']) {
+        let close = if rest[p..].starts_with('<') { '>' } else { '}' };
+        let inside = rest[p + 1..].split_once(close).map(|x| x.0);
+        let tag = inside.is_some_and(|t| {
+            if close == '}' {
+                return t.starts_with('\\');
+            }
+            let name = t.trim_start_matches('/').split([' ', '.']).next().unwrap_or("").to_lowercase();
+            ["b", "i", "u", "s", "c", "v", "font", "lang", "ruby", "rt"].contains(&name.as_str()) || parse_time(t).is_some()
+        });
+        match inside {
+            Some(t) if tag => {
                 out.push_str(&rest[..p]);
-                rest = &rest[p + e + 1..];
+                rest = &rest[p + t.len() + 2..];
             }
             _ => {
                 out.push_str(&rest[..=p]);
@@ -277,47 +474,89 @@ fn strip_tags(s: &str) -> String {
     out
 }
 
-fn parse_srt(input: &str) -> Parsed {
-    let mut out = Parsed::default();
-    let lines: Vec<&str> = input.lines().collect();
-    let mut i = 0;
-    while i < lines.len() {
-        let Some((a, b)) = lines[i].split_once("-->") else {
-            i += 1;
-            continue;
-        };
+/// "<v Kai>hello <v.loud Zach>yo" as each voice and its words.
+fn voices(s: &str) -> Vec<(Option<String>, String)> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    let start = |s: &str| s.match_indices("<v").map(|m| m.0).find(|&i| s[i + 2..].starts_with([' ', '.']));
+    while let Some(p) = start(rest) {
+        let Some((tag, after)) = rest[p + 2..].split_once('>') else { break };
+        if !rest[..p].trim().is_empty() {
+            out.push((None, rest[..p].to_string()));
+        }
+        let name = tag.split_once(' ').map_or("", |x| x.1).trim();
+        let end = start(after).unwrap_or(after.len());
+        out.push((Some(name.to_string()).filter(|n| !n.is_empty()), after[..end].to_string()));
+        rest = &after[end..];
+    }
+    if out.is_empty() || !rest.trim().is_empty() {
+        out.push((None, rest.to_string()));
+    }
+    out
+}
+
+fn read_captions(lines: &[&str], warnings: &mut Warnings) -> Vec<Raw> {
+    let mut out = Vec::new();
+    let web = lines.first().is_some_and(|l| l.starts_with("WEBVTT"));
+    // A line with an arrow starts a caption even if its times cannot be read.
+    let starts: Vec<usize> = (0..lines.len())
+        .filter(|&i| cue_time(lines[i]).is_some() || lines[i].contains("-->") && lines[i].starts_with(|c: char| c.is_ascii_digit()))
+        .collect();
+    let numbered = starts.first().is_some_and(|&i| i > 0 && is_number(lines[i - 1]));
+    // The number or name of a caption, just above its times.
+    let label = |i: usize| {
+        let above = i.checked_sub(1).map(|k| lines[k]).unwrap_or("");
+        let apart = i < 2 || lines[i - 2].is_empty();
+        !above.is_empty() && !starts.contains(&(i - 1)) && (is_number(above) && (apart || numbered) || web && apart)
+    };
+    // YouTube's automatic captions show every line twice, as it scrolls up.
+    let rolling = lines.iter().any(|l| l.contains("<c>") && strip_tags(l).len() + 12 < l.len());
+    let mut before: Vec<String> = Vec::new();
+
+    let junk = &lines[..starts.first().map_or(0, |&i| if label(i) { i - 1 } else { i })];
+    for (i, l) in junk.iter().enumerate().filter(|(_, l)| !l.is_empty()) {
         let n = i + 1;
-        let time = match (parse_time(a), b.split_whitespace().next().and_then(parse_time)) {
-            (Some(a), b) => Some((a, b)),
-            _ => {
-                out.warnings.push(format!("Line {n}: could not read the time \"{}\"", lines[i].trim()));
-                None
+        if !web && !l.starts_with("```") {
+            warnings.push((n, format!("Line {n}: it is not part of a caption, so it was skipped")));
+        }
+    }
+    for (k, &i) in starts.iter().enumerate() {
+        let n = i + 1;
+        let time = cue_time(lines[i]).map(|(a, b)| (a, Some(b)));
+        if time.is_none() {
+            warnings.push((n, format!("Line {n}: could not read the time \"{}\"", lines[i])));
+        }
+        let end = starts.get(k + 1).map_or(lines.len(), |&j| if label(j) { j - 1 } else { j });
+        let mut words: Vec<&str> = Vec::new();
+        let mut comment = false;
+        for (at, l) in lines[(i + 1).min(end)..end].iter().enumerate() {
+            let fresh = at > 0 && lines[i + at].is_empty();
+            comment = !l.is_empty() && (comment || web && fresh && ["NOTE", "STYLE", "REGION"].iter().any(|w| l.starts_with(w)));
+            if !l.is_empty() && !comment && !l.starts_with("```") {
+                words.push(l);
             }
-        };
-        i += 1;
-        let mut text = Vec::new();
-        while i < lines.len() && !lines[i].trim().is_empty() {
-            text.push(lines[i].trim());
-            i += 1;
         }
-        let joined = text.join(" ");
-        // WebVTT voice tag: <v Kai>text
-        let voice = joined.strip_prefix("<v ").and_then(|r| r.split_once('>'));
-        let voice = voice.map(|(n, t)| (n.to_string(), strip_tags(t)));
-        let clean = strip_tags(&joined);
-        let (speaker, text) = match &voice {
-            Some((n, t)) => (n.as_str(), t.as_str()),
-            None => split_speaker(&clean).unwrap_or_else(|| {
-                out.warnings.push(format!("Line {n}: no speaker name, so it was given to \"{UNKNOWN}\""));
-                (UNKNOWN, clean.as_str())
-            }),
-        };
-        if text.trim().is_empty() {
-            out.warnings.push(format!("Line {n}: there is no text to show, so it was skipped"));
-            continue;
+        if rolling {
+            let clean: Vec<String> = words.iter().map(|l| strip_tags(l).trim().to_string()).collect();
+            words = words.into_iter().zip(&clean).filter(|(_, c)| before.last() != Some(c)).map(|w| w.0).collect();
+            let short = time.is_some_and(|(a, b)| b.unwrap_or(a) - a < 0.05);
+            before = clean;
+            if short || words.is_empty() {
+                continue;
+            }
         }
-        let (start, end) = check_range(n, time, &mut out.warnings);
-        out.lines.push(Line { speaker: speaker.into(), text: text.trim().into(), start, end });
+        for (who, text) in voices(&words.join(" ")) {
+            let plain = |s: &str| {
+                let s = strip_tags(s);
+                match web {
+                    true => [("&lt;", "<"), ("&gt;", ">"), ("&nbsp;", " "), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")]
+                        .iter()
+                        .fold(s, |s, (a, b)| s.replace(a, b)),
+                    false => s,
+                }
+            };
+            out.push(Raw { line: n, who: who.map(|w| plain(&w)), body: plain(&text), time });
+        }
     }
     out
 }
@@ -364,6 +603,12 @@ mod tests {
         assert!(p.warnings.is_empty(), "{s}: {:?}", p.warnings);
         assert_eq!(p.lines.len(), 1);
         p.lines[0].clone()
+    }
+
+    #[test]
+    fn words_of_the_chat_program_do_not_hide_a_name() {
+        let p = parse("Here is the transcript:\n\n[00:01.00] Kai: hi\n\nLet me know if you want changes!");
+        assert!(p.lines.iter().any(|l| l.speaker == "Kai" && l.text == "hi"), "{p:?}");
     }
 
     #[test]
@@ -441,6 +686,117 @@ mod tests {
         assert_eq!(p.lines[2].speaker, "Kai");
         let starts: Vec<_> = p.warnings.iter().map(|w| w.split(':').next().unwrap()).collect();
         assert_eq!(starts, ["Line 3", "Line 4", "Line 5", "Line 6"]);
+    }
+
+    /// Who says what, and when it starts.
+    fn read(s: &str) -> Vec<(String, String, Option<f64>)> {
+        parse(s).lines.into_iter().map(|l| (l.speaker, l.text, l.start)).collect()
+    }
+    fn is(a: &[(String, String, Option<f64>)], b: &[(&str, &str, Option<f64>)]) {
+        let a: Vec<_> = a.iter().map(|(x, y, z)| (x.as_str(), y.as_str(), *z)).collect();
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn marks_that_chat_programs_add_are_ignored() {
+        let t = Some(1.0);
+        for (line, start) in [
+            ("1. Kai: hi", None),
+            ("12) Kai: hi", None),
+            ("- Kai: hi", None),
+            ("\u{2022} Kai: hi", None),
+            ("* **Kai:** hi", None),
+            ("- **Kai**: hi", None),
+            ("> Kai: hi", None),
+            (">> Kai: hi", None),
+            ("`Kai: hi`", None),
+            ("### Kai: hi", None),
+            ("**[00:01.00 - 00:02.00] Kai:** hi", t),
+            ("**[00:01.00]** **Kai**: hi", t),
+            ("[00:01] - Kai: hi", t),
+            ("[00:01] Kai: hi", t),
+            ("[00:01.00] - [00:02.00] Kai: hi", t),
+            ("1. [00:01.00 - 00:02.00] Kai: hi", t),
+            ("- [00:01.00 \u{2212} 00:02.00] Kai: hi", t),
+            ("[00:01.00 ~ 00:02.00] Kai: hi", t),
+            ("00:00:01:00 - 00:00:02:00 Kai: hi", t),
+        ] {
+            is(&read(line), &[("Kai", "hi", start)]);
+            assert!(parse(line).warnings.is_empty(), "{line}");
+        }
+        assert_eq!(parse("[00:01.00] - [00:02.00] Kai: hi").lines[0].end, Some(2.0));
+        is(&read("Kai: **loud** bit\n#1 victory royale\n#Kai: hey"), &[
+            ("Kai", "**loud** bit", None), (UNKNOWN, "#1 victory royale", None), ("#Kai", "hey", None),
+        ]);
+        assert_eq!(parse("# Transcript\nKai: hi").warnings.len(), 1);
+    }
+
+    #[test]
+    fn only_real_names_become_people() {
+        is(&read("Kai: hi\nso here's the thing: we lost\nZach: see https://youtu.be/abc now"), &[
+            ("Kai", "hi", None), (UNKNOWN, "so here's the thing: we lost", None), ("Zach", "see https://youtu.be/abc now", None),
+        ]);
+        let srt = |lines: &[&str]| -> String {
+            lines.iter().enumerate().map(|(i, l)| format!("{}\n00:00:0{i},000 --> 00:00:0{i},900\n{l}\n\n", i + 1)).collect()
+        };
+        let p = parse(&srt(&["guys", "wait: no", "we need money", "so I was thinking: no", "ok"]));
+        assert!(p.lines.iter().all(|l| l.speaker == UNKNOWN), "{:?}", p.lines);
+        assert_eq!((p.lines[1].text.as_str(), p.warnings.len()), ("wait: no", 1));
+        // A friend, or a name that comes back, is a person.
+        let text = srt(&["guys", "Kai: no", "we need money", "ok", "hm"]);
+        assert_eq!(parse(&text).lines[1].speaker, UNKNOWN);
+        assert_eq!(parse_with(&text, &|n| n == "Kai").lines[1].speaker, "Kai");
+        assert_eq!(parse(&srt(&["guys", "Kai: no", "we", "ok", "hm", "Kai: yes"])).lines[1].speaker, "Kai");
+    }
+
+    #[test]
+    fn untidy_subtitle_files_keep_every_word() {
+        let t = |a: f64| Some(a);
+        // An empty line inside a caption.
+        is(&read("1\n00:00:01,000 --> 00:00:02,000\nKai: we need\n\nmore money\n\n2\n00:00:03,000 --> 00:00:04,000\nZach: yo\n"), &[
+            ("Kai", "we need more money", t(1.0)), ("Zach", "yo", t(3.0)),
+        ]);
+        // No empty lines at all, and one short arrow.
+        is(&read("1\n00:00:01,000 --> 00:00:02,000\nKai: hi\n2\n00:00:03,000 -> 00:00:04,000\nZach: 30\n30\n3\n00:00:05,000 --> 00:00:06,000\nKai: ok"), &[
+            ("Kai", "hi", t(1.0)), ("Zach", "30 30", t(3.0)), ("Kai", "ok", t(5.0)),
+        ]);
+        // One time of that kind in an ordinary transcript.
+        is(&read("Kai: a\nKai: b\nZach: c\n00:01.0 --> 00:02.0\nKai: d\nZach: e\nKai: f"), &[
+            ("Kai", "a", None), ("Kai", "b", None), ("Zach", "c", None), ("Kai", "d", t(1.0)), ("Zach", "e", None), ("Kai", "f", None),
+        ]);
+        is(&read("00:01.0 --> 00:02.0 Kai:hello\n00:03.0 --> 00:04.0 Zach:yo"), &[("Kai", "hello", t(1.0)), ("Zach", "yo", t(3.0))]);
+        let p = parse("Here you go\n1\n00:00:01,000 --> 00:00:02,000\nKai: {\\an8}hi I <love> <b>it</b>\n");
+        assert_eq!((p.lines[0].text.as_str(), p.warnings.len()), ("hi I <love> it", 1));
+        is(&read("WEBVTT\n\nNOTE made by hand\n\nintro\n00:01.000 --> 00:02.000\n<v.loud Kai>a &quot;b&quot; <v Zach>it&#39;s\n\nNOTE bye\nnow\n\n00:03.000 --> 00:04.000\n<v Kai>c"), &[
+            ("Kai", "a \"b\"", t(1.0)), ("Zach", "it's", t(1.0)), ("Kai", "c", t(3.0)),
+        ]);
+    }
+
+    #[test]
+    fn youtube_transcripts() {
+        let vtt = "WEBVTT\nKind: captions\nLanguage: en\n\n00:00:01.000 --> 00:00:02.990 align:start position:0%\n \nguys<00:00:01.300><c> we</c><00:00:01.500><c> have</c>\n\n\
+                   00:00:02.990 --> 00:00:03.000 align:start position:0%\nguys we have\n \n\n00:00:03.000 --> 00:00:04.990 align:start position:0%\nguys we have\nno<00:00:03.300><c> money</c>\n\n\
+                   00:00:04.990 --> 00:00:05.000 align:start position:0%\nno money\n \n\n00:00:05.000 --> 00:00:06.000 align:start position:0%\nno money\nyeah\n";
+        is(&read(vtt), &[(UNKNOWN, "guys we have", Some(1.0)), (UNKNOWN, "no money", Some(3.0)), (UNKNOWN, "yeah", Some(5.0))]);
+        is(&read("0:03\n3 seconds\nguys we have\n1:05\n1 minute, 5 seconds\nno money"), &[
+            (UNKNOWN, "guys we have", Some(3.0)), (UNKNOWN, "no money", Some(65.0)),
+        ]);
+        is(&read("Kai  0:12\nguys we have\n\nZach  0:14\nno money"), &[("Kai", "guys we have", Some(12.0)), ("Zach", "no money", Some(14.0))]);
+        assert_eq!(parse("Kai: hi\n0:12").warnings.len(), 1);
+    }
+
+    #[test]
+    fn odd_input_never_crashes() {
+        let bits = ["[", "]", "(", ":", "-->", "->", "00:01", "1.5", "Kai", "\n", "\n\n", " ", "**", "<v ", ">", "{\\", "}", "é", "\u{1F602}", "WEBVTT", "1", "#", "- ", "&amp;", "<c>"];
+        let mut x = 12345u64;
+        for _ in 0..20_000 {
+            let mut s = String::new();
+            for _ in 0..12 {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                s += bits[(x >> 33) as usize % bits.len()];
+            }
+            parse(&s);
+        }
     }
 
     #[test]

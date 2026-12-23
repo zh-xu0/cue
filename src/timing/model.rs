@@ -48,7 +48,7 @@ impl Model {
         // A fixed version, so everyone gets the file that was tested.
         const VERSION: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
         let url = format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/{VERSION}/{}", self.file());
-        download(&url, &self.path(), self.facts().1, cancel, PATIENCE, progress)
+        download(&url, &self.path(), self.facts().1, cancel, (PATIENCE, RETRY), progress)
     }
 }
 
@@ -107,6 +107,8 @@ impl Speed {
     }
 }
 
+/// How long to wait for a connection that was lost half way.
+const RETRY: Duration = Duration::from_secs(180);
 /// How long the connection may be silent before it is tried again.
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -162,20 +164,36 @@ fn connect(url: &str, from: u64) -> std::sync::mpsc::Receiver<Piece> {
     rx
 }
 
+/// What an earlier try left behind, unless another CUE is still busy with it.
+fn leftover(path: &Path) -> Option<PathBuf> {
+    let stem = format!("{}.", path.file_stem()?.to_str()?);
+    std::fs::read_dir(path.parent()?).ok()?.flatten().map(|e| e.path()).find(|p| {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        let quiet = std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        name.starts_with(&stem) && name.ends_with(".part") && quiet.is_some_and(|q| q > Duration::from_secs(60))
+    })
+}
+
 /// Downloads a file and checks it. A connection that drops or goes silent is
 /// picked up again where it stopped.
 fn download(
-    url: &str, path: &Path, sha: &str, cancel: &AtomicBool, patience: Duration, progress: impl Fn(Download),
+    url: &str, path: &Path, sha: &str, cancel: &AtomicBool, (patience, retry): (Duration, Duration), progress: impl Fn(Download),
 ) -> Result<(), String> {
     let oops = |e: &dyn std::fmt::Display| format!("The speech model could not be downloaded: {e}");
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| oops(&e))?;
     // Named after this process, so two copies of CUE do not write to one file.
     let part = path.with_extension(format!("{}.part", std::process::id()));
-    let mut file = std::fs::File::create(&part).map_err(|e| oops(&e))?;
     let (mut hash, mut got, mut total) = (Sha256::new(), 0u64, 0u64);
+    // Go on where the last try stopped, even if that was on another day.
+    if part.is_file() || leftover(path).is_some_and(|old| std::fs::rename(old, &part).is_ok()) {
+        let mut file = std::fs::File::open(&part).map_err(|e| oops(&e))?;
+        got = std::io::copy(&mut file, &mut hash).map_err(|e| oops(&e))?;
+    }
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&part).map_err(|e| oops(&e))?;
     let (mut meter, mut shown) = (Speed::default(), Instant::now());
     let mut fetch = || {
         let mut failures = 0;
+        let mut alive = Instant::now();
         loop {
             let pieces = connect(url, got);
             let (mut heard, before) = (Instant::now(), got);
@@ -207,16 +225,36 @@ fn download(
                 }
                 heard = Instant::now();
             };
-            // Only tries that got nowhere count against it.
+            // Only tries that got nowhere count against it. Once it has begun,
+            // a connection that is lost for a while is waited for.
             failures = if got > before { 1 } else { failures + 1 };
-            if failures > 2 {
-                return Err(oops(&format!("{problem}. Check the internet connection and try again.")));
+            if got > before {
+                alive = Instant::now();
             }
-            std::thread::sleep(Duration::from_millis(500));
+            if failures > 2 && (got == 0 || alive.elapsed() > retry) {
+                let kept = if got > 0 { " What has arrived so far is kept." } else { "" };
+                return Err(oops(&format!("{problem}. Check the internet connection and try again.{kept}")));
+            }
+            if problem.contains("416") && got > 0 {
+                // What was kept is longer than the file itself.
+                got = 0;
+                hash = Sha256::new();
+                file.set_len(0).map_err(|e| oops(&e))?;
+            }
+            for _ in 0..if failures > 2 { 20 } else { 5 } {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
         }
     };
     let result = fetch();
     drop(file);
+    // Unfinished is not damaged: the rest can still come.
+    if result.is_err() && got > 0 && !cancel.load(Ordering::Relaxed) {
+        return result;
+    }
     let good = hash.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() == sha;
     let result = result.and_then(|()| match good {
         true => std::fs::rename(&part, path).map_err(|e| oops(&e)),
@@ -299,7 +337,7 @@ mod tests {
         let path = tmp.path().join("models/m.bin");
         let data: Vec<u8> = (0..2_000_000u32).map(|i| (i * 31 >> 3) as u8).collect();
         let go = |url: &str, path: &Path, sha: &str, seen: &std::cell::RefCell<Vec<Download>>| {
-            download(url, path, sha, &AtomicBool::new(false), Duration::from_millis(700), |d| seen.borrow_mut().push(d))
+            download(url, path, sha, &AtomicBool::new(false), (Duration::from_millis(700), Duration::from_secs(2)), |d| seen.borrow_mut().push(d))
         };
         let seen = Default::default();
         go(&serve(data.clone(), usize::MAX, false), &path, &sha(&data), &seen).unwrap();
@@ -325,11 +363,32 @@ mod tests {
     }
 
     #[test]
+    fn what_has_arrived_is_kept_for_the_next_try() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("m.bin");
+        let data: Vec<u8> = (0..500_000u32).map(|i| (i * 31 >> 3) as u8).collect();
+        let go = |url: &str| download(url, &path, &sha(&data), &AtomicBool::new(false), (Duration::from_millis(300), Duration::ZERO), |_| ());
+        // Half of it arrives, and then nobody answers any more.
+        let part = path.with_extension(format!("{}.part", std::process::id()));
+        std::fs::write(&part, &data[..200_000]).unwrap();
+        assert!(go("http://127.0.0.1:9/m.bin").unwrap_err().contains("is kept"));
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), 200_000);
+        // One from yesterday, by another process, is used as well.
+        let old = tmp.path().join("m.1.part");
+        std::fs::rename(&part, &old).unwrap();
+        let day = std::time::SystemTime::now() - Duration::from_secs(86_400);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(day).unwrap();
+        go(&serve(data.clone(), 300_000, false)).unwrap();
+        assert!(std::fs::read(&path).unwrap() == data);
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
     fn a_silent_download_can_be_cancelled_at_once() {
         let tmp = TempDir::new().unwrap();
         let (url, cancel) = (serve(vec![1; 1000], 500, true), AtomicBool::new(false));
         std::thread::scope(|s| {
-            let r = s.spawn(|| download(&url, &tmp.path().join("m.bin"), "", &cancel, PATIENCE, |_| ()));
+            let r = s.spawn(|| download(&url, &tmp.path().join("m.bin"), "", &cancel, (PATIENCE, RETRY), |_| ()));
             std::thread::sleep(Duration::from_millis(900));
             cancel.store(true, Ordering::Relaxed);
             let clock = Instant::now();

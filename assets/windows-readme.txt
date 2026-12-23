@@ -16,9 +16,10 @@ No transcript at all? Click "Write captions from the video". CUE listens and
 writes them. Then add everyone's name, and press 1, 2, 3 to say who said each
 line.
 
-Lines without a time? Click "without a time" at the top, then "Start tapping".
-Hold Space while each line is spoken. Backspace redoes the last line, P pauses,
-and Esc stops.
+Captions without a time? Click "without a time" at the top, then "Start
+tapping". Hold Space while each caption is spoken. Backspace redoes the last
+one, Down skips one, P pauses, and Esc stops. When people talk over each other,
+choose one person beside "Start tapping" and do them one at a time.
 
 Which export?
 MP4            plays everywhere. Best for uploading and sharing
@@ -50,24 +51,32 @@ Space          play or pause (hold it while tapping along)
 Left / Right   one frame back or forward
 Shift+Left / Right  one second back or forward
 Up / Down      previous or next caption
-1 to 9         give the selected caption to that person, go to the next
+Home / End     start or end of the video
+1 to 9         give the selected caption to that person, play the next
+N              add a caption at the playhead
 Enter          change the text of the selected caption (or double-click it),
                and again when done. Shift+Enter starts a new line
-L              repeat the selected caption until paused
+L              repeat the selected caption, or stop
 S              split the caption at the playhead
-M              join the caption with the next one
-Shift+click    choose all captions up to this one
-Ctrl+click     choose one more caption (Ctrl+A for all)
+M              join the caption with that person's next one
+Shift+click    select all captions up to this one (or Shift+Up / Down)
+Ctrl+click     select one more caption (Ctrl+A for all)
+Click a name   on the timeline: select all of that person's captions
 Ctrl+F         find and replace words
 I / O          start or end the selected caption at the playhead
-Delete         delete the selected captions
-Ctrl+Z         undo (Ctrl+Shift+Z to redo)
+Delete         delete the selected captions (or Backspace)
+Ctrl+Z         undo (Ctrl+Y to redo)
+Ctrl+O         open a video
+Ctrl+S         save now (CUE also saves by itself)
+Ctrl+E         export
 Scroll         move along the timeline (or drag the bar under it)
-Ctrl+scroll    zoom the timeline
+Ctrl+scroll    zoom the timeline (or Ctrl+plus / minus, Ctrl+0 for all of it)
 F11            fullscreen, or back to a window
 
 Your work saves by itself next to the video, in a file ending .cue.json. If
 that folder cannot be written to, CUE keeps it in its own folder instead.
+If the same video is open in two CUE windows, CUE asks which version to use and
+keeps a copy of the other.
 If CUE ever closes by itself, %LOCALAPPDATA%\CUE\crash.txt says why.
 
 Credits

@@ -121,7 +121,10 @@ pub fn free_colour(used: &[[u8; 3]]) -> Option<[u8; 3]> {
 impl Style {
     pub fn sanitize(&mut self) {
         // Opening a font on another computer would tell that computer who asked.
-        let far = |p: &PathBuf| p.to_string_lossy().starts_with(['\\', '/']) && p.to_string_lossy()[1..].starts_with(['\\', '/']);
+        let far = |p: &PathBuf| {
+            let p = p.to_string_lossy();
+            p.starts_with('\\') || p.starts_with("//") || p.starts_with("/\\") || p.starts_with("/??")
+        };
         self.font = self.font.take().filter(|p| !far(p));
         self.pos = self.pos.map(|v| v.clamp(0.0, 1.0));
         for (v, lo, hi) in [
@@ -249,9 +252,30 @@ pub fn save(doc: &Doc, path: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     // Write beside the target first, so a crash cannot leave half a project.
     let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
-    std::fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    // Two copies of CUE must not write to one file.
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, path)).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+/// A name for a copy of a project that is about to be replaced.
+pub fn backup_path(project: &Path) -> PathBuf {
+    let name = |n: u32| {
+        let mut p = project.as_os_str().to_os_string();
+        p.push(if n == 1 { ".bak".to_string() } else { format!(".bak{n}") });
+        PathBuf::from(p)
+    };
+    (1..1000).map(name).find(|p| !p.exists()).unwrap_or_else(|| name(1))
+}
+
+/// Tells whether a file was written since it was last looked at.
+pub type Stamp = (std::time::SystemTime, u64);
+
+pub fn stamp(path: &Path) -> Option<Stamp> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
 }
 
 pub fn load(path: &Path) -> Result<Doc, String> {
@@ -361,6 +385,11 @@ mod tests {
         d.style.font = Some(r"\\somewhere\x.ttf".into());
         d.sanitize();
         assert_eq!((d.captions[0].id, d.next_id(), &d.style.font), (1, 2, &None));
+        for far in [r"\??\UNC\somewhere\x.ttf", r"\\?\UNC\somewhere\x.ttf", "//somewhere/x.ttf"] {
+            d.style.font = Some(far.into());
+            d.sanitize();
+            assert_eq!(d.style.font, None, "{far}");
+        }
         assert!(d.style.size <= 1.0 && d.style.shadow_blur <= 0.5 && d.captions[0].scale <= Some(20.0));
         d.style.font = Some("/usr/share/fonts/x.ttf".into());
         d.sanitize();

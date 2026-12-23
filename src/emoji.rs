@@ -51,9 +51,10 @@ fn set() -> &'static Set {
     })
 }
 
-/// Characters that only choose between the plain and coloured form.
+/// Characters that are never seen: those that choose between the plain and
+/// coloured form, and marks that come along with text from web pages.
 pub fn hidden(c: char) -> bool {
-    c == COLOUR || c == PLAIN
+    c == COLOUR || c == PLAIN || matches!(c, '\u{200B}' | '\u{200C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{AD}')
 }
 
 /// One character, or one emoji made of several.

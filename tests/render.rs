@@ -405,3 +405,89 @@ fn preview_matches_export_installed_fonts() {
     }
     assert!(wrong.is_empty(), "{wrong:?}");
 }
+
+fn make(path: &Path, args: &[&str]) -> VideoInfo {
+    assert!(Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).arg(path).status().unwrap().success());
+    probe(path).unwrap()
+}
+
+/// Editors read the colours of the overlay as HD, so they must be stored so.
+#[test]
+fn overlay_colours_are_right_in_an_editor() {
+    let tmp = TempDir::new().unwrap();
+    let info = clip(tmp.path(), "in.mp4", 1280, 720, 0.3, "gray");
+    let mut d = doc("[00:00.00 - 00:00.30] Kai: MMMM", &info);
+    d.style = Style { shadow: false, pop: false, size: 0.4, ..d.style };
+    d.speakers[0].color = [0, 255, 0];
+    let out = render(&d, &info, Kind::Overlay, tmp.path().join("o.mov"));
+    let said = Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=color_space,color_range", "-of", "csv=p=0"]).arg(&out).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), "tv,bt709");
+    // Read as HD whatever the tags say.
+    let raw = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"]).arg(&out)
+        .args(["-frames:v", "1", "-vf", "scale=in_color_matrix=bt709:in_range=tv,format=rgba", "-f", "rawvideo", "-"])
+        .output().unwrap().stdout;
+    let solid: Vec<_> = raw.chunks(4).filter(|p| p[3] == 255).collect();
+    assert!(solid.len() > 1000);
+    let off = solid.iter().filter(|p| p[0] > 12 || p[1] < 243 || p[2] > 12).count();
+    assert!(off * 50 < solid.len(), "{off} of {} are not green, such as {:?}", solid.len(), solid[solid.len() / 2]);
+}
+
+/// A second sound track of a kind that MP4 cannot hold.
+#[test]
+fn every_sound_track_survives() {
+    let tmp = TempDir::new().unwrap();
+    let info = make(&tmp.path().join("in.mkv"), &[
+        "-f", "lavfi", "-i", "testsrc2=s=320x240:d=0.5", "-f", "lavfi", "-i", "sine=300:d=0.5", "-f", "lavfi", "-i", "sine=600:d=0.5",
+        "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-c:a:0", "aac", "-c:a:1", "wmav2",
+    ]);
+    assert_eq!(info.tracks, ["aac", "wmav2"]);
+    let d = doc("[00:00.00 - 00:00.30] Kai: hi", &info);
+    let out = probe(&render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("o.mp4"))).unwrap();
+    assert_eq!(out.tracks, ["aac", "aac"]);
+}
+
+/// Pixels that are not square are stretched to the shape the video is seen in.
+#[test]
+fn stretched_pixels_are_shown_as_they_should_be() {
+    let tmp = TempDir::new().unwrap();
+    let info = make(&tmp.path().join("in.mkv"), &["-f", "lavfi", "-i", "testsrc2=s=720x576:d=0.3", "-vf", "setsar=64/45", "-c:v", "libx264"]);
+    assert_eq!((info.width, info.height, info.stretch), (1024, 576, true));
+    let d = doc("[00:00.00 - 00:00.30] Kai: hi", &info);
+    let out = probe(&render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("o.mp4"))).unwrap();
+    assert_eq!((out.width, out.height, out.stretch), (1024, 576, false));
+    assert!(cue::media::grab(&info, 0.0).is_some());
+}
+
+/// Every caption starts on exactly the frame that shows its time.
+#[test]
+fn captions_start_on_the_right_frame() {
+    let tmp = TempDir::new().unwrap();
+    for rate in ["24000/1001", "30", "60000/1001"] {
+        let src = format!("color=black:s=320x240:r={rate}:d=1");
+        let info = make(&tmp.path().join("in.mp4"), &["-f", "lavfi", "-i", &src, "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+        let mut d = doc("[00:00.30 - 00:00.60] Kai: MMMM", &info);
+        d.style = Style { shadow: false, pop: false, size: 0.4, ..d.style };
+        for (kind, name) in [(Kind::Burned(Default::default()), "o.mp4"), (Kind::Overlay, "o.mov")] {
+            for n in [7u32, 8, 13] {
+                d.captions[0].start = Some(n as f64 / info.fps);
+                let out = render(&d, &info, kind, tmp.path().join(name));
+                let raw = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&out)
+                    .args(["-vf", "format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"]).output().unwrap().stdout;
+                let first = raw.chunks(320 * 240).position(|f| f.iter().filter(|p| **p > 150).count() > 50);
+                assert_eq!(first, Some(n as usize), "{rate} {name}");
+                std::fs::remove_file(out).unwrap();
+            }
+        }
+    }
+}
+
+/// Plain words first, then what ffmpeg said.
+#[test]
+fn a_failed_export_is_explained() {
+    let tmp = TempDir::new().unwrap();
+    let info = clip(tmp.path(), "in.mp4", 320, 240, 0.3, "gray");
+    let d = doc("[00:00.00 - 00:00.30] Kai: hi", &info);
+    let e = run(&d, &Font::bundled(), &info, Kind::Burned(Default::default()), &tmp.path().join("gone/o.mp4"), &AtomicBool::new(false), |_| {}).unwrap_err();
+    assert!(e.starts_with("The video, or the folder to save in") && e.contains("\n\n"), "{e}");
+}

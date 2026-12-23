@@ -2,6 +2,7 @@
 //! screenshots, and CUE_CLIP to use a particular landscape video.
 mod features;
 mod fixes;
+mod habits;
 
 use cue::app::{App, Dialog, Scope};
 use cue::tools::TempDir;
@@ -50,6 +51,8 @@ thread_local! {
 }
 
 fn build(foreign: bool) -> H {
+    // Given back first: a test may open a second window.
+    SHARE.set(None);
     SHARE.set(Some(COMPUTER.read().unwrap_or_else(|e| e.into_inner())));
     build_alone(foreign)
 }
@@ -457,7 +460,7 @@ fn shortcuts_are_listed() {
     h.run_steps(3);
     click(&mut h, "Shortcuts");
     assert_eq!(app(&mut h).dialog, Some(Dialog::Shortcuts));
-    h.get_by_label("Set who said it, then go on");
+    h.get_by_label("Set who said it, then play the next");
     settle(&mut h);
     shot(&mut h, "22-shortcuts");
     click(&mut h, "Close");

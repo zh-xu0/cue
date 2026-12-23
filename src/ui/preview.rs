@@ -3,6 +3,7 @@ use super::{rgb, accent};
 use crate::app::{App, Scope};
 use crate::layout::{pop_scale, Placed};
 use crate::raster::{self, Mask};
+use eframe::egui::emath::GuiRounding;
 use eframe::egui::{self, pos2, vec2, Color32, Rect, Sense, Stroke, StrokeKind, TextureHandle};
 
 #[derive(PartialEq, Eq, Hash, Clone)]
@@ -76,7 +77,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     let (vw, vh) = (info.width as f32, info.height as f32);
     let room = ui.available_rect_before_wrap();
     let k = (room.width() / vw).min(room.height() / vh).max(0.01);
-    let view = Rect::from_center_size(room.center(), vec2(vw, vh) * k);
+    // On whole pixels, or a thin black line shows beside the picture.
+    let view = Rect::from_center_size(room.center(), vec2(vw, vh) * k).round_to_pixels(ui.ctx().pixels_per_point());
     app.stage = view;
     let paint = ui.painter_at(view);
     paint.rect_filled(view, 0.0, Color32::BLACK);
@@ -128,7 +130,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         return;
     }
 
-    let resp = ui.interact(view, ui.scope_id().with("stage"), Sense::click_and_drag());
+    let resp = ui.interact(view, ui.scope_id().with("stage"), Sense::CLICK | Sense::DRAG);
     let area = |p: &Placed| {
         let (w, h) = p.back(&st).map_or((p.width, p.height()), |(w, h, _)| (w, h));
         Rect::from_center_size(to_screen(p.x, p.y), vec2(w, h) * k).expand(4.0)

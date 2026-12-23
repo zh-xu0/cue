@@ -66,7 +66,7 @@ pub fn listen(info: &VideoInfo, model: Model, language: &'static str, task: Task
             wake();
         };
         let say = |s: &str| set(Status::Working(s.into()));
-        let r = (|| {
+        let work = || {
             // Better to find out now than after a long download.
             whisper::check()?;
             if !model.ready() {
@@ -82,7 +82,9 @@ pub fn listen(info: &VideoInfo, model: Model, language: &'static str, task: Task
                     Status::Timed(doc, outcome)
                 }
             })
-        })();
+        };
+        // Whatever happens, the window must hear about it.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| Err("CUE made a mistake while listening.".into()));
         set(match r {
             _ if cancel.load(Ordering::Relaxed) => Status::Cancelled,
             Ok(s) => s,

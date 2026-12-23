@@ -2,6 +2,7 @@
 //! worked out. Preview and export both use it.
 use crate::font::Font;
 use crate::model::{Doc, Style};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
@@ -58,56 +59,93 @@ fn pieces(word: &str, max: f32, measure: &impl Fn(&str) -> f32) -> Vec<String> {
 }
 
 fn wrap(text: &str, max: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
-    // Each paragraph as pieces, and whether a space goes before each one.
-    let paras: Vec<Vec<(bool, String)>> = text
+    struct Piece {
+        /// Whether a space goes before it.
+        space: bool,
+        text: String,
+        width: f32,
+    }
+    let gap = measure(" ");
+    let paras: Vec<Vec<Piece>> = text
         .split('\n')
         .map(|p| {
             let words = p.split_whitespace().map(|w| pieces(w, max, &measure));
-            words.flat_map(|w| w.into_iter().enumerate().map(|(i, s)| (i == 0, s))).collect()
+            let piece = |(i, text): (usize, String)| Piece { space: i == 0, width: measure(&text), text };
+            words.flat_map(|w| w.into_iter().enumerate().map(piece).collect::<Vec<_>>()).collect()
         })
         .collect();
+    // The number of pieces on each line, and the width of the widest line.
     let greedy = |limit: f32| {
-        let mut lines: Vec<String> = Vec::new();
+        let (mut lines, mut widest): (Vec<Vec<usize>>, f32) = (Vec::new(), 0.0);
         for para in &paras {
-            let mut cur = String::new();
-            for (space, word) in para {
-                let gap = if cur.is_empty() || !space { "" } else { " " };
-                let next = format!("{cur}{gap}{word}");
-                if !cur.is_empty() && measure(&next) > limit {
-                    lines.push(std::mem::replace(&mut cur, word.to_string()));
+            let (mut counts, mut n, mut width) = (Vec::new(), 0, 0.0);
+            for p in para {
+                let next = width + p.width + if n > 0 && p.space { gap } else { 0.0 };
+                if n > 0 && next > limit {
+                    counts.push(n);
+                    widest = widest.max(width);
+                    (n, width) = (1, p.width);
                 } else {
-                    cur = next;
+                    (n, width) = (n + 1, next);
                 }
             }
-            if !cur.is_empty() {
-                lines.push(cur);
+            if n > 0 {
+                counts.push(n);
+                widest = widest.max(width);
+            }
+            lines.push(counts);
+        }
+        (lines, widest)
+    };
+    let count = |l: &(Vec<Vec<usize>>, f32)| l.0.iter().map(Vec::len).sum::<usize>();
+    let mut best = greedy(max);
+    if count(&best) > 1 {
+        // Even out the lines: the narrowest limit that needs no extra line.
+        let (mut lo, mut hi) = (max * 0.3, max);
+        for _ in 0..10 {
+            let mid = (lo + hi) / 2.0;
+            let l = greedy(mid);
+            if count(&l) <= count(&best) && l.1 <= max {
+                (hi, best) = (mid, l);
+            } else {
+                lo = mid;
             }
         }
-        lines
-    };
-    let lines = greedy(max);
-    if lines.len() < 2 {
-        return lines;
     }
-    // Even out the lines: the narrowest limit that needs no extra line.
-    let (mut lo, mut hi) = (max * 0.3, max);
-    for _ in 0..10 {
-        let mid = (lo + hi) / 2.0;
-        let l = greedy(mid);
-        if l.len() <= lines.len() && l.iter().all(|x| measure(x) <= max) {
-            hi = mid;
-        } else {
-            lo = mid;
+    let mut out = Vec::new();
+    for (para, counts) in paras.iter().zip(&best.0) {
+        let mut rest = para.iter();
+        for &n in counts {
+            let mut line = String::new();
+            for p in rest.by_ref().take(n) {
+                if p.space && !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(&p.text);
+            }
+            out.push(line);
         }
     }
-    greedy(hi)
+    out
 }
+
+/// Lines worked out before, by text, size and room. For one font only.
+#[derive(Default)]
+pub struct Wraps(HashMap<(String, u32, u32), (Vec<String>, f32)>);
 
 /// Lays out every timed caption. Order follows start time.
 pub fn place(doc: &Doc, font: &Font, w: u32, h: u32) -> Vec<Placed> {
+    place_with(doc, font, w, h, &mut Wraps::default())
+}
+
+pub fn place_with(doc: &Doc, font: &Font, w: u32, h: u32, wraps: &mut Wraps) -> Vec<Placed> {
     let (wf, hf) = (w as f32, h as f32);
     let face = font.face();
     let st = &doc.style;
+    // Dragging a slider makes new sizes all the time.
+    if wraps.0.len() > 1000 + 4 * doc.captions.len() {
+        wraps.0.clear();
+    }
     let mut order: Vec<usize> =
         (0..doc.captions.len()).filter(|&i| doc.captions[i].span().is_some()).collect();
     order.sort_by(|&a, &b| {
@@ -121,15 +159,36 @@ pub fn place(doc: &Doc, font: &Font, w: u32, h: u32) -> Vec<Placed> {
         let c = &doc.captions[i];
         let sp = &doc.speakers[c.speaker];
         let (start, end) = c.span().unwrap();
-        let fs = (st.size * wf.min(hf) * c.scale.or(sp.scale).unwrap_or(1.0)).max(4.0);
-        let lines = wrap(&c.text, st.max_width * wf, |s| font.width(&face, s, fs));
-        if lines.is_empty() {
+        let [px, py] = c.pos.or(sp.pos).unwrap_or(st.pos);
+        let mut set = |fs: f32| -> Option<Placed> {
+            // Beside an edge there is less room, but some must be left.
+            let room = 2.0 * px.min(1.0 - px) * wf - 2.0 * side * fs;
+            let max = (st.max_width * wf).min(room.max(0.3 * wf));
+            let key = (c.text.clone(), fs.to_bits(), max.to_bits());
+            let (lines, width) = wraps.0.entry(key).or_insert_with(|| {
+                let lines = wrap(&c.text, max, |s| font.width(&face, s, fs));
+                let width = lines.iter().map(|l| font.width(&face, l, fs)).fold(0.0, f32::max);
+                (lines, width)
+            }).clone();
+            if lines.is_empty() {
+                return None;
+            }
+            let half = (width / 2.0 + side * fs).min(wf / 2.0);
+            Some(Placed { index: i, lines, x: (px * wf).clamp(half, wf - half), y: py * hf, fs, width, color: sp.color, start, end })
+        };
+        let size = (st.size * wf.min(hf) * c.scale.or(sp.scale).unwrap_or(1.0)).max(4.0);
+        let Some(mut p) = set(size) else { continue };
+        if c.pos.is_some() {
+            out.push(p);
             continue;
         }
-        let width = lines.iter().map(|l| font.width(&face, l, fs)).fold(0.0, f32::max);
-        let [px, py] = c.pos.or(sp.pos).unwrap_or(st.pos);
-        let mut p = Placed { index: i, lines, x: px * wf, y: py * hf, fs, width, color: sp.color, start, end };
-        if c.pos.is_none() {
+        auto.retain(|&k| out[k].end > start + 0.001);
+        // When many people talk at once, the last ones get smaller to fit.
+        for part in [1.0, 0.85, 0.7, 0.55, 0.45] {
+            let fs = size * part;
+            if part < 1.0 {
+                p = set(fs).unwrap();
+            }
             // The anchor is the bottom line, so wrapped text grows upwards, but
             // not out of the frame.
             let first = p.y - fs / 2.0;
@@ -137,7 +196,6 @@ pub fn place(doc: &Doc, font: &Font, w: u32, h: u32) -> Vec<Placed> {
             let mut busy: Vec<&Placed> = auto
                 .iter()
                 .map(|&k| &out[k])
-                .filter(|o| o.end > start + 0.001 && o.start < end)
                 .filter(|o| (o.x - p.x).abs() < (o.width + p.width) / 2.0 + side * (o.fs + fs))
                 .collect();
             // Moves past the others, up or down.
@@ -157,15 +215,26 @@ pub fn place(doc: &Doc, font: &Font, w: u32, h: u32) -> Vec<Placed> {
             };
             // Towards the middle of the frame, where there is room.
             let up = py >= 0.5;
-            let inside = |y: f32| y - p.height() / 2.0 >= 0.0 && y + p.height() / 2.0 <= hf;
+            let half = p.height() / 2.0;
+            let inside = |y: f32| y - half >= 0.0 && y + half <= hf;
             let (usual, other) = (stack(up), stack(!up));
+            let alone = busy.is_empty();
             p.y = if inside(usual) || !inside(other) { usual } else { other };
-            auto.push(out.len());
+            if alone || inside(p.y) {
+                break;
+            }
+            // Even the smallest does not fit: better on top of another than cut off.
+            p.y = p.y.clamp(half.min(hf / 2.0), (hf - half).max(hf / 2.0));
         }
+        auto.push(out.len());
         out.push(p);
     }
     out
 }
+
+/// How large a caption is when it begins to pop in. From nothing at all, its
+/// first frame would be empty.
+pub const POP_FROM: f32 = 0.3;
 
 /// Pop-in scale `t` seconds after a caption appears.
 pub fn pop_scale(st: &Style, t: f64) -> f32 {
@@ -177,7 +246,7 @@ pub fn pop_scale(st: &Style, t: f64) -> f32 {
     if ms < 0.0 {
         0.0
     } else if ms < g {
-        st.overshoot * ms / g
+        POP_FROM + (st.overshoot - POP_FROM) * ms / g
     } else if ms < g + s {
         st.overshoot + (1.0 - st.overshoot) * (ms - g) / s
     } else {
@@ -246,6 +315,61 @@ mod tests {
     }
 
     #[test]
+    fn captions_beside_an_edge_stay_in_the_frame() {
+        let long = "this is quite a long caption which has to wrap around";
+        let mut d = doc(&[("A", long, 0.0, 1.0), ("B", "short one", 0.0, 1.0), ("C", long, 0.0, 1.0)]);
+        for (w, h) in [(1920u32, 1080u32), (1080, 1920)] {
+            for x in [0.0, 0.05, 0.15, 0.3, 0.5, 0.85, 1.0] {
+                for back in [false, true] {
+                    d.style.back = back;
+                    d.speakers.iter_mut().for_each(|s| s.pos = Some([x, 0.6]));
+                    d.captions[2].pos = Some([x, 0.3]);
+                    for p in place(&d, &Font::bundled(), w, h) {
+                        let half = p.back(&d.style).map_or(p.width, |b| b.0) / 2.0;
+                        assert!(p.x - half >= -0.5 && p.x + half <= w as f32 + 0.5, "{x} {p:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn many_people_at_once_all_fit() {
+        let text = "one two three four five six seven eight nine ten eleven twelve thirteen";
+        let who = ["A", "B", "C", "D", "E", "F"];
+        for n in 2..=6 {
+            let lines: Vec<_> = who[..n].iter().enumerate().map(|(i, w)| (*w, text, i as f64 * 0.1, 5.0)).collect();
+            for y in [0.865, 0.1] {
+                let mut d = doc(&lines);
+                d.style.pos[1] = y;
+                let p = place(&d, &Font::bundled(), 1280, 720);
+                assert!(p.iter().all(|p| p.y - p.height() / 2.0 >= -0.5 && p.y + p.height() / 2.0 <= 720.5), "{n} at {y}: {p:?}");
+                if n <= 4 {
+                    for (i, a) in p.iter().enumerate() {
+                        assert!(p[i + 1..].iter().all(|b| (a.y - b.y).abs() >= (a.height() + b.height()) / 2.0 - 0.1), "{n} at {y} cover each other");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_project_is_laid_out_quickly() {
+        let text = "this is quite a long caption which has to wrap around";
+        let lines: Vec<(&str, String, f64, f64)> = (0..3000).map(|i| ("A", format!("{text} {i}"), i as f64, i as f64 + 1.5)).collect();
+        let lines: Vec<_> = lines.iter().map(|l| (l.0, l.1.as_str(), l.2, l.3)).collect();
+        let (mut d, font, mut wraps) = (doc(&lines), Font::bundled(), Wraps::default());
+        let first = place_with(&d, &font, 1080, 1920, &mut wraps);
+        d.captions[5].start = Some(5.2);
+        let clock = std::time::Instant::now();
+        let second = place_with(&d, &font, 1080, 1920, &mut wraps);
+        println!("one more time: {:?}", clock.elapsed());
+        assert!(clock.elapsed().as_millis() < 150);
+        assert_eq!((first.len(), &first[9]), (second.len(), &second[9]));
+        assert_eq!(place(&d, &font, 1080, 1920), second);
+    }
+
+    #[test]
     fn boxes_of_stacked_captions_never_overlap() {
         let mut d = doc(&[("A", "30K", 0.0, 3.0), ("B", "two\nlines", 1.0, 5.0), ("C", "me", 2.0, 2.5)]);
         d.speakers[1].scale = Some(1.5);
@@ -293,7 +417,7 @@ mod tests {
     #[test]
     fn pop_curve() {
         let s = Style::default();
-        assert_eq!(pop_scale(&s, 0.0), 0.0);
+        assert_eq!((pop_scale(&s, -0.1), pop_scale(&s, 0.0)), (0.0, POP_FROM));
         assert!((pop_scale(&s, 0.067) - 1.2).abs() < 0.01);
         assert_eq!(pop_scale(&s, 0.2), 1.0);
     }
