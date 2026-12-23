@@ -25,6 +25,7 @@ Older versions and what changed are on the [releases page](https://github.com/zh
 - Moves, deletes or hands over several captions at once.
 - Lets you drag captions on the video and on a timeline, for one caption, one person or everyone.
 - Exports a finished MP4, or a transparent ProRes 4444 `.mov` to lay over an edit in DaVinci Resolve.
+- Draws colour emoji, the same in the preview and the export. In a caption, press Windows + . to pick one.
 - Has a dark and a light theme.
 - Saves as you go, next to the video, in a file ending `.cue.json`.
 
@@ -105,7 +106,7 @@ This covers the app, not the videos you make with it.
 
 - **Theme:** [Catppuccin](https://github.com/catppuccin/catppuccin) Macchiato (dark) and Latte (light), by Catppuccin (MIT)
 - **Speech recognition:** [Whisper](https://github.com/openai/whisper) by OpenAI (MIT), run by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) by the ggml authors (MIT)
-- **Fonts:** [Anton](https://github.com/googlefonts/AntonFont) and [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) (both SIL OFL 1.1), Ubuntu Light (Ubuntu Font Licence 1.0), [Hack](https://github.com/source-foundry/Hack) (MIT and Bitstream Vera) and [emoji-icon-font](https://github.com/jslegers/emoji-icon-font) (MIT). Impact is used if it is on your computer and is not included.
+- **Fonts:** [Anton](https://github.com/googlefonts/AntonFont) and [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) (both SIL OFL 1.1), Ubuntu Light (Ubuntu Font Licence 1.0), [Hack](https://github.com/source-foundry/Hack) (MIT and Bitstream Vera) and [emoji-icon-font](https://github.com/jslegers/emoji-icon-font) (MIT). Emoji are [Twemoji](https://github.com/jdecked/twemoji) by Twitter, Inc and other contributors ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), converted into a font with `emoji-font.sh`. Impact is used if it is on your computer and is not included.
 - **Video:** [FFmpeg](https://ffmpeg.org) (GPL in the Windows zip), with libass and x264
 - **Interface:** [egui](https://github.com/emilk/egui) (MIT or Apache 2.0)
 

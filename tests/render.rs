@@ -265,3 +265,46 @@ fn the_sound_is_drawn_where_it_is() {
     assert!(s[0] > 0.5 && s[7] > 0.5 && s[3] < 0.02 && s[4] < 0.02, "{s:?}");
     assert_eq!(wave.shape(90.0, 91.0, 2), [0.0, 0.0], "past the end is silence");
 }
+
+/// Emoji have the same place, size and colours in the preview and the export.
+#[test]
+fn preview_matches_export_emoji() {
+    let tmp = TempDir::new().unwrap();
+    for (font, outline) in [(Font::resolve(None).0, false), (Font::bundled(), true)] {
+        let (w, h) = (1280, 720);
+        let info = clip(tmp.path(), "emoji.mp4", w, h, 1.0, "gray");
+        let mut d = doc("[00:00.10 - 00:00.90] Kai: no 😂 way 👨‍👩‍👧 bro 🇹🇭❤️ this is so good 1️⃣👍🏽", &info);
+        d.style.shadow = false;
+        d.style.outline = outline;
+        let p = place(&d, &font, w, h).remove(0);
+        let kind = if outline { Kind::Overlay } else { Kind::Burned { nvenc: false } };
+        let out = tmp.path().join(format!("out.{}", kind.extension()));
+        run(&d, &font, &info, kind, &out, &AtomicBool::new(false), |_| {}).unwrap();
+        let px = frame(&out, 0.6, w, h);
+
+        let text = raster::text(&font, &p.lines, p.fs, 20.0);
+        let spots = font.emoji(&p.lines, p.fs);
+        assert_eq!(spots.len(), 6);
+        let mine = raster::emoji(&spots, text.w, text.h).unwrap();
+        // Blocks of 4 by 4 pixels, so video compression and soft edges do not matter.
+        let (ox, oy) = ((p.x - text.w as f32 / 2.0).round() as usize, (p.y - text.h as f32 / 2.0).round() as usize);
+        let (mut seen, mut far) = (0, 0);
+        for by in 0..text.h / 4 {
+            for bx in 0..text.w / 4 {
+                let cells = || (0..16).map(move |i| (bx * 4 + i % 4, by * 4 + i / 4));
+                if !cells().all(|(x, y)| mine[y * text.w + x][3] == 255) {
+                    continue;
+                }
+                let mean = |of: &dyn Fn(usize, usize) -> u8| cells().map(|(x, y)| of(x, y) as f32).sum::<f32>() / 16.0;
+                let apart = (0..3).map(|c| {
+                    let a = mean(&|x, y| mine[y * text.w + x][c]);
+                    let b = mean(&|x, y| px[((y + oy) * w as usize + x + ox) * 4 + c]);
+                    (a - b).abs()
+                });
+                seen += 1;
+                far += (apart.fold(0.0, f32::max) > 40.0) as usize;
+            }
+        }
+        assert!(seen > 300 && far * 20 < seen, "{far} of {seen} blocks differ ({})", font.family);
+    }
+}

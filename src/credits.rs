@@ -25,6 +25,7 @@ pub const CREDITS: &[(&str, &[Credit])] = &[
     ("Fonts", &[
         c("Anton", "The Anton Project Authors", "the CUE title, and captions when Impact is missing", "SIL Open Font License 1.1", "https://github.com/googlefonts/AntonFont"),
         c("Noto Sans", "The Noto Project Authors", "the text of the interface", "SIL Open Font License 1.1", "https://github.com/notofonts/latin-greek-cyrillic"),
+        c("Twemoji", "Twitter, Inc and other contributors", "the emoji in captions, converted into a font", "CC BY 4.0", "https://github.com/jdecked/twemoji"),
         c("Ubuntu Light", "Canonical Ltd.", "characters missing from Noto Sans", "Ubuntu Font Licence 1.0", "https://design.ubuntu.com/font"),
         c("Hack", "Source Foundry Authors, with Bitstream Vera by Bitstream Inc.", "a spare font that comes with egui", "MIT and Bitstream Vera License", "https://github.com/source-foundry/Hack"),
         c("emoji-icon-font", "John Slegers", "a few symbols that come with egui", "MIT", "https://github.com/jslegers/emoji-icon-font"),
@@ -69,7 +70,7 @@ mod tests {
     #[test]
     fn licence_file_covers_the_named_parts() {
         for s in ["Copyright (c) 2021 Catppuccin", "Copyright (c) 2022 OpenAI", "The ggml authors", "The Anton Project Authors",
-            "UBUNTU FONT LICENCE", "Source Foundry Authors", "John Slegers", "egui 0.38", "cpal 0.18"] {
+            "UBUNTU FONT LICENCE", "Source Foundry Authors", "John Slegers", "Twitter, Inc", "egui 0.38", "cpal 0.18"] {
             assert!(LICENCES.contains(s), "missing: {s}");
         }
     }

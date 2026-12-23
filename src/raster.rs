@@ -1,5 +1,6 @@
 //! Draws caption text to alpha masks for the preview.
-use crate::font::Font;
+use crate::emoji::{self, Seg};
+use crate::font::{Font, Spot};
 use ab_glyph_rasterizer::{point, Point, Rasterizer};
 use ttf_parser::OutlineBuilder;
 
@@ -64,17 +65,19 @@ pub fn text(font: &Font, lines: &[String], fs: f32, pad: f32) -> Mask {
     for (i, line) in lines.iter().enumerate() {
         let mut x = (w as f32 - widths[i]) / 2.0;
         let y = top + fs * i as f32 + font.ascent * k;
-        for c in line.chars() {
-            let g = face.glyph_index(c).unwrap_or_default();
-            let adv = face.glyph_hor_advance(g).unwrap_or(0) as f32 * k;
+        for u in emoji::units(line) {
+            let adv = font.advance(&face, &u, fs);
+            // Emoji have their own colours: see `emoji`.
+            let c = u.text.chars().next().filter(|_| u.emoji.is_none());
+            let g = c.map(|c| face.glyph_index(c).unwrap_or_default());
             // The rasterizer needs outlines to stay inside its bounds.
-            let fits = face.glyph_bounding_box(g).is_some_and(|b| {
+            let fits = g.and_then(|g| face.glyph_bounding_box(g)).is_some_and(|b| {
                 x + b.x_min as f32 * k >= 0.0
                     && x + (b.x_max as f32) * k < w as f32
                     && y - b.y_max as f32 * k >= 0.0
                     && y - (b.y_min as f32) * k < h as f32
             });
-            if fits {
+            if let (Some(g), true) = (g, fits) {
                 let zero = point(0.0, 0.0);
                 face.outline_glyph(g, &mut Pen { r: &mut r, x, y, k, at: zero, first: zero });
             }
@@ -84,6 +87,62 @@ pub fn text(font: &Font, lines: &[String], fs: f32, pad: f32) -> Mask {
     let mut a = vec![0u8; w * h];
     r.for_each_pixel(|i, v| a[i] = (v.min(1.0) * 255.0 + 0.5) as u8);
     Mask { w, h, a }
+}
+
+/// The emoji of a caption in colour (premultiplied), on a canvas the size of
+/// its mask, or none if it has none.
+pub fn emoji(spots: &[Spot], w: usize, h: usize) -> Option<Vec<[u8; 4]>> {
+    if spots.is_empty() {
+        return None;
+    }
+    let mut out = vec![[0u8; 4]; w * h];
+    for s in spots {
+        // A small canvas of its own, as an emoji has many layers. A few reach
+        // slightly outside their square.
+        let edge = 2.0 + s.size * 0.03;
+        let n = (s.size + 2.0 * edge).ceil() as usize + 1;
+        let (left, top) = (w as f32 / 2.0 + s.x - edge, h as f32 / 2.0 + s.y - edge);
+        let (l0, t0) = (left.floor(), top.floor());
+        let at = |p: [f32; 2]| {
+            let v = |v: f32, off: f32| (v * s.size + edge + off).clamp(0.0, n as f32 - 0.01);
+            point(v(p[0], left - l0), v(p[1], top - t0))
+        };
+        for shape in emoji::shapes(s.glyph) {
+            let mut r = Rasterizer::new(n, n);
+            let (mut from, mut first) = (point(0.0, 0.0), point(0.0, 0.0));
+            for seg in &shape.segs {
+                match *seg {
+                    Seg::Move(p) => {
+                        r.draw_line(from, first);
+                        first = at(p);
+                        from = first;
+                    }
+                    Seg::Line(p) => {
+                        r.draw_line(from, at(p));
+                        from = at(p);
+                    }
+                    Seg::Curve(a, b, p) => {
+                        r.draw_cubic(from, at(a), at(b), at(p));
+                        from = at(p);
+                    }
+                }
+            }
+            r.draw_line(from, first);
+            let [cr, cg, cb, ca] = shape.color;
+            r.for_each_pixel(|i, v| {
+                let (x, y) = (l0 as isize + (i % n) as isize, t0 as isize + (i / n) as isize);
+                let a = v.min(1.0) * ca as f32 / 255.0;
+                if a <= 0.0 || x < 0 || y < 0 || x >= w as isize || y >= h as isize {
+                    return;
+                }
+                let px = &mut out[y as usize * w + x as usize];
+                for (o, c) in px.iter_mut().zip([cr, cg, cb, 255]) {
+                    *o = (c as f32 * a + *o as f32 * (1.0 - a) + 0.5) as u8;
+                }
+            });
+        }
+    }
+    Some(out)
 }
 
 /// Thickens the letters by `r` pixels on every side, with round corners.

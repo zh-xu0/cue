@@ -160,7 +160,9 @@ pub fn rgb(c: [u8; 3]) -> Color32 {
 pub fn fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     // Kept as spares, for symbols that Noto Sans does not have.
-    let spare = fonts.families[&FontFamily::Proportional].clone();
+    let mut spare = fonts.families[&FontFamily::Proportional].clone();
+    spare.insert(0, "emoji".into());
+    fonts.font_data.insert("emoji".into(), egui::FontData::from_static(crate::emoji::DATA).into());
     let title = FontFamily::Name("title".into());
     for (name, data, family) in [
         ("noto", &include_bytes!("../../assets/NotoSans-Medium.ttf")[..], FontFamily::Proportional),

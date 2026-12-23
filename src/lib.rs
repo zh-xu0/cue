@@ -2,6 +2,7 @@
 pub mod app;
 pub mod ass;
 pub mod credits;
+pub mod emoji;
 pub mod export;
 pub mod font;
 pub mod layout;

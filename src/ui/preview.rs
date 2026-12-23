@@ -18,6 +18,7 @@ pub struct Masks {
     text: TextureHandle,
     outline: Option<TextureHandle>,
     shadow: TextureHandle,
+    emoji: Option<TextureHandle>,
     size: egui::Vec2,
     used: u64,
 }
@@ -47,13 +48,22 @@ fn masks<'a>(app: &'a mut App, p: &Placed, px: f32) -> &'a Masks {
     let (ctx, font) = (&app.ctx, &app.font);
     let m = app.masks.entry(key).or_insert_with(|| {
         let text = raster::text(font, &p.lines, fs, sigma * 3.0 + border + 2.0);
-        let thick = (border > 0.0).then(|| raster::grow(&text, border));
-        let shadow = raster::blur(thick.as_ref().unwrap_or(&text), sigma);
+        let mut all = Mask { w: text.w, h: text.h, a: text.a.clone() };
+        let emoji = raster::emoji(&font.emoji(&p.lines, fs), text.w, text.h).map(|colours| {
+            for (a, c) in all.a.iter_mut().zip(&colours) {
+                *a = (*a).max(c[3]);
+            }
+            let pixels = colours.iter().map(|&[r, g, b, a]| Color32::from_rgba_premultiplied(r, g, b, a)).collect();
+            ctx.load_texture("emoji", egui::ColorImage::new([text.w, text.h], pixels), egui::TextureOptions::LINEAR)
+        });
+        let thick = (border > 0.0).then(|| raster::grow(&all, border));
+        let shadow = raster::blur(thick.as_ref().unwrap_or(&all), sigma);
         Masks {
             size: vec2(text.w as f32, text.h as f32),
             text: upload(ctx, &text),
             outline: thick.map(|t| upload(ctx, &t)),
             shadow: upload(ctx, &shadow),
+            emoji,
             used: now,
         }
     });
@@ -109,6 +119,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
                 paint.image(o.id(), r, whole, rgb(st.outline_color));
             }
             paint.image(tex.id(), r, whole, tint);
+            if let (false, Some(e)) = (shadow, &m.emoji) {
+                paint.image(e.id(), r, whole, Color32::WHITE);
+            }
         }
     }
     if !enabled || app.tap.is_some() {

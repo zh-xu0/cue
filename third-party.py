@@ -47,6 +47,7 @@ for p in sorted(pkgs.values(), key=lambda p: (p["name"], p["version"])):
 
 for name, who in (("Catppuccin-MIT", "Catppuccin (theme colours)"), ("Whisper-OpenAI-MIT", "Whisper (speech models)"),
                   ("whisper.cpp-MIT", "whisper.cpp"), ("mingw-w64-runtime", "mingw-w64 runtime (Windows only)"), ("Anton-OFL", "Anton (font)"), ("Noto-OFL", "Noto Sans (font)"),
+                  ("Twemoji-CC-BY-4.0", "Twemoji (emoji in captions)"),
                   ("egui-MIT", "egui, eframe and the other egui libraries"), ("BSL-1.0", "clipboard-win")):
     add((root / "licences" / f"{name}.txt").read_text("utf-8"), who)
 

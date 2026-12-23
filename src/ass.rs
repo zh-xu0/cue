@@ -1,5 +1,6 @@
 //! Writes the captions as an ASS script for libass (inside ffmpeg) to render.
-use crate::font::Font;
+use crate::emoji::{self, Seg, Shape};
+use crate::font::{Font, Spot};
 use crate::layout::{place, Placed};
 use crate::model::{Doc, Style};
 use std::fmt::Write;
@@ -17,6 +18,7 @@ fn escape(s: &str) -> String {
             '}' => out.push_str("\\}"),
             // A word joiner stops "\N" and friends being read as commands.
             '\\' => out.push_str("\\\u{2060}"),
+            c if emoji::hidden(c) => {}
             c if c.is_control() => out.push(' '),
             c => out.push(c),
         }
@@ -56,12 +58,47 @@ fn alpha(opacity: f32) -> u8 {
     ((1.0 - opacity.clamp(0.0, 1.0)) * 255.0).round() as u8
 }
 
-fn event(out: &mut String, p: &Placed, st: &Style) {
+/// A line of text with a gap, exactly as wide as an emoji, for each emoji.
+fn line(font: &Font, text: &str, fs: f32) -> String {
+    let face = font.face();
+    let space = font.width(&face, " ", fs);
+    let mut out = String::new();
+    for u in emoji::units(text) {
+        match u.emoji {
+            None => out.push_str(&escape(u.text)),
+            Some(_) => {
+                let _ = write!(out, "{{\\fsp{:.3}}}\u{A0}{{\\fsp0}}", font.advance(&face, &u, fs) - space);
+            }
+        }
+    }
+    out
+}
+
+/// Emoji shapes as ASS drawing commands around the caption's centre.
+fn drawing<'a>(spot: &Spot, shapes: impl IntoIterator<Item = &'a Shape>) -> String {
+    let n = |[x, y]: [f32; 2]| {
+        let v = |v: f32, from: f32| ((from + v * spot.size) * 8.0).round() as i32;
+        format!("{} {}", v(x, spot.x), v(y, spot.y))
+    };
+    let mut out = String::new();
+    for seg in shapes.into_iter().flat_map(|s| &s.segs) {
+        let _ = match *seg {
+            Seg::Move(p) => write!(out, "m {} ", n(p)),
+            Seg::Line(p) => write!(out, "l {} ", n(p)),
+            Seg::Curve(a, b, p) => write!(out, "b {} {} {} ", n(a), n(b), n(p)),
+        };
+    }
+    out
+}
+
+fn event(out: &mut String, p: &Placed, font: &Font, st: &Style) {
     let (a, b) = (time(p.start), time(p.end));
     if a == b {
         return;
     }
-    let text = p.lines.iter().map(|l| escape(l)).collect::<Vec<_>>().join("\\N");
+    let text = p.lines.iter().map(|l| line(font, l, p.fs)).collect::<Vec<_>>().join("\\N");
+    let emoji: Vec<(Spot, Vec<Shape>)> =
+        font.emoji(&p.lines, p.fs).into_iter().map(|s| { let shapes = emoji::shapes(s.glyph); (s, shapes) }).collect();
     let pop = pop_tags(st);
     if let Some((w, h, r)) = p.back(st) {
         let [r8, g, b8] = st.back_color;
@@ -84,6 +121,13 @@ fn event(out: &mut String, p: &Placed, st: &Style) {
             "Dialogue: 1,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}\\blur{blur:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&{pop}}}{text}",
             p.x + off, p.y + off, p.fs, border([0; 3])
         );
+        for (spot, shapes) in &emoji {
+            let _ = writeln!(
+                out,
+                "Dialogue: 1,{a},{b},D,,0,0,0,,{{\\an7\\pos({:.2},{:.2})\\blur{blur:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&{pop}\\p4}}{}",
+                p.x + off, p.y + off, border([0; 3]), drawing(spot, shapes)
+            );
+        }
     }
     let [r, g, bl] = p.color;
     let _ = writeln!(
@@ -91,6 +135,17 @@ fn event(out: &mut String, p: &Placed, st: &Style) {
         "Dialogue: 2,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}{}\\1c&H{bl:02X}{g:02X}{r:02X}&{pop}}}{text}",
         p.x, p.y, p.fs, border(st.outline_color)
     );
+    for (spot, shapes) in &emoji {
+        let at = format!("Dialogue: 2,{a},{b},D,,0,0,0,,{{\\an7\\pos({:.2},{:.2})", p.x, p.y);
+        if st.outline {
+            let [r, g, b] = st.outline_color;
+            let _ = writeln!(out, "{at}{}\\1c&H{b:02X}{g:02X}{r:02X}&{pop}\\p4}}{}", border(st.outline_color), drawing(spot, shapes));
+        }
+        for shape in shapes {
+            let [r, g, b, a] = shape.color;
+            let _ = writeln!(out, "{at}\\1c&H{b:02X}{g:02X}{r:02X}&\\1a&H{:02X}&{pop}\\p4}}{}", 255 - a, drawing(spot, [shape]));
+        }
+    }
 }
 
 pub fn script(doc: &Doc, font: &Font, w: u32, h: u32) -> String {
@@ -105,7 +160,7 @@ pub fn script(doc: &Doc, font: &Font, w: u32, h: u32) -> String {
         font.family, -(font.bold as i32), -(font.italic as i32)
     );
     for p in place(doc, font, w, h) {
-        event(&mut out, &p, &doc.style);
+        event(&mut out, &p, font, &doc.style);
     }
     out
 }

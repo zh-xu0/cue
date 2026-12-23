@@ -29,6 +29,9 @@ Auto-time and writing captions download a speech model (488 MB) the first time. 
 works offline. Your videos never leave your computer.
 CUE needs Windows 10 or 11, 64-bit. Nothing else has to be installed.
 
+Emoji
+While typing in a caption, press the Windows key and the full stop to pick one.
+
 Shortcuts (also in the app: click the keyboard icon or press F1)
 Space          play or pause (hold it while tapping along)
 Left / Right   one frame back or forward
@@ -57,5 +60,6 @@ Credits
 CUE is made by Zachary Xu. It is free software under the GNU GPL, version 3 or
 later, with no warranty. The code is at https://github.com/zh-xu0/cue
 Its colours are Catppuccin Macchiato and Latte,
-and Auto-time uses Whisper by OpenAI through whisper.cpp. Credits in the app's menu and
+and Auto-time uses Whisper by OpenAI through whisper.cpp. The emoji are
+Twemoji by Twitter, Inc and other contributors (CC BY 4.0). Credits in the app's menu and
 the "licences" folder list everyone whose work is included.

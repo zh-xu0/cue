@@ -21,6 +21,7 @@ CUE is made by Zachary Xu and is under the [GNU GPL, version 3 or later](LICENSE
 |---|---|---|---|
 | [Anton](https://github.com/googlefonts/AntonFont) | The Anton Project Authors | the CUE title, and captions when Impact is missing | SIL Open Font License 1.1 |
 | [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) | The Noto Project Authors | the text of the interface | SIL Open Font License 1.1 |
+| [Twemoji](https://github.com/jdecked/twemoji) | Twitter, Inc and other contributors | the emoji in captions, converted into a font | CC BY 4.0 |
 | [Ubuntu Light](https://design.ubuntu.com/font) | Canonical Ltd. | characters missing from Noto Sans | Ubuntu Font Licence 1.0 |
 | [Hack](https://github.com/source-foundry/Hack) | Source Foundry Authors, with Bitstream Vera by Bitstream Inc. | a spare font that comes with egui | MIT and Bitstream Vera License |
 | [emoji-icon-font](https://github.com/jslegers/emoji-icon-font) | John Slegers | a few symbols that come with egui | MIT |

@@ -45,12 +45,13 @@ fn pieces(word: &str, max: f32, measure: &impl Fn(&str) -> f32) -> Vec<String> {
         return vec![word.to_string()];
     }
     let mut out = vec![String::new()];
-    for c in word.chars() {
+    for u in crate::emoji::units(word) {
         let cur = out.last_mut().unwrap();
-        cur.push(c);
-        if cur.chars().count() > 1 && measure(cur) > max {
-            cur.pop();
-            out.push(c.to_string());
+        let before = cur.len();
+        cur.push_str(u.text);
+        if before > 0 && measure(cur) > max {
+            cur.truncate(before);
+            out.push(u.text.to_string());
         }
     }
     out

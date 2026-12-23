@@ -210,3 +210,19 @@ fn the_phone_guide_shows_only_on_vertical_video() {
     h.drop_at(at + vec2(30.0, 60.0));
     h.run_steps(3);
 }
+
+/// Emoji show in colour in the video, the list and the box for typing.
+#[test]
+fn emoji_can_be_typed() {
+    let (mut h, _d, _v) = ready(3, "[00:00.00 - 00:02.00] Kai: no way 😂🍉 👨‍👩‍👧 bro 🇹🇭\n[00:01.00 - 00:02.00] Zach: yo 🫨\n");
+    let id = app(&mut h).doc.captions[1].id;
+    app(&mut h).edit(id);
+    h.run_steps(3);
+    h.event(egui::Event::Text("🩷👍🏽".into()));
+    h.run_steps(3);
+    assert!(app(&mut h).doc.captions[1].text.contains("🩷👍🏽"));
+    assert!(h.query_by_label_contains("missing some of these").is_none(), "no warning about emoji");
+    app(&mut h).seek(1.5);
+    settle(&mut h);
+    shot(&mut h, "emoji");
+}
