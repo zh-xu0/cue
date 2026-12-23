@@ -351,6 +351,19 @@ pub fn draw(app: &mut App, root: &mut egui::Ui) {
     dialogs::show(app, root);
 }
 
+/// The icon and the name side by side, as tall as each other.
+fn big_title(ui: &mut egui::Ui) {
+    let font = FontId::new(96.0, FontFamily::Name("title".into()));
+    let name = ui.painter().layout_no_wrap("CUE".into(), font, accent());
+    let ink = name.mesh_bounds;
+    let (icon, gap) = (ink.height(), ink.height() * 0.2);
+    let (r, resp) = ui.allocate_exact_size(vec2(icon + gap + ink.width(), name.size().y), Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "CUE"));
+    let top = r.min + vec2(0.0, ink.top());
+    icons::logo(ui.painter(), Rect::from_min_size(top, vec2(icon, icon)));
+    ui.painter().galley(top + vec2(icon + gap, 0.0) - ink.min.to_vec2(), name, accent());
+}
+
 fn logo(ui: &mut egui::Ui, size: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     icons::logo(ui.painter(), r);
@@ -362,11 +375,10 @@ fn title(ui: &mut egui::Ui, size: f32) {
 
 fn welcome(app: &mut App, ui: &mut egui::Ui) {
     ui.vertical_centered(|ui| {
-        // Everything has to fit in the smallest window, with five recent videos.
+        // A little above the middle, or higher if the recent videos need the room.
         let room = ui.available_height();
-        ui.add_space(((room - 640.0) * 0.55).max(10.0));
-        logo(ui, (room - 545.0).clamp(56.0, 104.0));
-        title(ui, 96.0);
+        ui.add_space((room * 0.28).min(room - 335.0 - 38.0 * app.recent.len() as f32).max(10.0));
+        big_title(ui);
         ui.label(bold("Captioning Utility Engine", 16.0).color(muted()));
         ui.add_space(28.0);
         if ui.add(primary("Open a video").min_size(vec2(190.0, 44.0))).clicked() {
