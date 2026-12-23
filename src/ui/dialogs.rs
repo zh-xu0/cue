@@ -318,7 +318,7 @@ fn credits(app: &mut App, ui: &mut egui::Ui) -> bool {
         );
     } else {
         heading(ui, "Credits");
-        note(ui, "CUE (Captioning Utility Engine) is made by Zachary Xu, under the MIT licence. It is built on the work of these people. Thank you.");
+        note(ui, "CUE (Captioning Utility Engine) is made by Zachary Xu, under the GNU GPL, version 3 or later. You may share and change it under that licence, and it comes with no warranty. It is built on the work of these people. Thank you.");
         egui::ScrollArea::vertical().id_salt("credits").max_height(height).min_scrolled_height(height).auto_shrink(false).show(ui, |ui| {
             for (group, list) in CREDITS {
                 ui.add_space(6.0);

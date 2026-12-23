@@ -52,7 +52,7 @@ for name, who in (("Catppuccin-MIT", "Catppuccin (theme colours)"), ("Whisper-Op
 
 line = "=" * 78
 out = ["Licences of the software, fonts and other work used in CUE", "",
-       "CUE itself is under the MIT licence, Copyright (c) 2026 Zachary Xu.",
+       "CUE itself is under the GNU GPL, version 3 or later, Copyright (C) 2026 Zachary Xu.",
        "FFmpeg is a separate program. Its licence comes with the Windows zip.", "",
        f"{line}\nRust libraries compiled into CUE\n{line}", *index,
        "Rust standard library  |  MIT OR Apache-2.0  |  https://github.com/rust-lang/rust",
@@ -63,7 +63,7 @@ for text, who in texts.values():
 (root / "THIRD-PARTY-LICENCES.txt").write_text("\n".join(out), "utf-8")
 
 src = (root / "src/credits.rs").read_text("utf-8")
-md = ["# Credits", "", "CUE is made by Zachary Xu and is under the [MIT licence](LICENSE). It is built on the work of the people below. Thank you.", ""]
+md = ["# Credits", "", "CUE is made by Zachary Xu and is under the [GNU GPL, version 3 or later](LICENSE). It is built on the work of the people below. Thank you.", ""]
 s = r'"((?:[^"\\]|\\.)*)"'
 for m in re.finditer(rf'\({s}, &\[(.*?)\n    \]\)', src, re.S):
     md += [f"## {m[1]}", "", "| Name | By | Used for | Licence |", "|---|---|---|---|"]

@@ -39,6 +39,8 @@ Ctrl+scroll    zoom the timeline
 Your work saves by itself next to the video, in a file ending .cue.json.
 
 Credits
-CUE is made by Zachary Xu. Its colours are Catppuccin Macchiato and Latte,
+CUE is made by Zachary Xu. It is free software under the GNU GPL, version 3 or
+later, with no warranty. The code is at https://github.com/zh-xu0/cue
+Its colours are Catppuccin Macchiato and Latte,
 and Auto-time uses Whisper by OpenAI through whisper.cpp. The Credits button in the app and
 the "licences" folder list everyone whose work is included.

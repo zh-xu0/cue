@@ -1,6 +1,6 @@
 # Credits
 
-CUE is made by Zachary Xu and is under the [MIT licence](LICENSE). It is built on the work of the people below. Thank you.
+CUE is made by Zachary Xu and is under the [GNU GPL, version 3 or later](LICENSE). It is built on the work of the people below. Thank you.
 
 ## Theme
 

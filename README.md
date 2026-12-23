@@ -75,7 +75,11 @@ The tests render real clips with ffmpeg and check that the preview and the expor
 
 ## Licence
 
-[MIT](LICENSE), Copyright (c) 2026 Zachary Xu.
+CUE (Captioning Utility Engine), Copyright (C) 2026 Zachary Xu.
+
+CUE is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes with no warranty.
+
+This covers the app, not the videos you make with it.
 
 ## Credits
 

@@ -1,6 +1,6 @@
 Licences of the software, fonts and other work used in CUE
 
-CUE itself is under the MIT licence, Copyright (c) 2026 Zachary Xu.
+CUE itself is under the GNU GPL, version 3 or later, Copyright (C) 2026 Zachary Xu.
 FFmpeg is a separate program. Its licence comes with the Windows zip.
 
 ==============================================================================

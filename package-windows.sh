@@ -34,7 +34,13 @@ unzip -qjo "$cache/$name.zip" "$name/bin/ffmpeg.exe" "$name/bin/ffprobe.exe" "$n
 unzip -qjo "$cache/$name.zip" "$name/LICENSE.txt" -d "$out/licences"
 mv "$out/licences/LICENSE.txt" "$out/licences/ffmpeg-GPL.txt"
 unzip -qjo "$whisper" "Release/whisper-cli.exe" "Release/whisper.dll" "Release/ggml*.dll" -d "$out/tools"
-cp LICENSE "$out/licences/CUE-MIT.txt"
+cp LICENSE "$out/licences/CUE-GPL.txt"
+# The GPL also asks for a pointer to the source of CUE itself.
+[ -z "$(git status --porcelain)" ] || echo "Warning: uncommitted changes, so CUE-source.txt will not match this build" >&2
+cat > "$out/licences/CUE-source.txt" <<TXT
+CUE, Copyright (C) 2026 Zachary Xu, under the GNU GPL, version 3 or later.
+Source code of this copy: https://github.com/zh-xu0/cue/tree/$(git rev-parse HEAD)
+TXT
 cp CREDITS.md "$out/licences/CREDITS.txt"
 cp THIRD-PARTY-LICENCES.txt licences/*.txt "$out/licences/"
 # The GPL asks for a pointer to the exact source of the ffmpeg that is included.
