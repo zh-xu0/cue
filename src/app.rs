@@ -105,8 +105,8 @@ pub struct App {
     pub writing: bool,
     pub listener: Option<Listener>,
     pub job: Option<Job>,
-    /// Whether the NVIDIA card can make H.264, and 10-bit H.265.
-    pub nvenc_ok: Arc<OnceLock<[bool; 2]>>,
+    /// The graphics cards that can make H.264, and 10-bit H.265.
+    pub cards: Arc<OnceLock<[Option<export::Card>; 2]>>,
     message: String,
     message_at: Option<Instant>,
     /// Set when the AI prompt was copied.
@@ -182,7 +182,7 @@ impl App {
             writing: false,
             listener: None,
             job: None,
-            nvenc_ok: Arc::default(),
+            cards: Arc::default(),
             message: String::new(),
             message_at: None,
             copied: false,
@@ -445,21 +445,13 @@ impl App {
         self.job.as_ref().is_some_and(|j| matches!(j.state(), State::Running(_)))
     }
 
-    /// Finds out once, in the background, whether NVIDIA encoding works here.
-    pub fn check_nvenc(&self) {
+    /// Finds out once, in the background, which graphics card can export.
+    pub fn find_cards(&self) {
         static ONCE: std::sync::Once = std::sync::Once::new();
-        let (cell, ctx) = (self.nvenc_ok.clone(), self.ctx.clone());
+        let (cell, ctx) = (self.cards.clone(), self.ctx.clone());
         ONCE.call_once(|| {
             std::thread::spawn(move || {
-                let ok = [("h264_nvenc", "yuv420p"), ("hevc_nvenc", "p010le")].map(|(codec, pixels)| {
-                    tools::command("ffmpeg")
-                        .args(["-v", "quiet", "-nostdin", "-f", "lavfi", "-i", "color=s=640x360:d=0.1"])
-                        .args(["-pix_fmt", pixels, "-c:v", codec, "-f", "null", "-"])
-                        .stdin(std::process::Stdio::null())
-                        .status()
-                        .is_ok_and(|s| s.success())
-                });
-                let _ = cell.set(ok);
+                let _ = cell.set([export::Format::H264, export::Format::H265].map(export::Card::find));
                 ctx.request_repaint();
             });
         });

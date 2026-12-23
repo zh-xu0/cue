@@ -24,7 +24,7 @@ Older versions and what changed are on the [releases page](https://github.com/zh
 - Shows the sound on the timeline, and can repeat one caption while you adjust it.
 - Moves, deletes or hands over several captions at once.
 - Lets you drag captions on the video and on a timeline, for one caption, one person or everyone.
-- Exports a finished video as MP4 (H.264), as MP4 (H.265, which keeps HDR and 10-bit colour and can make the smallest files) or as ProRes 422 HQ for more editing. Each MP4 comes in best quality or a smaller file.
+- Exports a finished video as MP4 (H.264), as MP4 (H.265, which keeps HDR and 10-bit colour and can make the smallest files) or as ProRes 422 HQ for more editing. Each MP4 comes in best quality or a smaller file, and can be made faster with an NVIDIA or AMD graphics card.
 - Or exports only the captions, as a transparent ProRes 4444 `.mov` to lay over an edit in DaVinci Resolve.
 - Draws colour emoji, the same in the preview and the export. In a caption, press Windows + . to pick one.
 - Has a dark and a light theme.

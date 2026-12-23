@@ -423,7 +423,7 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
             if export.on_disabled_hover_text("Needs at least one caption with a time").clicked() {
                 app.stop();
                 app.job = None;
-                app.check_nvenc();
+                app.find_cards();
                 app.dialog = Some(Dialog::Export);
             }
             ui.add_enabled_ui(free, |ui| {

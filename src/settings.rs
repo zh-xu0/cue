@@ -32,6 +32,8 @@ pub struct Settings {
     pub sizes: Sizes,
     /// The kind of finished video made last.
     pub export: crate::export::Video,
+    /// Whether to export with the graphics card.
+    pub use_card: bool,
 }
 
 const FRIENDS: usize = 60;

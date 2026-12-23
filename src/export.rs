@@ -21,6 +21,37 @@ pub enum Format {
     ProRes,
 }
 
+/// Graphics cards that can make the video instead of the processor.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Card {
+    Nvidia,
+    Amd,
+}
+
+impl Card {
+    pub fn name(self) -> &'static str {
+        match self {
+            Card::Nvidia => "NVIDIA",
+            Card::Amd => "AMD",
+        }
+    }
+
+    /// The card of this computer that can make such a video, found by trying.
+    pub fn find(format: Format) -> Option<Card> {
+        [Card::Nvidia, Card::Amd].into_iter().find(|&card| {
+            let deep = format == Format::H265;
+            tools::command("ffmpeg")
+                .args(["-v", "quiet", "-nostdin", "-f", "lavfi", "-i", "color=s=640x360:d=0.2"])
+                .args(["-pix_fmt", if deep { "p010le" } else { "yuv420p" }])
+                .args(encoder(Video { format, small: false, card: Some(card) }, deep))
+                .args(["-f", "null", "-"])
+                .stdin(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        })
+    }
+}
+
 /// How to make a finished video.
 #[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -28,8 +59,8 @@ pub struct Video {
     pub format: Format,
     /// Gives up a little quality for a smaller file. Not for ProRes.
     pub small: bool,
-    /// Uses the NVIDIA card. Not for ProRes.
-    pub nvenc: bool,
+    /// The graphics card to use, or none for the processor. Not for ProRes.
+    pub card: Option<Card>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -70,6 +101,8 @@ pub struct Job {
     pub cancel: Arc<AtomicBool>,
     pub output: PathBuf,
     pub kind: Kind,
+    /// The graphics card could not do it, so the processor does.
+    pub without_card: Arc<AtomicBool>,
 }
 
 impl Job {
@@ -87,14 +120,21 @@ impl Drop for Job {
 pub fn start(doc: &Doc, font: &Font, info: &VideoInfo, kind: Kind, output: &Path, wake: impl Fn() + Send + 'static) -> Job {
     let state = Arc::new(Mutex::new(State::Running(0.0)));
     let cancel = Arc::new(AtomicBool::new(false));
-    let job = Job { state: state.clone(), cancel: cancel.clone(), output: output.to_path_buf(), kind };
+    let job = Job { state: state.clone(), cancel: cancel.clone(), output: output.to_path_buf(), kind, without_card: Arc::default() };
+    let without_card = job.without_card.clone();
     let (doc, font, info, output) = (doc.clone(), font.clone(), info.clone(), output.to_path_buf());
     std::thread::spawn(move || {
         let progress = |f: f32| {
             *state.lock().unwrap() = State::Running(f);
             wake();
         };
-        let end = match run(&doc, &font, &info, kind, &output, &cancel, progress) {
+        let mut result = run(&doc, &font, &info, kind, &output, &cancel, &progress);
+        if let (Err(_), Kind::Burned(v @ Video { card: Some(_), .. })) = (&result, kind) {
+            without_card.store(true, Ordering::Relaxed);
+            progress(0.0);
+            result = run(&doc, &font, &info, Kind::Burned(Video { card: None, ..v }), &output, &cancel, &progress);
+        }
+        let end = match result {
             Ok(Some(p)) => State::Done(p),
             Ok(None) => State::Cancelled,
             Err(e) => State::Failed(e),
@@ -170,6 +210,39 @@ fn kept_hdr(info: &VideoInfo, kind: Kind) -> Option<&'static str> {
     }
 }
 
+/// ffmpeg's options for the picture. `deep` is for 10-bit video.
+fn encoder(v: Video, deep: bool) -> Vec<&'static str> {
+    let level = |best: &'static str, small: &'static str| if v.small { small } else { best };
+    let mut a = match (v.format, v.card) {
+        (Format::ProRes, _) => return vec!["-c:v", "prores_ks", "-profile:v", "hq", "-vendor", "apl0"],
+        (Format::H264, None) => vec!["-c:v", "libx264", "-preset", "medium", "-crf", level("16", "22")],
+        (Format::H265, None) => {
+            vec!["-c:v", "libx265", "-preset", "medium", "-x265-params", "log-level=error", "-crf", level("18", "24")]
+        }
+        (f, Some(Card::Nvidia)) => {
+            let codec = if f == Format::H264 { "h264_nvenc" } else { "hevc_nvenc" };
+            vec!["-c:v", codec, "-preset", "p5", "-rc", "vbr", "-b:v", "0", "-cq", level("21", "29")]
+        }
+        (f, Some(Card::Amd)) => {
+            // Fixed quality is the one mode that every AMD card has.
+            let codec = if f == Format::H264 { "h264_amf" } else { "hevc_amf" };
+            let mut a = vec!["-c:v", codec, "-quality", "quality", "-rc", "cqp"];
+            a.extend(["-qp_i", level("18", "25"), "-qp_p", level("20", "27")]);
+            if f == Format::H264 {
+                a.extend(["-qp_b", level("22", "29")]);
+            } else if deep {
+                a.extend(["-profile:v", "main10"]);
+            }
+            a
+        }
+    };
+    if v.format == Format::H265 {
+        // Apple devices only play it under this name.
+        a.extend(["-tag:v", "hvc1"]);
+    }
+    a
+}
+
 fn args(c: &mut Command, info: &VideoInfo, kind: Kind) {
     const ASS: &str = "ass=filename=captions.ass:fontsdir=fonts";
     match kind {
@@ -181,26 +254,12 @@ fn args(c: &mut Command, info: &VideoInfo, kind: Kind) {
             let (before, after) = match v.format {
                 // Players need 8 bits.
                 Format::H264 => (info.flatten(), "yuv420p"),
-                Format::H265 if info.deep() => ("format=yuv420p10le,".into(), if v.nvenc { "p010le" } else { "yuv420p10le" }),
+                Format::H265 if info.deep() => ("format=yuv420p10le,".into(), if v.card.is_some() { "p010le" } else { "yuv420p10le" }),
                 Format::H265 => (String::new(), "yuv420p"),
                 Format::ProRes => ("format=yuv422p10le,".into(), "yuv422p10le"),
             };
             c.arg("-vf").arg(format!("{before}{ASS},{even},format={after}"));
-            let level = |best: &'static str, small: &'static str| if v.small { small } else { best };
-            let nvenc = ["-preset", "p5", "-rc", "vbr", "-b:v", "0", "-cq"];
-            match (v.format, v.nvenc) {
-                (Format::H264, true) => c.args(["-c:v", "h264_nvenc"]).args(nvenc).arg(level("21", "29")),
-                (Format::H264, false) => c.args(["-c:v", "libx264", "-preset", "medium", "-crf", level("16", "22")]),
-                (Format::H265, true) => c.args(["-c:v", "hevc_nvenc"]).args(nvenc).arg(level("21", "29")),
-                (Format::H265, false) => {
-                    c.args(["-c:v", "libx265", "-preset", "medium", "-x265-params", "log-level=error", "-crf", level("18", "24")])
-                }
-                (Format::ProRes, _) => c.args(["-c:v", "prores_ks", "-profile:v", "hq", "-vendor", "apl0"]),
-            };
-            if v.format == Format::H265 {
-                // Apple devices only play it under this name.
-                c.args(["-tag:v", "hvc1"]);
-            }
+            c.args(encoder(v, info.deep()));
             if v.format == Format::ProRes {
                 c.args(["-c:a", "pcm_s24le"]);
             } else if matches!(info.audio_codec.as_deref(), Some("aac" | "mp3" | "ac3" | "alac")) {

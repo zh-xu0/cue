@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
-use cue::export::{run, Format, Kind, Video};
+use cue::export::{self, run, Card, Format, Kind, State, Video};
 use cue::font::Font;
 use cue::layout::place;
 use cue::media::{probe, VideoInfo};
@@ -334,7 +334,7 @@ fn other_formats_keep_the_colours() {
         d.style.back_color = [250, 120, 30];
         d.style.back_pad = 1.0;
         for (format, small) in [(Format::H265, false), (Format::H265, true), (Format::ProRes, false)] {
-            let kind = Kind::Burned(Video { format, small, nvenc: false });
+            let kind = Kind::Burned(Video { format, small, card: None });
             let file = render(&d, &info, kind, tmp.path().join(format!("{name}.{}", kind.extension())));
             let out = probe(&file).unwrap();
             let want = match format {
@@ -358,4 +358,26 @@ fn white_in_hdr_is_as_bright_as_text_should_be() {
     assert_eq!(cue::media::to_hdr("smpte2084", [255; 3]), [148; 3]);
     assert_eq!(cue::media::to_hdr("arib-std-b67", [255; 3]), [191; 3]);
     assert_eq!(cue::media::to_hdr("smpte2084", [0; 3]), [0; 3]);
+}
+
+/// A graphics card that fails, or is not there, never costs anyone the export.
+#[test]
+fn cards_work_or_the_processor_takes_over() {
+    let tmp = TempDir::new().unwrap();
+    let info = clip(tmp.path(), "a.mp4", 640, 360, 0.5, "gray");
+    let d = doc("[00:00.00 - 00:00.40] Kai: hi", &info);
+    for format in [Format::H264, Format::H265] {
+        let found = Card::find(format);
+        for card in [Card::Nvidia, Card::Amd] {
+            let out = tmp.path().join(format!("{format:?} {card:?}.mp4"));
+            let kind = Kind::Burned(Video { format, small: false, card: Some(card) });
+            let job = export::start(&d, &Font::bundled(), &info, kind, &out, || {});
+            while matches!(job.state(), State::Running(_)) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert_eq!(job.state(), State::Done(out.clone()));
+            assert!(found != Some(card) || !job.without_card.load(std::sync::atomic::Ordering::Relaxed));
+            assert_eq!(probe(&out).unwrap().width, 640);
+        }
+    }
 }

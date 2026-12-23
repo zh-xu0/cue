@@ -265,6 +265,9 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
                 heading(ui, "Exporting");
                 ui.label(name);
                 ui.add(egui::ProgressBar::new(f).fill(accent()));
+                if job.without_card.load(Ordering::Relaxed) {
+                    note(ui, "The graphics card could not make this video, so your processor is doing it. This takes longer.");
+                }
                 let stopping = job.cancel.load(Ordering::Relaxed);
                 if ui.add_enabled(!stopping, plain("Cancel")).clicked() {
                     job.cancel.store(true, Ordering::Relaxed);
@@ -314,17 +317,18 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
             Format::H265 => "Keeps HDR, and can make the smallest files. Takes longer, and some apps cannot open it.",
             Format::ProRes => "For more editing in DaVinci Resolve. Top quality, but a very large file.",
         });
-        let can = app.nvenc_ok.get().is_some_and(|ok| ok[(v.format == Format::H265) as usize]);
+        let card = app.cards.get().and_then(|c| c[(v.format == Format::H265) as usize]);
         if v.format != Format::ProRes {
             tabs(ui, &mut v.small, &[(false, "Best quality"), (true, "Smaller file")]);
-            if can {
+            if let Some(card) = card {
                 ui.horizontal(|ui| {
-                    switch(ui, &mut v.nvenc, "Use the NVIDIA card");
-                    ui.label("Use the NVIDIA card (much faster, larger file)");
+                    let label = format!("Use the {} card", card.name());
+                    switch(ui, &mut app.settings.use_card, &label);
+                    ui.label(format!("{label} (much faster, larger file)"));
                 });
             }
         }
-        let v = Video { nvenc: v.nvenc && can, ..*v };
+        let v = Video { card: card.filter(|_| app.settings.use_card), ..*v };
         if ui.add(primary("Export video")).clicked() {
             pick = Some(Kind::Burned(v));
         }
