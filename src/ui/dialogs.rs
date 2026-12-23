@@ -315,6 +315,8 @@ const SHORTCUTS: &[(&str, &[(&[&str], &str)])] = &[
     ("Video", &[
         (&["Space"], "Play or pause"),
         (&["Left", "Right"], "Go back or forward one frame"),
+        (&["Shift", "+", "Left"], "Go back one second"),
+        (&["Shift", "+", "Right"], "Go forward one second"),
     ]),
     ("Captions", &[
         (&["Up", "Down"], "Go to the previous or next caption"),
@@ -333,7 +335,8 @@ const SHORTCUTS: &[(&str, &[(&[&str], &str)])] = &[
     ("Other", &[
         (&["Ctrl", "+", "Z"], "Undo"),
         (&["Ctrl", "+", "Y"], "Redo"),
-        (&["Ctrl", "+", "scroll"], "Zoom the timeline"),
+        (&["Scroll"], "Move along the timeline"),
+        (&["Ctrl", "+", "Scroll"], "Zoom the timeline"),
         (&["F1"], "Show this list"),
     ]),
 ];

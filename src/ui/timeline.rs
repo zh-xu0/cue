@@ -1,11 +1,13 @@
 //! Transport controls and the caption blocks, one row per person.
 use super::{edge, is_light, name_colour, clock, rgb, accent, ink, muted, raised};
 use crate::app::App;
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, PointerButton, Rect, Sense, Stroke, StrokeKind};
 
 const ROW: f32 = 26.0;
 const RULER: f32 = 20.0;
 const NAMES: f32 = 84.0;
+/// Height of the scroll bar and the gap above it.
+const BAR: f32 = 14.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Grip {
@@ -28,30 +30,58 @@ pub struct Timeline {
     drag: Option<Drag>,
     /// Where each visible block was last drawn.
     blocks: Vec<(u64, Rect)>,
+    /// Seconds in view, and the width they are drawn in.
+    span: f64,
+    width: f32,
+    /// The handle of the scroll bar, and where on it the mouse took hold.
+    handle: Rect,
+    hold: Option<f32>,
+    top: f32,
+    /// The playhead and whether the video was playing, one frame ago.
+    was: (f64, bool),
 }
 
 impl Timeline {
     pub fn block(&self, id: u64) -> Option<Rect> {
         self.blocks.iter().find(|b| b.0 == id).map(|b| b.1)
     }
+    /// First and last second in view.
+    pub fn view(&self) -> (f64, f64) {
+        (self.scroll, self.scroll + self.span)
+    }
+    pub fn handle(&self) -> Rect {
+        self.handle
+    }
+    /// Where the rows of blocks begin; the times are written just above.
+    pub fn block_top(&self) -> f32 {
+        self.top
+    }
+    fn shows(&self, t: f64) -> bool {
+        (self.scroll..=self.scroll + self.span).contains(&t)
+    }
 }
 
 impl Default for Timeline {
     fn default() -> Self {
-        Timeline { zoom: 0.0, scroll: 0.0, drag: None, blocks: Vec::new() }
+        Timeline {
+            zoom: 0.0, scroll: 0.0, drag: None, blocks: Vec::new(), span: 0.0, width: 0.0,
+            handle: Rect::ZERO, hold: None, top: 0.0, was: (0.0, false),
+        }
     }
 }
 
 pub fn height(app: &App) -> f32 {
-    72.0 + ROW * app.doc.speakers.len().clamp(2, 6) as f32
+    72.0 + BAR + ROW * app.doc.speakers.len().clamp(2, 6) as f32
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     transport(app, ui);
     let rows = app.doc.speakers.len().max(1);
-    let visible = ui.available_height() - RULER - 4.0;
+    let visible = ui.available_height() - RULER - BAR - 4.0;
     let row = (visible / rows as f32).clamp(9.0, ROW);
-    let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+    let (rect, resp) = ui.allocate_exact_size(ui.available_size() - vec2(0.0, BAR), Sense::click_and_drag());
+    let lane = Rect::from_min_max(pos2(rect.left() + NAMES, rect.bottom() + 4.0), pos2(rect.right(), rect.bottom() + BAR));
+    let bar = ui.interact(lane, ui.scope_id().with("scroll"), Sense::click_and_drag());
     let paint = ui.painter_at(rect);
     paint.rect_filled(rect, 4.0, ink());
     let track = Rect::from_min_max(pos2(rect.left() + NAMES, rect.top()), rect.max);
@@ -59,22 +89,29 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let fit = track.width() / total as f32;
     let mut pps = if app.timeline.zoom <= 0.0 { fit } else { app.timeline.zoom.max(fit) };
 
-    if resp.hovered() {
+    let playing = app.player.is_some();
+    let seen = app.timeline.shows(app.timeline.was.0);
+    if resp.hovered() || bar.hovered() {
         let (scroll, zoom) = ui.input(|i| (i.smooth_scroll_delta(), i.zoom_delta()));
         if zoom != 1.0 {
-            let m = resp.hover_pos().map_or(track.left(), |p| p.x.max(track.left()));
+            let m = resp.hover_pos().or(bar.hover_pos()).map_or(track.left(), |p| p.x.max(track.left()));
             let at = app.timeline.scroll + ((m - track.left()) / pps) as f64;
             pps = (pps * zoom).clamp(fit, 600.0f32.max(fit));
             app.timeline.zoom = pps;
             app.timeline.scroll = at - ((m - track.left()) / pps) as f64;
         }
-        app.timeline.scroll -= ((scroll.x + scroll.y) / pps) as f64;
+        app.timeline.scroll -= ((scroll.x + scroll.y * WHEEL) / pps) as f64;
+        // The middle button takes hold of the timeline itself.
+        let pull = ui.input(|i| if i.pointer.middle_down() { i.pointer.delta().x } else { 0.0 });
+        app.timeline.scroll -= (pull / pps) as f64;
     }
     let span = (track.width() / pps) as f64;
-    if app.player.is_some() && !(app.timeline.scroll..app.timeline.scroll + span * 0.95).contains(&app.t) {
-        app.timeline.scroll = app.t - span * 0.1;
-    }
-    app.timeline.scroll = app.timeline.scroll.clamp(0.0, (total - span).max(0.0));
+    let room = (total - span).max(0.0);
+    (app.timeline.span, app.timeline.width) = (span, track.width());
+    app.timeline.scroll = app.timeline.scroll.clamp(0.0, room);
+    follow(app, ui, playing, seen);
+    app.timeline.scroll = app.timeline.scroll.clamp(0.0, room);
+    scroll_bar(app, ui, &bar, room, total);
     let scroll = app.timeline.scroll;
     let x_of = |t: f64| track.left() + ((t - scroll) * pps as f64) as f32;
     let t_of = |x: f32| (scroll + ((x - track.left()) / pps) as f64).clamp(0.0, total);
@@ -98,6 +135,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     // Blocks
     let top = rect.top() + RULER;
+    app.timeline.top = top;
     let mouse = resp.hover_pos();
     let mut over = None;
     let clip = ui.painter_at(track);
@@ -167,6 +205,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         Some(_) => ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal),
         None => {}
     }
+    if resp.dragged_by(PointerButton::Primary) {
+        // Held at either end, the timeline keeps moving that way.
+        if let Some(m) = ui.input(|i| i.pointer.interact_pos()) {
+            let past = (m.x - (track.right() - EDGE)).max(0.0) - (track.left() + EDGE - m.x).max(0.0);
+            if past != 0.0 && room > 0.0 {
+                let dt = ui.input(|i| i.stable_dt).min(0.05);
+                app.timeline.scroll += (past.clamp(-60.0, 60.0) * 14.0 * dt / pps) as f64;
+                ui.ctx().request_repaint();
+            }
+        }
+    }
     // Decide on the press itself, before the pointer has moved off a thin edge.
     let pressed = resp.contains_pointer() && ui.input(|i| i.pointer.primary_pressed());
     if pressed {
@@ -184,12 +233,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let at = ui.input(|i| i.pointer.interact_pos());
     if let Some(d) = &app.timeline.drag {
-        if let (true, Some(m)) = (resp.dragged(), at) {
+        if let (true, Some(m)) = (resp.dragged_by(PointerButton::Primary), at) {
             let by = t_of(m.x) - d.grab;
             let (id, grip, from) = (d.id, d.grip, d.from);
             drag_block(app, id, grip, from, by, 7.0 / pps as f64, total);
         }
-    } else if (resp.dragged() || pressed) && at.is_some() {
+    } else if (resp.dragged_by(PointerButton::Primary) || pressed) && at.is_some() {
         let t = t_of(at.unwrap().x);
         if (t - app.t).abs() > 1e-6 {
             app.stop();
@@ -198,6 +247,67 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     if !ui.input(|i| i.pointer.any_down()) {
         app.timeline.drag = None;
+    }
+}
+
+/// Points moved for each point of the mouse wheel.
+const WHEEL: f32 = 2.5;
+/// How close to the ends a drag starts moving the timeline.
+const EDGE: f32 = 24.0;
+
+/// Keeps the playhead in view, unless the timeline was scrolled away from it.
+fn follow(app: &mut App, ui: &egui::Ui, playing: bool, seen: bool) {
+    let (t, tl) = (app.t, &mut app.timeline);
+    let was = std::mem::replace(&mut tl.was, (t, playing));
+    if tl.shows(t) || ui.input(|i| i.pointer.any_down()) {
+        return;
+    }
+    if playing && was.1 {
+        // It ran off the end of what is showing: turn the page.
+        if seen && t > was.0 {
+            tl.scroll = t - tl.span * 0.1;
+        }
+    } else if playing || t != was.0 {
+        // The video was started, or a caption elsewhere was chosen.
+        tl.scroll = t - tl.span * 0.3;
+    }
+}
+
+/// `room` is how many seconds the timeline can scroll.
+fn scroll_bar(app: &mut App, ui: &egui::Ui, bar: &egui::Response, room: f64, total: f64) {
+    let (lane, tl) = (bar.rect, &mut app.timeline);
+    let len = (lane.width() * (tl.span / total).min(1.0) as f32).max(36.0).min(lane.width());
+    let free = lane.width() - len;
+    let place = |scroll: f64| {
+        let x = if room > 0.0 { free * (scroll / room) as f32 } else { 0.0 };
+        Rect::from_min_size(lane.min + vec2(x, 0.0), vec2(len, lane.height()))
+    };
+    if room > 0.0 {
+        if let Some(m) = ui.input(|i| i.pointer.interact_pos()) {
+            if bar.contains_pointer() && ui.input(|i| i.pointer.primary_pressed()) {
+                // Beside the handle, the handle jumps to the mouse.
+                let now = place(tl.scroll);
+                tl.hold = Some(if now.contains(m) { m.x - now.left() } else { len / 2.0 });
+            }
+            if let (Some(hold), true) = (tl.hold, free > 0.0) {
+                tl.scroll = (((m.x - hold - lane.left()) / free) as f64 * room).clamp(0.0, room);
+            }
+        }
+    }
+    if !ui.input(|i| i.pointer.primary_down()) {
+        tl.hold = None;
+    }
+    tl.handle = place(tl.scroll);
+    let paint = ui.painter_at(lane);
+    let round = lane.height() / 2.0;
+    paint.rect_filled(lane, round, ink());
+    if room > 0.0 {
+        let fill = match (tl.hold, bar.hovered()) {
+            (Some(_), _) => accent(),
+            (None, true) => muted(),
+            _ => muted().gamma_multiply(0.6),
+        };
+        paint.rect_filled(tl.handle, round, fill);
     }
 }
 
@@ -259,17 +369,18 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
             if ui.button("+ Add caption here").clicked() {
                 app.add_caption();
             }
-            if ui.button("Fit").on_hover_text("Show the whole video. Ctrl+scroll zooms.").clicked() {
+            if ui.button("Fit").on_hover_text("Show the whole video").clicked() {
                 app.timeline.zoom = 0.0;
             }
             for (label, f) in [("+", 1.6f32), ("–", 1.0 / 1.6)] {
-                if ui.button(label).on_hover_text("Zoom the timeline").clicked() {
-                    let fit = ((ui.ctx().content_rect().width() - NAMES - 20.0) / app.duration().max(0.1) as f32).max(0.01);
+                if ui.button(label).on_hover_text("Zoom the timeline (Ctrl+scroll)").clicked() {
+                    let fit = (app.timeline.width / app.duration().max(0.1) as f32).max(0.01);
                     let old = app.timeline.zoom.max(fit);
                     let new = (old * f).clamp(fit, 600.0f32.max(fit));
-                    // Keep the playhead where it is on screen.
-                    let x = (app.t - app.timeline.scroll) * old as f64;
-                    app.timeline.scroll = app.t - x / new as f64;
+                    // Keep the playhead still on screen, or the middle if it is out of view.
+                    let tl = &mut app.timeline;
+                    let still = if tl.shows(app.t) { app.t } else { tl.scroll + tl.span / 2.0 };
+                    tl.scroll = still - (still - tl.scroll) * (old / new) as f64;
                     app.timeline.zoom = new;
                 }
             }

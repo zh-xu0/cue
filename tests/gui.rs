@@ -448,6 +448,87 @@ fn shortcuts_are_listed() {
 }
 
 #[test]
+fn timeline_scrolls() {
+    let mut h = start();
+    let dir = TempDir::new().unwrap();
+    let video = clip(dir.path(), "v.mp4", "320x180", 60);
+    load(&mut h, &video);
+    app(&mut h).draft = "[00:01.00 - 00:02.00] Kai: first\n[00:50.00 - 00:51.00] Zach: last\n".into();
+    let draft = app(&mut h).draft.clone();
+    app(&mut h).parsed = cue::transcript::parse(&draft);
+    click(&mut h, "Use this transcript");
+    app(&mut h).dialog = None;
+    settle(&mut h);
+    let view = |h: &mut H| app(h).timeline.view();
+    let near = |a: f64, b: f64| (a - b).abs() < 0.5;
+    assert!(near(view(&mut h).0, 0.0) && near(view(&mut h).1, 60.0));
+    for _ in 0..4 {
+        click(&mut h, "+");
+    }
+    let (a, b) = view(&mut h);
+    assert!(b - a < 10.0, "zoomed in to {a}..{b}");
+    shot(&mut h, "26-timeline");
+
+    // The scroll bar: drag to the far end, then click its left end.
+    let bar = app(&mut h).timeline.handle();
+    drag(&mut h, bar.center(), bar.center() + vec2(3000.0, 0.0));
+    assert!(near(view(&mut h).1, 60.0));
+    let left = pos2(bar.left() + 2.0, bar.center().y);
+    drag(&mut h, left, left);
+    assert!(near(view(&mut h).0, 0.0));
+    assert_eq!(app(&mut h).t, 0.0, "the scroll bar must not move the playhead");
+
+    // Choosing a caption out of view brings it in, and so does Shift+arrow.
+    let last = app_id(&mut h, 1);
+    app(&mut h).select(last, true);
+    h.run_steps(3);
+    let r = app(&mut h).timeline.block(last).expect("the chosen caption is in view");
+    let before = app(&mut h).t;
+    h.key_press_modifiers(egui::Modifiers::SHIFT, Key::ArrowRight);
+    h.run_steps(3);
+    assert!((app(&mut h).t - before - 1.0).abs() < 0.01);
+
+    // The wheel moves it, and zooming with the buttons keeps the playhead still.
+    let from = view(&mut h).0;
+    h.hover_at(r.center());
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, 40.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Default::default(),
+    });
+    settle(&mut h);
+    assert!(view(&mut h).0 < from - 0.3);
+
+    // Scrolled away while playing, it stays where it was put.
+    app(&mut h).seek(5.0);
+    h.run_steps(3);
+    app(&mut h).play();
+    wait(&mut h, "start", |a| a.player.is_some() && a.t > 5.1);
+    let bar = app(&mut h).timeline.handle();
+    drag(&mut h, bar.center(), bar.center() + vec2(3000.0, 0.0));
+    settle(&mut h);
+    assert!(near(view(&mut h).1, 60.0), "jumped back to {:?}", view(&mut h));
+    app(&mut h).stop();
+
+    // Dragging the playhead to the edge moves the timeline along.
+    app(&mut h).seek(5.0);
+    settle(&mut h);
+    let (from, bar) = (view(&mut h).0, app(&mut h).timeline.handle());
+    let ruler = app(&mut h).timeline.block_top() - 6.0;
+    h.hover_at(pos2(700.0, ruler));
+    h.step();
+    h.drag_at(pos2(700.0, ruler));
+    h.step();
+    h.hover_at(pos2(1350.0, ruler));
+    settle(&mut h);
+    assert!(view(&mut h).0 > from + 0.5 && bar != app(&mut h).timeline.handle());
+    h.drop_at(pos2(1350.0, ruler));
+    h.run_steps(3);
+}
+
+#[test]
 fn background_can_be_switched_on() {
     let mut h = start();
     let dir = TempDir::new().unwrap();

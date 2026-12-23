@@ -744,6 +744,9 @@ impl App {
         }
         let (del, i, o) = (hit(Key::Delete) || hit(Key::Backspace), hit(Key::I), hit(Key::O));
         let enter = self.selected.filter(|_| hit(Key::Enter));
+        // With Shift first, because the plain keys would match those too.
+        let far = |k| self.ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, k));
+        let (back, ahead) = (far(Key::ArrowLeft), far(Key::ArrowRight));
         let (left, right) = (hit(Key::ArrowLeft), hit(Key::ArrowRight));
         let (up, down) = (hit(Key::ArrowUp), hit(Key::ArrowDown));
         let cmd = |m: Modifiers, k| self.ctx.input_mut(|i| i.consume_key(m, k));
@@ -769,6 +772,9 @@ impl App {
         if left || right {
             let step = self.info.as_ref().map_or(0.033, |i| 1.0 / i.fps);
             self.seek(self.t + if right { step } else { -step });
+        }
+        if back || ahead {
+            self.seek(self.t + if ahead { 1.0 } else { -1.0 });
         }
         if up || down {
             let n = self.doc.captions.len();
