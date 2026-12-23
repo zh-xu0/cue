@@ -1,4 +1,5 @@
 //! Simple line icons, drawn on a 24 by 24 grid.
+use eframe::egui::emath::GuiRounding;
 use eframe::egui::{vec2, Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 use std::f32::consts::{PI, TAU};
 
@@ -8,8 +9,6 @@ pub enum Icon {
     Undo,
     Redo,
     Folder,
-    Lines,
-    Clock,
     Keyboard,
     Sun,
     Moon,
@@ -82,15 +81,6 @@ pub fn draw(p: &Painter, centre: Pos2, size: f32, icon: Icon, col: Color32) {
         Icon::Folder => line(&[
             (3.0, 18.0), (3.0, 6.0), (9.0, 6.0), (11.5, 9.0), (21.0, 9.0), (21.0, 19.0), (3.0, 19.0), (3.0, 18.0),
         ]),
-        Icon::Lines => {
-            line(&[(4.0, 6.0), (20.0, 6.0)]);
-            line(&[(4.0, 12.0), (20.0, 12.0)]);
-            line(&[(4.0, 18.0), (13.0, 18.0)]);
-        }
-        Icon::Clock => {
-            arc(12.0, 12.0, 8.5, 0.0, TAU);
-            line(&[(12.0, 7.0), (12.0, 12.0), (15.5, 14.0)]);
-        }
         Icon::Keyboard => {
             frame(2.5, 6.0, 21.5, 18.0, 2.5);
             for x in [6.5, 10.2, 13.8, 17.5] {
@@ -129,8 +119,13 @@ pub fn draw(p: &Painter, centre: Pos2, size: f32, icon: Icon, col: Color32) {
         }
         Icon::Play => solid(&[(8.0, 5.5), (18.5, 12.0), (8.0, 18.5)]),
         Icon::Pause => {
-            for x in [7.0, 13.8] {
-                p.rect_filled(Rect::from_min_max(at(x, 5.5), at(x + 3.4, 18.5)), 1.2 * k, col);
+            // Whole pixels on both sides of the middle, or one bar looks thicker.
+            let dots = p.pixels_per_point();
+            let whole = |x: f32| (x * k * dots).round().max(1.0) / dots;
+            let mid = centre.round_to_pixels(dots);
+            let (gap, wide, tall) = (whole(1.9), whole(3.6), whole(6.5));
+            for x in [-gap - wide, gap] {
+                p.rect_filled(Rect::from_min_size(mid + vec2(x, -tall), vec2(wide, 2.0 * tall)), whole(1.0), col);
             }
         }
         Icon::Sound => {

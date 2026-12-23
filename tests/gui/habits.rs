@@ -261,7 +261,7 @@ fn the_transcript_window_shows_what_is_there() {
     app(&mut h).doc.captions[1].pos = Some([0.2, 0.3]);
     h.run_steps(3);
     let before = app(&mut h).doc.captions.clone();
-    menu(&mut h, "Transcript");
+    click(&mut h, "Transcript");
     assert!(app(&mut h).draft.contains("Zach: no money"));
     settle(&mut h);
     shot(&mut h, "53-current-transcript");
@@ -380,12 +380,59 @@ fn everything_fits_a_small_window_and_many_people() {
     let id = app_id(&mut h, 13);
     let block = app(&mut h).timeline.block(id).expect("the row of the selected caption is in view");
     assert!(block.height() >= 12.0 && block.bottom() < 620.0, "{block:?}");
-    menu(&mut h, "Transcript");
+    click(&mut h, "Transcript");
     settle(&mut h);
     shot(&mut h, "59-transcript-small");
     let all = h.ctx.content_rect();
     for name in ["Use this transcript", "Cancel"] {
         let r = h.get_by_label(name).rect();
         assert!(all.contains_rect(r), "{name} is cut off: {r:?}");
+    }
+}
+
+#[test]
+fn transcript_and_timing_are_one_click_away() {
+    let (mut h, _d, _v) = ready(6, FOUR);
+    settle(&mut h);
+    shot(&mut h, "60-bar");
+    click(&mut h, "Timing");
+    assert_eq!(app(&mut h).dialog, Some(Dialog::Timing));
+    app(&mut h).dialog = None;
+    let doc = &mut app(&mut h).doc;
+    (doc.captions[0].start, doc.captions[0].end) = (None, None);
+    settle(&mut h);
+    assert!(h.query_by_label("Timing").is_none(), "one button, not two");
+    shot(&mut h, "61-bar-untimed");
+    click(&mut h, "1 without a time");
+    assert_eq!(app(&mut h).dialog, Some(Dialog::Timing));
+    app(&mut h).dialog = None;
+    click(&mut h, "Transcript");
+    assert_eq!(app(&mut h).dialog, Some(Dialog::Transcript));
+}
+
+#[test]
+fn the_pause_button_is_symmetrical() {
+    let (mut h, _d, _v) = ready(6, FOUR);
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        h.ctx.set_pixels_per_point(scale);
+        settle(&mut h);
+        app(&mut h).play();
+        h.step();
+        h.step();
+        let r = h.get_by_label("Pause").rect();
+        let img = h.render().unwrap();
+        let at = |x: i32, y: i32| img.get_pixel(x as u32, y as u32).0;
+        let mid = |v: f32| (v * scale).round() as i32;
+        let (cx, cy) = (mid(r.center().x), mid(r.center().y));
+        for y in 0..mid(12.0) {
+            for x in 0..mid(12.0) {
+                let same = [at(cx + x, cy + y), at(cx - 1 - x, cy + y), at(cx + x, cy - 1 - y)];
+                assert!(same.iter().all(|p| p.iter().zip(same[0]).all(|(a, b)| a.abs_diff(b) <= 6)), "{x},{y} at {scale}: {same:?}");
+            }
+        }
+        if scale == 1.0 {
+            shot(&mut h, "62-pause");
+        }
+        app(&mut h).stop();
     }
 }

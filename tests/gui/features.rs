@@ -317,7 +317,9 @@ fn transcripts_are_exported() {
     settle(&mut h);
     click(&mut h, "Captions only");
     shot(&mut h, "38-export-captions");
-    click(&mut h, "Transcript");
+    // The other one is the button in the bar.
+    h.get_all_by_label("Transcript").last().unwrap().click();
+    h.run_steps(4);
     shot(&mut h, "39-export-transcript");
     let out = d.path().join("out.srt");
     app(&mut h).export_words(cue::transcript::Form::Srt, &out);

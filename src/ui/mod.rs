@@ -444,6 +444,19 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
             if ui.add_enabled_ui(redo, |ui| icon_button(ui, Icon::Redo, "Redo (Ctrl+Y)")).inner.clicked() {
                 app.undo(true);
             }
+            ui.add_space(6.0);
+            if ui.add(plain("Transcript")).clicked() {
+                app.open_script();
+            }
+            // Stands out while something is left to do.
+            let left = app.doc.untimed();
+            let button = if left > 0 { soft(&format!("{left} without a time")) } else { plain("Timing") };
+            let timing = ui.add_enabled(!app.doc.captions.is_empty(), button);
+            let tip = if left > 0 { "Set the missing times" } else { "Set when each caption is spoken" };
+            if timing.on_hover_text(tip).on_disabled_hover_text("Needs captions first").clicked() {
+                app.stop();
+                app.dialog = Some(Dialog::Timing);
+            }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
@@ -456,12 +469,6 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
                 if icon_button(ui, Icon::Keyboard, "Shortcuts (F1)").clicked() {
                     app.stop();
                     app.dialog = Some(Dialog::Shortcuts);
-                }
-                // Only there while something is left to do.
-                let left = app.doc.untimed();
-                if left > 0 && ui.add(soft(&format!("{left} without a time"))).on_hover_text("Set the missing times").clicked() {
-                    app.stop();
-                    app.dialog = Some(Dialog::Timing);
                 }
             });
             if let Some(e) = &app.unsaved {
@@ -481,15 +488,8 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
         if menu_item(ui, Icon::Folder, "Open video", true) {
             app.pick_video();
         }
-        if menu_item(ui, Icon::Lines, "Transcript", true) {
-            app.open_script();
-        }
         if menu_item(ui, Icon::Find, "Find and replace", !app.doc.captions.is_empty()) {
             app.find.get_or_insert_default().focus = true;
-        }
-        if menu_item(ui, Icon::Clock, "Timing", !app.doc.captions.is_empty()) {
-            app.stop();
-            app.dialog = Some(Dialog::Timing);
         }
         ui.add_space(6.0);
         let (icon, label) = theme_choice(app);

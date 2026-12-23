@@ -2,6 +2,7 @@
 use super::icons::Icon;
 use super::{accent, clock, edge, icon_button, icons, ink, is_light, line, muted, name_colour, on_colour, rgb, short_line};
 use crate::app::App;
+use eframe::egui::emath::GuiRounding;
 use eframe::egui::{self, pos2, vec2, FontId, PointerButton, Rect, Sense, Stroke, StrokeKind};
 
 /// Height of a row to start with, and the most it grows to.
@@ -449,8 +450,9 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
     let (icon, name) = if app.player.is_some() { (Icon::Pause, "Pause") } else { (Icon::Play, "Play") };
     play.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
     super::focus_ring(ui, &play, middle.expand(1.0), 21.0);
-    ui.painter().circle_filled(middle.center(), if play.hovered() { 20.0 } else { 18.5 }, accent());
-    icons::draw(ui.painter(), middle.center(), 21.0, icon, super::ON_ACCENT);
+    let centre = middle.center().round_to_pixels(ui.pixels_per_point());
+    ui.painter().circle_filled(centre, if play.hovered() { 20.0 } else { 18.5 }, accent());
+    icons::draw(ui.painter(), centre, 21.0, icon, super::ON_ACCENT);
     if play.on_hover_text("Space").clicked() {
         app.toggle_play();
     }
