@@ -37,6 +37,7 @@ pub fn show(app: &mut App, root: &mut egui::Ui) {
         Dialog::Timing => timing(app, ui),
         Dialog::Export => export(app, ui),
         Dialog::Credits => credits(app, ui),
+        Dialog::Shortcuts => shortcuts(ui),
     });
     // A long job must be stopped with its own button, not a stray click.
     let outside = m.should_close() && !busy && d != Dialog::Transcript;
@@ -307,6 +308,80 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
         note(ui, format!("{}x{}, {:.2} frames per second, {}", i.width, i.height, i.fps, clock(i.duration)));
     }
     ui.button("Close").clicked()
+}
+
+/// Every shortcut, as (keys, what they do). `app.rs` and `timeline.rs` act on them.
+const SHORTCUTS: &[(&str, &[(&[&str], &str)])] = &[
+    ("Video", &[
+        (&["Space"], "Play or pause"),
+        (&["Left", "Right"], "Go back or forward one frame"),
+    ]),
+    ("Captions", &[
+        (&["Up", "Down"], "Go to the previous or next caption"),
+        (&["Enter"], "Change the words (Esc when done)"),
+        (&["1", "to", "9"], "Set who said it, then go to the next"),
+        (&["I"], "Start the caption here"),
+        (&["O"], "End the caption here"),
+        (&["Delete"], "Delete the caption"),
+    ]),
+    ("Tapping along", &[
+        (&["Space"], "Hold while the line is spoken"),
+        (&["Backspace"], "Redo the last line"),
+        (&["P"], "Play or pause"),
+        (&["Esc"], "Stop tapping"),
+    ]),
+    ("Other", &[
+        (&["Ctrl", "+", "Z"], "Undo"),
+        (&["Ctrl", "+", "Y"], "Redo"),
+        (&["Ctrl", "+", "scroll"], "Zoom the timeline"),
+        (&["F1"], "Show this list"),
+    ]),
+];
+
+fn shortcuts(ui: &mut egui::Ui) -> bool {
+    ui.set_width(700.0);
+    ui.label(RichText::new("Keyboard shortcuts").size(20.0).color(super::text()));
+    ui.add_space(4.0);
+    let height = (ui.ctx().content_rect().height() - 200.0).max(160.0);
+    egui::ScrollArea::vertical().id_salt("shortcuts").max_height(height).show(ui, |ui| {
+        // Two columns that fill downwards: video and captions, then the rest.
+        ui.columns(2, |cols| {
+            for (i, (group, list)) in SHORTCUTS.iter().enumerate() {
+                let ui = &mut cols[i / 2];
+                ui.add_space(8.0);
+                ui.label(RichText::new(*group).size(15.0).color(super::accent_text()));
+                ui.add_space(2.0);
+                for (keys, what) in *list {
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(vec2(118.0, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_min_width(118.0);
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for k in *keys {
+                                key(ui, k);
+                            }
+                        });
+                        ui.label(*what);
+                    });
+                }
+            }
+        });
+    });
+    ui.add_space(10.0);
+    ui.add(primary("Close")).clicked()
+}
+
+/// One key, drawn as a key cap. The words between keys are plain text.
+fn key(ui: &mut egui::Ui, name: &str) {
+    if matches!(name, "to" | "+") {
+        ui.label(RichText::new(name).color(muted()));
+        return;
+    }
+    egui::Frame::new()
+        .fill(super::raised())
+        .stroke(super::edge())
+        .corner_radius(4)
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, |ui| ui.label(RichText::new(name).color(super::text())));
 }
 
 fn credits(app: &mut App, ui: &mut egui::Ui) -> bool {

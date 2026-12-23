@@ -185,6 +185,10 @@ fn landscape_flow() {
     cue::ui::theme(&app(&mut h).ctx.clone(), true);
     h.run_steps(2);
     shot(&mut h, "13-light");
+    click(&mut h, "Shortcuts");
+    settle(&mut h);
+    shot(&mut h, "25-shortcuts-light");
+    click(&mut h, "Close");
     app(&mut h).dialog = Some(Dialog::Export);
     settle(&mut h);
     shot(&mut h, "14-light-export");
@@ -412,6 +416,35 @@ fn text_can_be_edited_from_anywhere() {
     double(&mut h, pos2(100.0, 155.0));
     type_in(&mut h, "!");
     assert_eq!(app(&mut h).doc.captions[1].text, "30K!!!!!!!!");
+}
+
+#[test]
+fn shortcuts_are_listed() {
+    let mut h = start();
+    let dir = TempDir::new().unwrap();
+    let video = clip(dir.path(), "a longer file name for the video.mp4", "640x360", 2);
+    load(&mut h, &video);
+    app(&mut h).dialog = None;
+    h.run_steps(3);
+    click(&mut h, "Shortcuts");
+    assert_eq!(app(&mut h).dialog, Some(Dialog::Shortcuts));
+    h.get_by_label("Set who said it, then go to the next");
+    settle(&mut h);
+    shot(&mut h, "22-shortcuts");
+    click(&mut h, "Close");
+    assert_eq!(app(&mut h).dialog, None);
+    for open in [Some(Dialog::Shortcuts), None] {
+        h.key_press(Key::F1);
+        h.run_steps(3);
+        assert_eq!(app(&mut h).dialog, open);
+    }
+    // The smallest window CUE allows.
+    h.set_size(vec2(960.0, 620.0));
+    settle(&mut h);
+    shot(&mut h, "23-small-window");
+    click(&mut h, "Shortcuts");
+    settle(&mut h);
+    shot(&mut h, "24-shortcuts-small");
 }
 
 #[test]

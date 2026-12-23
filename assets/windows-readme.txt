@@ -26,7 +26,7 @@ If Auto-time says whisper-cli stopped with an error, install the
 "Microsoft Visual C++ Redistributable (x64)" from
 https://aka.ms/vc14/vc_redist.x64.exe and try again.
 
-Shortcuts
+Shortcuts (also in the app: click "Shortcuts" or press F1)
 Space          play or pause (hold it while tapping along)
 Left / Right   one frame back or forward
 Up / Down      previous or next caption

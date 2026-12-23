@@ -27,6 +27,7 @@ pub enum Dialog {
     Timing,
     Export,
     Credits,
+    Shortcuts,
 }
 
 pub enum Picked {
@@ -694,6 +695,17 @@ impl App {
     }
 
     fn keys(&mut self) {
+        let free = self.error.is_none() && self.tap.is_none() && self.listener.is_none() && !self.exporting();
+        if free && self.ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F1)) {
+            match self.dialog {
+                None => {
+                    self.stop();
+                    self.dialog = Some(Dialog::Shortcuts);
+                }
+                Some(Dialog::Shortcuts) => self.dialog = None,
+                _ => {}
+            }
+        }
         if self.ctx.text_edit_focused() || self.info.is_none() {
             return;
         }

@@ -265,6 +265,11 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
                 app.dialog = Some(Dialog::Export);
             }
             theme_button(app, ui);
+            let keys = ui.add_enabled(!locked && app.tap.is_none(), egui::Button::new("Shortcuts"));
+            if keys.on_hover_text("See every keyboard shortcut (F1)").clicked() {
+                app.stop();
+                app.dialog = Some(Dialog::Shortcuts);
+            }
             if ui.add_enabled(!locked && app.tap.is_none(), egui::Button::new("Credits")).clicked() {
                 app.stop();
                 app.dialog = Some(Dialog::Credits);
