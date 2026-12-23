@@ -2,6 +2,14 @@
 
 A small desktop app that adds colour-coded, animated captions to videos. Give it a video and a transcript that says who said what, pick a colour for each person, adjust anything you like, and export. Works with landscape and vertical video on Windows and Linux.
 
+## Download
+
+**Windows:** [download CUE-windows.zip](https://github.com/zh-xu0/cue/releases/latest/download/CUE-windows.zip), extract it and open `CUE.exe`. Nothing needs installing. Windows may warn that it does not know the app: choose **More info**, then **Run anyway**.
+
+**Linux:** [run it from the source](#run-it-on-linux).
+
+Older versions and what changed are on the [releases page](https://github.com/zh-xu0/cue/releases).
+
 ## What it does
 
 - Reads a simple transcript format, SRT or VTT, and reports lines it cannot read by number.
@@ -53,6 +61,12 @@ Then:
 ```
 
 This makes `dist/CUE-windows.zip`. Unzip it on the Windows computer and open `CUE.exe`; nothing needs installing.
+
+## Make a release
+
+1. Raise `version` in `Cargo.toml`, run `cargo build` so `Cargo.lock` follows, then commit and push.
+2. Write what changed in a text file.
+3. Run `./release.sh notes.md`. It runs the tests, builds the Windows zip and publishes it on GitHub under a tag such as `v0.1.0`. It needs the [GitHub CLI](https://cli.github.com), signed in.
 
 ## Tests
 

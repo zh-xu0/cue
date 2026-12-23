@@ -8,7 +8,12 @@ cache=dist/cache
 out=dist/CUE
 mkdir -p "$cache"
 
-cargo build --release --target "$target" --bin cue
+# Keep the folder names of this computer out of the app, since the zip is public.
+sep=$'\x1f'
+flags="--remap-path-prefix=$PWD=/cue"
+flags+="$sep--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+flags+="$sep--remap-path-prefix=${CARGO_TARGET_DIR:-$PWD/target}=/target"
+CARGO_ENCODED_RUSTFLAGS="$flags" cargo build --release --target "$target" --bin cue
 exe="${CARGO_TARGET_DIR:-target}/$target/release/cue.exe"
 
 whisper="$cache/whisper-b5907.zip"
