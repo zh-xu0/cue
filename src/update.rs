@@ -14,15 +14,21 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The code has changes that are not in the release with this number. Found
+/// out by build.rs.
+pub const UNRELEASED: bool = option_env!("CUE_UNRELEASED").is_some();
 const LATEST: &str = "https://api.github.com/repos/zh-xu0/cue/releases/latest";
 /// Where people can fetch it themselves.
 pub const PAGE: &str = "https://github.com/zh-xu0/cue/releases/latest";
-/// What a source copy needs instead, typed in its folder.
-pub const COMMAND: &str = "git pull && ./open";
 const PACKAGE: &str = "CUE-windows.zip";
 /// The folder inside the zip, and the program inside that.
 const FOLDER: &str = "CUE";
 const PROGRAM: &str = "CUE.exe";
+
+/// The version, as people see it.
+pub fn label() -> String {
+    format!("{VERSION}{}", if UNRELEASED { " + unreleased changes" } else { "" })
+}
 
 /// A version on GitHub.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +41,10 @@ pub struct Release {
 impl Release {
     pub fn megabytes(&self) -> Option<u64> {
         self.file.as_ref().map(|f| f.size.div_ceil(1_000_000))
+    }
+    /// What gets a source copy to exactly this version, typed in its folder.
+    pub fn command(&self) -> String {
+        format!("git fetch --tags && git checkout v{} && ./open", self.version)
     }
 }
 
@@ -224,7 +234,7 @@ static PLAN: Mutex<Option<(Home, String, Option<PathBuf>)>> = Mutex::new(None);
 pub fn finish() -> Option<String> {
     let (home, version, open) = PLAN.lock().unwrap().take()?;
     let mut problem = install(&home, &version, Duration::from_secs(8)).err().map(|e| {
-        format!("CUE {version} could not be installed, so you still have CUE {VERSION}. Close other CUE windows and try again.\n\n{e}")
+        format!("CUE {version} could not be installed, so you still have CUE {}. Close other CUE windows and try again.\n\n{e}", label())
     });
     if let Err(e) = std::process::Command::new(home.folder.join(&home.program)).args(open).spawn() {
         problem.get_or_insert(format!("CUE could not start again by itself. Please open it.\n\n{e}"));

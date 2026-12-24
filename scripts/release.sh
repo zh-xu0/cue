@@ -18,5 +18,5 @@ if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
 fi
 
 cargo test --locked
-scripts/package-windows.sh
+CUE_RELEASE=1 scripts/package-windows.sh
 gh release create "$tag" dist/CUE-windows.zip dist/CUE-windows.zip.sha256 --target "$commit" --title "CUE ${tag#v}" --notes-file "$notes"

@@ -15,7 +15,7 @@ fn main() -> std::process::ExitCode {
     let (usual, file) = (std::panic::take_hook(), log.clone());
     std::panic::set_hook(Box::new(move |p| {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
-            let _ = writeln!(f, "CUE {}: {p}\n{}\n", env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
+            let _ = writeln!(f, "CUE {}: {p}\n{}\n", cue::update::label(), std::backtrace::Backtrace::force_capture());
         }
         usual(p);
     }));

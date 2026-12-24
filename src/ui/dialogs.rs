@@ -662,9 +662,10 @@ fn updates(app: &mut App, ui: &mut egui::Ui) -> bool {
         if matches!(state, State::Unknown) {
             app.look_for_update();
         }
-        heading(ui, &format!("CUE {}", update::VERSION));
+        heading(ui, &format!("CUE {}", update::label()));
         match state {
             State::NoAnswer => ui.label(RichText::new("CUE could not look for updates. Check the internet connection.").color(warn())),
+            State::Newest if update::UNRELEASED => ui.label("This is newer than the last release."),
             State::Newest => ui.label("This is the newest version."),
             _ => ui.horizontal(|ui| {
                 ui.spinner();
@@ -684,7 +685,7 @@ fn updates(app: &mut App, ui: &mut egui::Ui) -> bool {
             .inner;
     };
     heading(ui, &format!("CUE {} is here", r.version));
-    note(ui, format!("You have {}.", update::VERSION));
+    note(ui, format!("You have {}.", update::label()));
     if !r.news.is_empty() {
         let tall = (ui.ctx().content_rect().height() - 380.0).clamp(80.0, 300.0);
         card(ui, |ui| {
@@ -762,10 +763,11 @@ fn updates(app: &mut App, ui: &mut egui::Ui) -> bool {
         // This copy was built from the source, which is what has to be renewed.
         _ if cfg!(not(windows)) => {
             note(ui, "To update, close CUE and run this in its folder:");
-            ui.label(RichText::new(update::COMMAND).monospace());
+            let command = r.command();
+            ui.add(egui::Label::new(RichText::new(&command).monospace()).wrap());
             ui.horizontal(|ui| {
                 if main_button(ui, "Copy", true, "") {
-                    ui.ctx().copy_text(update::COMMAND.into());
+                    ui.ctx().copy_text(command);
                     app.say("Copied");
                 }
                 close = ui.add(plain("Later")).clicked();

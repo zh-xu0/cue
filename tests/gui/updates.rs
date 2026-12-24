@@ -69,9 +69,9 @@ fn the_version_can_be_seen_and_checked() {
     let mut h = start();
     app(&mut h).updates = Updater::new(&github("0.0.1", vec![]), None);
     shot(&mut h, "update-welcome");
-    click(&mut h, &format!("Version {}", update::VERSION));
+    click(&mut h, &format!("Version {}", update::label()));
     wait(&mut h, "an answer", |a| matches!(a.updates.state(), State::Newest));
-    h.get_by_label("This is the newest version.");
+    h.get_by_label(if update::UNRELEASED { "This is newer than the last release." } else { "This is the newest version." });
     shot(&mut h, "update-newest");
     h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Look for updates when CUE opens").click();
     h.run_steps(4);
@@ -82,7 +82,7 @@ fn the_version_can_be_seen_and_checked() {
     found(&mut h);
     assert_eq!(app(&mut h).dialog, None);
     assert!(app(&mut h).error.is_none());
-    click(&mut h, &format!("Version {}", update::VERSION));
+    click(&mut h, &format!("Version {}", update::label()));
     h.get_by_label("CUE could not look for updates. Check the internet connection.");
     shot(&mut h, "update-offline");
 }
@@ -104,7 +104,7 @@ fn a_newer_version_pops_up_once_and_forces_nobody() {
     h.get_by_label("Updates itself");
     assert!(h.query_by_label_contains("get the zip").is_none());
     // Built from the source, so this copy cannot replace itself.
-    h.get_by_label(update::COMMAND);
+    h.get_by_label("git fetch --tags && git checkout v99.1.0 && ./open");
     shot(&mut h, "update-source");
     click(&mut h, "Later");
     h.run_steps(5);
@@ -136,7 +136,7 @@ fn menu_version(h: &mut H) {
     h.run_steps(3);
     click(h, "Cancel");
     click(h, "Menu");
-    h.get_by_label(&format!("Version {}", update::VERSION));
+    h.get_by_label(&format!("Version {}", update::label()));
     shot(h, "update-menu");
     click(h, "Updates");
     assert_eq!(app(h).dialog, Some(Dialog::Update));

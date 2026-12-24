@@ -8,7 +8,7 @@ pub mod timeline;
 pub mod widgets;
 
 use crate::app::{App, Dialog};
-use crate::update::{State, VERSION};
+use crate::update::{self, State};
 use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Rect, RichText, Sense, Stroke, TextStyle};
 use icons::Icon;
 pub use widgets::*;
@@ -430,9 +430,9 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
 /// The version, in the bottom right corner of the first screen.
 fn version(app: &mut App, ui: &mut egui::Ui) {
     let max = ui.max_rect().max - vec2(16.0, 12.0);
-    let corner = Rect::from_min_max(max - vec2(320.0, 32.0), max);
+    let corner = Rect::from_min_max(max - vec2(440.0, 32.0), max);
     ui.scope_builder(egui::UiBuilder::new().max_rect(corner).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
-        let b = egui::Button::new(RichText::new(format!("Version {VERSION}")).color(muted()).size(12.5)).frame(false);
+        let b = egui::Button::new(RichText::new(format!("Version {}", update::label())).color(muted()).size(12.5)).frame(false);
         if ui.add(b).on_hover_text("Look for updates").on_hover_cursor(CursorIcon::PointingHand).clicked() {
             app.dialog = Some(Dialog::Update);
         }
@@ -536,7 +536,7 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
             app.dialog = Some(Dialog::Credits);
         }
         ui.add_space(4.0);
-        ui.vertical_centered(|ui| note(ui, format!("Version {VERSION}")));
+        ui.vertical_centered(|ui| note(ui, format!("Version {}", update::label())));
     });
 }
 

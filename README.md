@@ -37,10 +37,13 @@ Then download, build and open it:
 ```
 git clone https://github.com/zh-xu0/cue.git
 cd cue
+git checkout $(git describe --tags --abbrev=0)    # the latest release
 ./open
 ```
 
-The first time takes a few minutes. After that, `./open` starts CUE. To update, run `git pull` and then `./open`.
+The first time takes a few minutes. After that, `./open` starts CUE. When there is a new release, CUE shows the command that updates it.
+
+For changes that are not released yet, run `git switch main`, `git pull` and `./open`. CUE then says "unreleased changes" after its version number.
 
 To build the Windows version yourself, see [scripts](scripts/README.md).
 
