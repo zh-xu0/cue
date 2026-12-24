@@ -2,7 +2,7 @@
 # Builds dist/CUE-windows.zip: the app plus the helper programs it needs.
 # Needs: rustup target add x86_64-pc-windows-gnu, mingw-w64-gcc, cmake, curl, unzip, bsdtar.
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 target=x86_64-pc-windows-gnu
 cache=dist/cache
 out=dist/CUE
@@ -62,7 +62,7 @@ fi
 listener="$cache/transcribe-0.6.0"
 if [ ! -f "$listener/done" ]; then
     rm -rf "$listener"
-    ./build-listener.sh windows "$cache" "$listener"
+    scripts/build-listener.sh windows "$cache" "$listener"
     touch "$listener/done"
 fi
 
@@ -91,7 +91,7 @@ CUE, Copyright (C) 2026 Zachary Xu, under the GNU GPL, version 3 or later.
 Source code of this copy: https://github.com/zh-xu0/cue/tree/$(git rev-parse HEAD)
 TXT
 cp CREDITS.md "$out/licences/CREDITS.txt"
-cp THIRD-PARTY-LICENCES.txt licences/*.txt "$out/licences/"
+cp licences/*.txt "$out/licences/"
 # The GPL asks for a pointer to the exact source of the ffmpeg that is included.
 version="$(LC_ALL=C grep -aoE 'n9\.1[-.0-9a-z]*-[0-9]{8}' "$out/tools/avutil-61.dll" | head -1)"
 [ -n "$version" ] || { echo "could not read the ffmpeg version" >&2; exit 1; }

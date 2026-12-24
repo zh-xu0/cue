@@ -52,8 +52,8 @@ pub const CREDITS: &[(&str, &[Credit])] = &[
     ]),
 ];
 
-/// Full licence texts of everything compiled into CUE. Made by third-party.py.
-pub const LICENCES: &str = include_str!("../THIRD-PARTY-LICENCES.txt");
+/// Full licence texts of everything compiled into CUE. Made by scripts/third-party.py.
+pub const LICENCES: &str = include_str!("../licences/THIRD-PARTY-LICENCES.txt");
 
 #[cfg(test)]
 mod tests {

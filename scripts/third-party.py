@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes THIRD-PARTY-LICENCES.txt and CREDITS.md. Run it after changing dependencies.
+"""Writes licences/THIRD-PARTY-LICENCES.txt and CREDITS.md. Run it after changing dependencies.
 
 Collects the licence texts of every Rust library compiled into CUE on Windows
 and Linux, plus the fonts, theme and speech tools it uses.
@@ -9,7 +9,7 @@ import pathlib
 import re
 import subprocess
 
-root = pathlib.Path(__file__).resolve().parent
+root = pathlib.Path(__file__).resolve().parent.parent
 pkgs = {}
 for target in ("x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu"):
     meta = json.loads(subprocess.check_output(
@@ -62,7 +62,7 @@ out = ["Licences of the software, fonts and other work used in CUE", "",
        f"{line}\nPublished without a licence file. Their stated licence and authors are:\n{line}", *missing, ""]
 for text, who in texts.values():
     out += [line, "Applies to: " + ", ".join(dict.fromkeys(who)), line, text, ""]
-(root / "THIRD-PARTY-LICENCES.txt").write_text("\n".join(out), "utf-8")
+(root / "licences/THIRD-PARTY-LICENCES.txt").write_text("\n".join(out), "utf-8")
 
 src = (root / "src/credits.rs").read_text("utf-8")
 md = ["# Credits", "", "CUE is made by Zachary Xu and is under the [GNU GPL, version 3 or later](LICENSE). It is built on the work of the people below. Thank you.", ""]
@@ -73,7 +73,7 @@ for m in re.finditer(rf'\({s}, &\[(.*?)\n    \]\)', src, re.S):
     md.append("")
 md += ["## Everything else", "",
        f"CUE also uses {len(index)} Rust libraries in total, counting the ones above and the libraries they need. "
-       "They are all listed, with full licence texts, in [THIRD-PARTY-LICENCES.txt](THIRD-PARTY-LICENCES.txt).", "",
+       "They are all listed, with full licence texts, in [THIRD-PARTY-LICENCES.txt](licences/THIRD-PARTY-LICENCES.txt).", "",
        "CUE is an independent project. It is not made or endorsed by any of the projects or companies named here.", ""]
 (root / "CREDITS.md").write_text("\n".join(md), "utf-8")
 print(f"{len(index)} libraries, {len(texts)} licence texts, {len(missing)} without a file")

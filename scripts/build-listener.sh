@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds transcribe-cli, the program that listens to English speech.
-# Usage: ./build-listener.sh linux|windows CACHE-FOLDER OUTPUT-FOLDER
+# Usage: scripts/build-listener.sh linux|windows CACHE-FOLDER OUTPUT-FOLDER
 set -euo pipefail
 system="$1" cache="$(realpath "$2")" out="$(realpath -m "$3")"
 version=0.6.0

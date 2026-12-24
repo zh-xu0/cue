@@ -24,7 +24,7 @@ if [ ! -x "$tools/transcribe-cli" ] && ! command -v transcribe-cli >/dev/null; t
     if command -v cmake >/dev/null; then
         echo "Building the program that listens to English. This happens only once and takes a minute or two."
         mkdir -p "$here/dist/cache"
-        "$here/build-listener.sh" linux "$here/dist/cache" "$tools" ||
+        "$here/scripts/build-listener.sh" linux "$here/dist/cache" "$tools" ||
             echo "Could not build it. Everything except listening to English will still work." >&2
     else
         echo "Install cmake to let CUE listen to English. Everything else works without it." >&2
