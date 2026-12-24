@@ -2,6 +2,8 @@
 
 CUE adds colour-coded, animated captions to videos. Give it a video and say who said what, pick a colour for each person, and export. It works on Windows and Linux, with landscape and vertical videos.
 
+![CUE with a video of a campsite at sunset. Two people talk at once, one captioned in green and one in white, and every caption is on a timeline below.](.github/screenshot.png)
+
 ## What it does
 
 - **Writes the captions for you**, or reads your transcript: plain text, SRT, VTT, or one copied from YouTube. Listening happens on your own computer, best in English and in 20 other languages too.
