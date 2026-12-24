@@ -37,6 +37,7 @@ pub const CREDITS: &[(&str, &[Credit])] = &[
         c("FFmpeg", "the FFmpeg developers", "reading, playing and exporting video", "GPL 3 (the Windows build in the CUE zip)", "https://ffmpeg.org"),
         c("libass", "the libass contributors", "drawing captions in exports, inside FFmpeg", "ISC", "https://github.com/libass/libass"),
         c("x264", "the x264 project", "encoding exported videos, inside FFmpeg", "GPL 2 or later", "https://www.videolan.org/developers/x264.html"),
+        c("x265", "MulticoreWare and the x265 contributors", "encoding exported videos in H.265, inside FFmpeg", "GPL 2 or later", "https://github.com/Multicorewareinc/x265"),
         c("FFmpeg-Builds", "BtbN and contributors", "the ready-made Windows build of FFmpeg", "MIT (build scripts)", "https://github.com/BtbN/FFmpeg-Builds"),
     ]),
     ("App", &[
@@ -74,7 +75,8 @@ mod tests {
     #[test]
     fn licence_file_covers_the_named_parts() {
         for s in ["Copyright (c) 2021 Catppuccin", "Copyright (c) 2022 OpenAI", "The transcribe.cpp authors", "Silero", "miniz", "The ggml authors", "The Anton Project Authors",
-            "UBUNTU FONT LICENCE", "Source Foundry Authors", "John Slegers", "Twitter, Inc", "egui 0.38", "cpal 0.18"] {
+            "UBUNTU FONT LICENCE", "Source Foundry Authors", "John Slegers", "Twitter, Inc", "egui 0.38", "cpal 0.18",
+            "The Chromium Authors", "Copyright 2024 Mozilla Foundation", "Jeffrey Quesnelle and Bowen Peng", "Sean Barrett", "miniaudio"] {
             assert!(LICENCES.contains(s), "missing: {s}");
         }
     }

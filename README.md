@@ -118,7 +118,7 @@ Made by Zachary Xu, with the work of many others:
 - **Colours:** [Catppuccin](https://github.com/catppuccin/catppuccin) Macchiato and Latte
 - **Speech recognition:** [Cohere Transcribe 2.0 nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) by Cohere, [Whisper](https://github.com/openai/whisper) by OpenAI, [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
 - **Fonts and emoji:** [Anton](https://github.com/googlefonts/AntonFont), [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic), and [Twemoji](https://github.com/jdecked/twemoji) by Twitter, Inc and other contributors ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted into a font)
-- **Video:** [FFmpeg](https://ffmpeg.org), with libass and x264
+- **Video:** [FFmpeg](https://ffmpeg.org), with libass, x264 and x265
 - **Interface:** [egui](https://github.com/emilk/egui)
 
 [CREDITS.md](CREDITS.md) lists everyone and their licences.

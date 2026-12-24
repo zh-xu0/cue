@@ -36,6 +36,7 @@ CUE is made by Zachary Xu and is under the [GNU GPL, version 3 or later](LICENSE
 | [FFmpeg](https://ffmpeg.org) | the FFmpeg developers | reading, playing and exporting video | GPL 3 (the Windows build in the CUE zip) |
 | [libass](https://github.com/libass/libass) | the libass contributors | drawing captions in exports, inside FFmpeg | ISC |
 | [x264](https://www.videolan.org/developers/x264.html) | the x264 project | encoding exported videos, inside FFmpeg | GPL 2 or later |
+| [x265](https://github.com/Multicorewareinc/x265) | MulticoreWare and the x265 contributors | encoding exported videos in H.265, inside FFmpeg | GPL 2 or later |
 | [FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) | BtbN and contributors | the ready-made Windows build of FFmpeg | MIT (build scripts) |
 
 ## App

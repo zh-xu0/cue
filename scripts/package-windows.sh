@@ -102,8 +102,8 @@ https://github.com/BtbN/FFmpeg-Builds
 
 FFmpeg source code:             https://github.com/FFmpeg/FFmpeg (the code after "g" above is the commit)
 Build scripts and library list: https://github.com/BtbN/FFmpeg-Builds
-The build also contains libass, x264 and other libraries, each under its own
-licence. The build scripts give the source and exact version of each one.
+The build also contains libass, x264, x265 and other libraries, each under its
+own licence. The build scripts give the source and exact version of each one.
 TXT
 sed 's/$/\r/' assets/windows-readme.txt > "$out/READ ME.txt"
 (cd dist && bsdtar --format zip -cf CUE-windows.zip CUE)

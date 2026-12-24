@@ -36,6 +36,7 @@ for p in sorted(pkgs.values(), key=lambda p: (p["name"], p["version"])):
     who = f"{p['name']} {p['version']}"
     index.append(f"{who}  |  {p['license'] or 'see licence file'}  |  {p['repository'] or ''}")
     folder = pathlib.Path(p["manifest_path"]).parent
+    # Notices that are only inside the code are not found. Those are added by hand below.
     files = [f for f in sorted(folder.rglob("*")) if f.is_file() and pattern.match(f.name)
              and f.suffix.lower() not in (".rs", ".py", ".html") and f.stat().st_size < 200_000]
     if p["name"] == "epaint_default_fonts":
@@ -46,9 +47,10 @@ for p in sorted(pkgs.values(), key=lambda p: (p["name"], p["version"])):
         missing.append(f"{who}  |  {p['license']}  |  by {re.sub(r' *<[^>]*>', '', ', '.join(p['authors'])) or 'its contributors'}")
 
 for name, who in (("Catppuccin-MIT", "Catppuccin (theme colours)"), ("Whisper-OpenAI-MIT", "Whisper (speech models)"),
-                  ("whisper.cpp-MIT", "whisper.cpp"), ("transcribe.cpp-MIT", "transcribe.cpp and what it includes"), ("mingw-w64-runtime", "mingw-w64 runtime (Windows only)"), ("Anton-OFL", "Anton (font)"), ("Noto-OFL", "Noto Sans (font)"),
+                  ("whisper.cpp-MIT", "whisper.cpp and what it includes"), ("transcribe.cpp-MIT", "transcribe.cpp and what it includes"), ("mingw-w64-runtime", "mingw-w64 runtime (Windows only)"), ("Anton-OFL", "Anton (font)"), ("Noto-OFL", "Noto Sans (font)"),
                   ("Twemoji-CC-BY-4.0", "Twemoji (emoji in captions)"),
-                  ("egui-MIT", "egui, eframe and the other egui libraries"), ("BSL-1.0", "clipboard-win")):
+                  ("egui-MIT", "egui, eframe and the other egui libraries"), ("BSL-1.0", "clipboard-win"),
+                  ("AccessKit-Chromium-BSD", "AccessKit")):
     add((root / "licences" / f"{name}.txt").read_text("utf-8"), who)
 
 line = "=" * 78
