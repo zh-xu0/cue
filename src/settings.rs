@@ -42,6 +42,10 @@ pub struct Settings {
     /// The kind of transcript exported last, and whether it leaves out who is speaking.
     pub words: crate::transcript::Form,
     pub hide_names: bool,
+    /// Do not look for a newer CUE when it opens.
+    pub no_update_check: bool,
+    /// The newer version that was shown already, so it does not pop up again.
+    pub update_shown: Option<String>,
     /// The file could not be read, so it is not written either.
     #[serde(skip)]
     pub keep_file: bool,

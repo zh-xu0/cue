@@ -8,6 +8,7 @@ pub mod timeline;
 pub mod widgets;
 
 use crate::app::{App, Dialog};
+use crate::update::{State, VERSION};
 use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Rect, RichText, Sense, Stroke, TextStyle};
 use icons::Icon;
 pub use widgets::*;
@@ -423,6 +424,20 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
             app.dialog = Some(Dialog::Credits);
         }
     });
+    version(app, ui);
+}
+
+/// The version, in the bottom right corner of the first screen.
+fn version(app: &mut App, ui: &mut egui::Ui) {
+    let max = ui.max_rect().max - vec2(16.0, 12.0);
+    let corner = Rect::from_min_max(max - vec2(320.0, 32.0), max);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(corner).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+        let b = egui::Button::new(RichText::new(format!("Version {VERSION}")).color(muted()).size(12.5)).frame(false);
+        if ui.add(b).on_hover_text("Look for updates").on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            app.dialog = Some(Dialog::Update);
+        }
+        update_button(app, ui);
+    });
 }
 
 fn theme_choice(app: &App) -> (Icon, &'static str) {
@@ -471,6 +486,7 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
                     app.dialog = Some(Dialog::Shortcuts);
                 }
             });
+            ui.add_enabled_ui(free, |ui| update_button(app, ui));
             if let Some(e) = &app.unsaved {
                 let warning = egui::Label::new(bold("Not saved", 12.5).color(warn())).sense(Sense::hover());
                 ui.add(warning).on_hover_text(format!("CUE keeps trying. Is the drive full or unplugged?\n{e}"));
@@ -478,6 +494,21 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
             ui.add(egui::Label::new(RichText::new(app.message()).color(muted())).truncate());
         });
     });
+}
+
+/// Only there when a newer version is. It also shows how far the download is.
+fn update_button(app: &mut App, ui: &mut egui::Ui) {
+    let text = match app.updates.state() {
+        State::Found(_) | State::Failed(..) => "Update".to_string(),
+        State::Fetching(_, d) => format!("Updating {:.0}%", d.map_or(0.0, |d| d.fraction() * 100.0).floor()),
+        State::Unpacking(_) => "Updating 100%".into(),
+        State::Ready(_) => "Restart to update".into(),
+        State::Unknown | State::Looking | State::Newest | State::NoAnswer => return,
+    };
+    if ui.add(soft(&text)).clicked() {
+        app.stop();
+        app.dialog = Some(Dialog::Update);
+    }
 }
 
 fn menu(app: &mut App, ui: &mut egui::Ui) {
@@ -496,10 +527,16 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
         if menu_item(ui, icon, label, true) {
             app.set_light(!app.settings.light);
         }
+        if menu_item(ui, Icon::Update, "Updates", true) {
+            app.stop();
+            app.dialog = Some(Dialog::Update);
+        }
         if menu_item(ui, Icon::Heart, "Credits", true) {
             app.stop();
             app.dialog = Some(Dialog::Credits);
         }
+        ui.add_space(4.0);
+        ui.vertical_centered(|ui| note(ui, format!("Version {VERSION}")));
     });
 }
 

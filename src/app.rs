@@ -6,6 +6,7 @@ use crate::model::{self, Caption, Doc, History, Style};
 use crate::settings::{self, Settings};
 use crate::timing::{self, Listener, Model, Status, Tap, Task};
 use crate::transcript::{self, Parsed};
+use crate::update::{self, Updater};
 use crate::{tools, ui};
 use eframe::egui::{self, Key, Modifiers, TextureHandle};
 use std::collections::{BTreeSet, HashMap};
@@ -30,6 +31,7 @@ pub enum Dialog {
     Export,
     Credits,
     Shortcuts,
+    Update,
 }
 
 /// The three things that can be exported.
@@ -151,6 +153,9 @@ pub struct App {
     disk: Option<(PathBuf, model::Stamp)>,
     pub ask: Option<Ask>,
     closing: bool,
+    pub updates: Updater,
+    /// The window is closing to install an update.
+    restarting: bool,
     pub error: Option<String>,
     pub show_licences: bool,
 
@@ -174,7 +179,11 @@ const SAVE: Duration = Duration::from_secs(2);
 
 impl App {
     pub fn new(ctx: &egui::Context) -> App {
-        App::with_settings(ctx, Settings::file())
+        let app = App::with_settings(ctx, Settings::file());
+        if !app.settings.no_update_check {
+            app.look_for_update();
+        }
+        app
     }
 
     pub fn with_settings(ctx: &egui::Context, settings_file: PathBuf) -> App {
@@ -239,6 +248,8 @@ impl App {
             disk: None,
             ask: None,
             closing: false,
+            updates: Updater::default(),
+            restarting: false,
             error: None,
             show_licences: false,
             placed: Default::default(),
@@ -269,6 +280,41 @@ impl App {
         self.keep_settings();
     }
 
+    // ---- updates -----------------------------------------------------------
+
+    pub fn look_for_update(&self) {
+        let ctx = self.ctx.clone();
+        self.updates.look(move || ctx.request_repaint());
+    }
+
+    pub fn fetch_update(&self) {
+        let ctx = self.ctx.clone();
+        self.updates.fetch(move || ctx.request_repaint());
+    }
+
+    /// Closes CUE, installs the update and opens CUE again.
+    pub fn restart_to_update(&mut self) {
+        self.restarting = true;
+        self.dialog = None;
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// Shows a new version once, when nobody is in the middle of something.
+    /// After that it is only a button.
+    fn offer_update(&mut self) {
+        if self.dialog.is_some() || self.error.is_some() || self.ask.is_some() || self.tap.is_some() || self.player.is_some() || self.locked() {
+            return;
+        }
+        let busy = self.ctx.text_edit_focused() || egui::Popup::is_any_open(&self.ctx) || self.ctx.input(|i| i.pointer.any_down());
+        if let (false, update::State::Found(r) | update::State::Ready(r)) = (busy, self.updates.state()) {
+            if self.settings.update_shown.as_ref() != Some(&r.version) {
+                self.settings.update_shown = Some(r.version);
+                self.keep_settings();
+                self.dialog = Some(Dialog::Update);
+            }
+        }
+    }
+
     /// Remembers the volume and the place in the video, for next time.
     fn keep_place(&mut self) {
         self.settings.volume = Some(self.volume);
@@ -278,7 +324,7 @@ impl App {
         self.keep_settings();
     }
 
-    fn keep_settings(&mut self) {
+    pub fn keep_settings(&mut self) {
         if self.settings != self.settings_saved {
             self.settings.save(&self.settings_file);
             self.settings_saved = self.settings.clone();
@@ -419,6 +465,7 @@ impl App {
     /// Does what was asked about, or leaves things as they are.
     pub fn answer(&mut self, yes: bool) {
         let Some(ask) = self.ask.take() else { return };
+        self.restarting &= yes;
         match ask {
             Ask::Open(p) if yes => match media::probe(&p) {
                 Ok(i) => self.show_video(i),
@@ -1682,6 +1729,7 @@ impl App {
         }
         self.background();
         self.guard_close();
+        self.offer_update();
         self.keys();
         ui::draw(self, root);
         let busy = self.ctx.input(|i| i.pointer.any_down()) || self.ctx.text_edit_focused() || self.tap.as_ref().is_some_and(|t| t.pressed.is_some());
@@ -1700,6 +1748,9 @@ impl App {
             let _ = model::save(&self.doc, &model::backup_path(&model::project_path(&info.path)));
         }
         self.keep_place();
+        if self.restarting {
+            self.updates.install_after_closing(self.info.as_ref().map(|i| tools::absolute(&i.path)));
+        }
         // Give running helpers a moment to stop, so none is left behind.
         use std::sync::atomic::Ordering::Relaxed;
         if let Some(j) = &self.job {

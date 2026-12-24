@@ -47,7 +47,8 @@ pub const CREDITS: &[(&str, &[Credit])] = &[
         c("ttf-parser", "the ttf-parser authors", "reading fonts", "MIT or Apache 2.0", "https://github.com/harfbuzz/ttf-parser"),
         c("ab_glyph", "Alex Butler and contributors", "drawing captions in the preview", "Apache 2.0", "https://github.com/alexheretic/ab-glyph"),
         c("serde", "David Tolnay, Erick Tryzelaar and contributors", "saving projects", "MIT or Apache 2.0", "https://serde.rs"),
-        c("ureq", "Martin Algesten and contributors", "downloading the speech models", "MIT or Apache 2.0", "https://github.com/algesten/ureq"),
+        c("zip", "Mathijs van de Nes, Chris Hennick and contributors", "unpacking updates", "MIT", "https://github.com/zip-rs/zip2"),
+        c("ureq", "Martin Algesten and contributors", "downloading the speech models and updates", "MIT or Apache 2.0", "https://github.com/algesten/ureq"),
     ]),
 ];
 

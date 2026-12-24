@@ -113,7 +113,7 @@ pub fn clean_up() {
         parts.len() == 4 && parts[0] == "cue" && parts[1..].iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
     };
     let data = data_dir();
-    for dir in [std::env::temp_dir(), data.join("work"), data.join("models")] {
+    for dir in [std::env::temp_dir(), data.join("work"), data.join("models"), data.join("updates")] {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let (name, Ok(kind)) = (e.file_name(), e.file_type()) else { continue };
             // Another copy of CUE may be using a newer one.

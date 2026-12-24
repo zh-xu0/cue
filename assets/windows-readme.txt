@@ -40,6 +40,13 @@ for English, up to 488 MB for other languages. After that it works offline.
 Your videos never leave your computer.
 CUE needs Windows 10 or 11, 64-bit. Nothing else has to be installed.
 
+Updates
+CUE asks GitHub for a newer version when it opens, and sends nothing about you
+or your videos. If there is one, press "Download", go on working, and press
+"Restart to update" when it suits you. The same window, "Updates" in the menu,
+shows your version and has a switch to turn this off.
+Keep the CUE folder where Windows lets you change files, such as Documents.
+
 Fonts
 In the Style tab, click the font's name to use any font on your computer. A
 project opened on a computer without that font uses another one and says so.

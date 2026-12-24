@@ -49,10 +49,11 @@ CUE is made by Zachary Xu and is under the [GNU GPL, version 3 or later](LICENSE
 | [ttf-parser](https://github.com/harfbuzz/ttf-parser) | the ttf-parser authors | reading fonts | MIT or Apache 2.0 |
 | [ab_glyph](https://github.com/alexheretic/ab-glyph) | Alex Butler and contributors | drawing captions in the preview | Apache 2.0 |
 | [serde](https://serde.rs) | David Tolnay, Erick Tryzelaar and contributors | saving projects | MIT or Apache 2.0 |
-| [ureq](https://github.com/algesten/ureq) | Martin Algesten and contributors | downloading the speech models | MIT or Apache 2.0 |
+| [zip](https://github.com/zip-rs/zip2) | Mathijs van de Nes, Chris Hennick and contributors | unpacking updates | MIT |
+| [ureq](https://github.com/algesten/ureq) | Martin Algesten and contributors | downloading the speech models and updates | MIT or Apache 2.0 |
 
 ## Everything else
 
-CUE also uses 300 Rust libraries in total, counting the ones above and the libraries they need. They are all listed, with full licence texts, in [THIRD-PARTY-LICENCES.txt](THIRD-PARTY-LICENCES.txt).
+CUE also uses 306 Rust libraries in total, counting the ones above and the libraries they need. They are all listed, with full licence texts, in [THIRD-PARTY-LICENCES.txt](THIRD-PARTY-LICENCES.txt).
 
 CUE is an independent project. It is not made or endorsed by any of the projects or companies named here.

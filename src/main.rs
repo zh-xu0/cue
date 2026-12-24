@@ -19,9 +19,17 @@ fn main() -> std::process::ExitCode {
         }
         usual(p);
     }));
-    std::thread::spawn(cue::tools::clean_up);
+    std::thread::spawn(|| {
+        cue::tools::clean_up();
+        cue::update::clean_up();
+    });
     match std::panic::catch_unwind(run) {
-        Ok(Ok(())) => return std::process::ExitCode::SUCCESS,
+        Ok(Ok(())) => {
+            if let Some(problem) = cue::update::finish() {
+                sorry(&problem);
+            }
+            return std::process::ExitCode::SUCCESS;
+        }
         Ok(Err(e)) => sorry(&format!("CUE could not open its window: {e}\n\nUpdating the graphics driver usually helps.")),
         Err(_) => sorry(&format!("CUE stopped because of a mistake in the program. Your captions were saved a moment ago.\n\nDetails: {}", log.display())),
     }

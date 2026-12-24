@@ -2,6 +2,7 @@
 pub mod app;
 pub mod ass;
 pub mod credits;
+pub mod download;
 pub mod emoji;
 pub mod export;
 pub mod font;
@@ -15,3 +16,4 @@ pub mod timing;
 pub mod tools;
 pub mod transcript;
 pub mod ui;
+pub mod update;

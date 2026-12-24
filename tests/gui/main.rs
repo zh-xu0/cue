@@ -3,6 +3,7 @@
 mod features;
 mod fixes;
 mod habits;
+mod updates;
 
 use cue::app::{App, Dialog, Scope};
 use cue::tools::TempDir;
@@ -661,7 +662,8 @@ fn english_has_its_own_speech_model() {
 
 #[test]
 fn model_download_shows_amount_and_speed() {
-    use cue::timing::{Download, Listener, Status};
+    use cue::download::Download;
+    use cue::timing::{Listener, Status};
     let mut h = start();
     let dir = TempDir::new().unwrap();
     let video = clip(dir.path(), "v.mp4", "640x360", 3);

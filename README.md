@@ -8,6 +8,8 @@ A small desktop app that adds colour-coded, animated captions to videos. Give it
 
 **Linux:** [run it from the source](#run-it-on-linux).
 
+CUE looks for a newer version when it opens. On Windows it can also download and install it for you, whenever you like.
+
 Older versions and what changed are on the [releases page](https://github.com/zh-xu0/cue/releases).
 
 ## What it does
@@ -31,6 +33,7 @@ Older versions and what changed are on the [releases page](https://github.com/zh
 - Draws colour emoji, the same in the preview and the export. In a caption, press Windows + . to pick one.
 - Has a dark and a light theme.
 - Opens the way you left it: window size, place on the screen, fullscreen, panels, volume and your spot in each video. (On Linux with Wayland, the desktop decides where windows go.)
+- Tells you when there is a newer version. On Windows it downloads it while you work and installs it when you press **Restart to update**. Your version number is in the menu.
 - Saves as you go, next to the video, in a file ending `.cue.json`. If two windows change the same video, it asks which version to use and keeps both.
 
 ## Transcript format
@@ -51,6 +54,8 @@ Needs Rust, a C compiler, `ffmpeg` (with libass) and the ALSA development files.
 ./open
 ./open video.mp4 transcript.txt
 ```
+
+To update, run `git pull`, then `./open` again. CUE tells you when there is something new.
 
 For automatic timing, the first run also builds `transcribe-cli` (this needs `cmake` and takes a minute or two) and fetches `whisper-cli`, unless they are installed.
 
@@ -78,6 +83,8 @@ The first time, this also builds `transcribe-cli` and `whisper-cli`, which takes
 2. Write what changed in a text file.
 3. Run `./release.sh notes.md`. It runs the tests, builds the Windows zip and publishes it on GitHub under a tag such as `v0.1.0`. It needs the [GitHub CLI](https://cli.github.com), signed in.
 
+Everyone's CUE then offers that version, and shows the text of the release. It leaves out anything under the heading `## Download`. Do not rename `CUE-windows.zip` or the `CUE` folder inside it, because older versions look for those names.
+
 ## Tests
 
 ```
@@ -97,6 +104,7 @@ The tests render real clips with ffmpeg and check that the preview and the expor
 | `src/raster.rs`, `src/ui/preview.rs` | the live preview |
 | `src/timing/` | tapping along, the speech models, listening and matching the words |
 | `src/settings.rs` | what CUE remembers between videos |
+| `src/update.rs`, `src/download.rs` | finding, fetching and installing a newer version |
 | `src/media.rs` | video details and playback |
 
 ## Licence

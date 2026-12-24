@@ -6,10 +6,11 @@ mod phrases;
 mod tap;
 
 pub use align::{align, Outcome};
-pub use model::{Download, Model};
+pub use model::Model;
 pub use phrases::phrases;
 pub use tap::{Tap, REACTION};
 
+use crate::download::Download;
 use crate::media::VideoInfo;
 use crate::model::Doc;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -5,6 +5,7 @@ use crate::credits::{CREDITS, LICENCES};
 use crate::export::{Format, Kind, State, Video};
 use crate::timing::{Model, Status, LANGUAGES};
 use crate::transcript::Form;
+use crate::update::{self, News};
 use crate::{tools, transcript};
 use eframe::egui::{self, vec2, Id, RichText};
 use std::path::Path;
@@ -114,6 +115,7 @@ pub fn show(app: &mut App, root: &mut egui::Ui) {
         Dialog::Export => export(app, ui),
         Dialog::Credits => credits(app, ui),
         Dialog::Shortcuts => shortcuts(ui),
+        Dialog::Update => updates(app, ui),
     });
     // A long job must be stopped with its own button, not a stray click.
     let outside = m.should_close() && !busy && !popup && d != Dialog::Transcript;
@@ -649,6 +651,150 @@ fn credits(app: &mut App, ui: &mut egui::Ui) -> bool {
         ui.add(plain("Close")).clicked()
     })
     .inner
+}
+
+/// The version that is running, and a newer one if there is.
+fn updates(app: &mut App, ui: &mut egui::Ui) -> bool {
+    use update::State;
+    ui.set_width(480.0);
+    let state = app.updates.state();
+    let Some(r) = state.release() else {
+        if matches!(state, State::Unknown) {
+            app.look_for_update();
+        }
+        heading(ui, &format!("CUE {}", update::VERSION));
+        match state {
+            State::NoAnswer => ui.label(RichText::new("CUE could not look for updates. Check the internet connection.").color(warn())),
+            State::Newest => ui.label("This is the newest version."),
+            _ => ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Looking for updates")
+            })
+            .inner,
+        };
+        look_by_itself(app, ui);
+        return ui
+            .horizontal(|ui| {
+                let done = matches!(state, State::Newest | State::NoAnswer);
+                if ui.add_enabled(done, plain("Look again")).clicked() {
+                    app.look_for_update();
+                }
+                ui.add(plain("Close")).clicked()
+            })
+            .inner;
+    };
+    heading(ui, &format!("CUE {} is here", r.version));
+    note(ui, format!("You have {}.", update::VERSION));
+    if !r.news.is_empty() {
+        let tall = (ui.ctx().content_rect().height() - 380.0).clamp(80.0, 300.0);
+        card(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("news").max_height(tall).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                for n in &r.news {
+                    match n {
+                        News::Heading(t) => small_heading(ui, t),
+                        News::Text(t) => drop(ui.add(egui::Label::new(t).wrap())),
+                        News::Point(t) => drop(ui.horizontal_top(|ui| {
+                            ui.label(RichText::new("\u{2022}").color(accent()));
+                            ui.add(egui::Label::new(t).wrap());
+                        })),
+                    }
+                }
+            });
+        });
+    }
+    if matches!(state, State::Found(_)) {
+        look_by_itself(app, ui);
+    }
+    let mut close = false;
+    match &state {
+        State::Fetching(_, d) => {
+            ui.add(egui::ProgressBar::new(d.as_ref().map_or(0.0, |d| d.fraction())).fill(accent()));
+            ui.horizontal(|ui| match d {
+                Some(d) => {
+                    ui.label(d.amount());
+                    ui.label(RichText::new(d.pace()).color(muted()));
+                }
+                None => drop(ui.label("Connecting")),
+            });
+            // Nothing wakes the window while the connection is stuck.
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+            ui.horizontal(|ui| {
+                close = main_button(ui, "Keep working", true, "");
+                if ui.add_enabled(!app.updates.cancelling(), plain("Cancel the download")).clicked() {
+                    app.updates.cancel();
+                }
+            });
+        }
+        State::Unpacking(_) => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Almost ready");
+            });
+            close = ui.add(plain("Keep working")).clicked();
+        }
+        State::Ready(_) => {
+            note(ui, match app.info {
+                Some(_) => "CUE saves your captions, closes for a moment, and opens this video again.",
+                None => "CUE closes for a moment and opens again.",
+            });
+            ui.horizontal(|ui| {
+                if main_button(ui, "Restart to update", true, "") {
+                    app.restart_to_update();
+                }
+                close = ui.add(plain("Later")).clicked();
+            });
+        }
+        _ if app.updates.can_install(r) => {
+            if let State::Failed(_, e) = &state {
+                problem(ui, e);
+            }
+            ui.horizontal(|ui| {
+                let size = r.megabytes().map_or(String::new(), |m| format!(" ({m} MB)"));
+                let text = if matches!(state, State::Failed(..)) { "Try again".into() } else { format!("Download{size}") };
+                if main_button(ui, &text, true, "") {
+                    app.fetch_update();
+                }
+                close = ui.add(plain("Later")).clicked();
+                ui.hyperlink_to("Website", update::PAGE);
+            });
+        }
+        // This copy was built from the source, which is what has to be renewed.
+        _ if cfg!(not(windows)) => {
+            note(ui, "To update, close CUE and run this in its folder:");
+            ui.label(RichText::new(update::COMMAND).monospace());
+            ui.horizontal(|ui| {
+                if main_button(ui, "Copy", true, "") {
+                    ui.ctx().copy_text(update::COMMAND.into());
+                    app.say("Copied");
+                }
+                close = ui.add(plain("Later")).clicked();
+                ui.hyperlink_to("Website", update::PAGE);
+            });
+        }
+        _ => {
+            ui.horizontal(|ui| {
+                if main_button(ui, "Open the download page", true, "") {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(update::PAGE));
+                }
+                close = ui.add(plain("Later")).clicked();
+            });
+        }
+    }
+    close
+}
+
+fn look_by_itself(app: &mut App, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        let mut on = !app.settings.no_update_check;
+        let label = "Look for updates when CUE opens";
+        if switch(ui, &mut on, label).changed() {
+            app.settings.no_update_check = !on;
+            app.keep_settings();
+        }
+        ui.label(label);
+    });
+    ui.add_space(2.0);
 }
 
 fn reveal(p: &Path) {

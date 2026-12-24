@@ -27,6 +27,7 @@ pub enum Icon {
     Loop,
     Split,
     Merge,
+    Update,
 }
 
 /// The app's own icon, the same as assets/icon/icon.svg.
@@ -178,6 +179,11 @@ pub fn draw(p: &Painter, centre: Pos2, size: f32, icon: Icon, col: Color32) {
             line(&[(3.5, 5.5), (8.0, 5.5), (13.0, 12.0), (20.5, 12.0)]);
             line(&[(3.5, 18.5), (8.0, 18.5), (13.0, 12.0)]);
             line(&[(17.0, 8.0), (20.8, 12.0), (17.0, 16.0)]);
+        }
+        Icon::Update => {
+            arc(12.0, 12.0, 9.0, 0.0, TAU);
+            line(&[(12.0, 16.5), (12.0, 7.8)]);
+            line(&[(8.3, 11.3), (12.0, 7.6), (15.7, 11.3)]);
         }
     }
 }
