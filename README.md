@@ -4,6 +4,10 @@ CUE adds colour-coded, animated captions to videos. Give it a video and say who 
 
 ![CUE with a video of a campsite at sunset. Two people talk at once, one captioned in green and one in white, and every caption is on a timeline below.](.github/screenshot.png)
 
+The captions in the finished video:
+
+![Captions pop in one after another over a campsite at sunset, in a colour for each person. When two people talk at once, their captions stack.](.github/captions.webp)
+
 ## What it does
 
 - **Writes the captions for you**, or reads your transcript: plain text, SRT, VTT, or one copied from YouTube. Listening happens on your own computer, best in English and in 20 other languages too.
