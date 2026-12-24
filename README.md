@@ -17,6 +17,14 @@ The captions in the finished video:
 - **Exports** a finished MP4 or MOV, only the captions on a see-through video for DaVinci Resolve, or the words as SRT, VTT or text.
 - **Saves as you go**, next to your video.
 
+## What you need
+
+**Windows:** 64-bit Windows 10 or 11. There is nothing else to install: the video and speech programs are in the zip, and the Visual C++ Redistributable is not needed. If CUE cannot open its window, update the graphics driver: [NVIDIA](https://www.nvidia.com/en-us/drivers/), [AMD](https://www.amd.com/en/support/download/drivers.html) or [Intel](https://www.intel.com/content/www/us/en/download-center/home.html).
+
+**Linux:** [Git](https://git-scm.com), [Rust](https://rustup.rs), [CMake](https://cmake.org/download/), [FFmpeg](https://ffmpeg.org/download.html), a C and C++ compiler, and the ALSA development files. [The commands below](#linux) install them, except Rust on Debian and Ubuntu.
+
+**Space and internet:** the Windows app takes about 300 MB. Linux needs more, because it builds the app. The first time CUE listens to a video it downloads a speech model: 335 MB for English, up to 488 MB for other languages. After that it works without the internet.
+
 ## Install
 
 ### Windows 10 or 11
