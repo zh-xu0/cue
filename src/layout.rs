@@ -42,17 +42,21 @@ fn back_pad(st: &Style) -> Option<(f32, f32)> {
 
 /// Cuts a word that is wider than a whole line into pieces that fit.
 fn pieces(word: &str, max: f32, measure: &impl Fn(&str) -> f32) -> Vec<String> {
+    let words = crate::shape::words(word);
+    if words.len() > 1 {
+        return words.into_iter().flat_map(|w| pieces(w, max, measure)).collect();
+    }
     if measure(word) <= max {
         return vec![word.to_string()];
     }
     let mut out = vec![String::new()];
-    for u in crate::emoji::units(word) {
+    for (part, _) in crate::shape::clusters(word) {
         let cur = out.last_mut().unwrap();
         let before = cur.len();
-        cur.push_str(u.text);
+        cur.push_str(part);
         if before > 0 && measure(cur) > max {
             cur.truncate(before);
-            out.push(u.text.to_string());
+            out.push(part.to_string());
         }
     }
     out

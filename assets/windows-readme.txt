@@ -50,8 +50,13 @@ Keep the CUE folder where Windows lets you change files, such as Documents.
 Fonts
 In the Style tab, click the font's name to use any font on your computer. A
 project opened on a computer without that font uses another one and says so.
-In Arabic, Hebrew, Hindi, Thai and similar languages, CUE shows the letters one
-by one while you edit. The exported video joins and orders them properly.
+If the font does not have the letters of your language, CUE borrows another font
+from your computer. The exported video looks the same as in CUE. In the boxes
+where you type, Arabic and Hebrew words can still stand in the wrong order.
+
+Large videos
+The graphics card helps to play 4K and other large videos. If they look wrong or
+stutter, turn off "Play with graphics card" in the menu.
 
 Emoji
 While typing in a caption, press the Windows key and the full stop to pick one.

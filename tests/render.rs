@@ -399,7 +399,7 @@ fn preview_matches_export_installed_fonts() {
     for p in several.copied().chain(var).chain(black) {
         println!("{}", p.display());
         let font = Font::open(p).unwrap();
-        if std::panic::catch_unwind(|| preview_matches(1280, 720, font, 3.0)).is_err() {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| preview_matches(1280, 720, font, 3.0))).is_err() {
             wrong.push(p.to_path_buf());
         }
     }
@@ -656,7 +656,7 @@ fn nearly_steady_video_gets_a_usual_rate() {
 fn sound_waits_for_the_picture() {
     let tmp = TempDir::new().unwrap();
     let info = clip(tmp.path(), "a.mp4", 640, 360, 3.0, "blue");
-    let mut p = media::Player::start(&info, 1.0, 1.0, 0.0).unwrap();
+    let mut p = media::Player::start(&info, 1.0, 1.0, 0.0, false).unwrap();
     let begun = std::time::Instant::now();
     let mut first = None;
     while first.is_none() && begun.elapsed().as_secs() < 5 {
@@ -673,7 +673,7 @@ fn sound_waits_for_the_picture() {
 #[ignore = "needs a video that this computer is too slow for"]
 fn a_slow_computer_keeps_up_with_the_sound() {
     let info = probe(Path::new(&std::env::var("CUE_HEAVY").unwrap())).unwrap();
-    let mut p = media::Player::start(&info, 0.0, 1.0, 0.0).unwrap();
+    let mut p = media::Player::start(&info, 0.0, 1.0, 0.0, std::env::var_os("CUE_CARD").is_some()).unwrap();
     let begun = std::time::Instant::now();
     let (mut shown, mut worst, mut n) = (0.0, 0.0f64, 0);
     while begun.elapsed().as_secs() < 14 {
@@ -692,4 +692,76 @@ fn a_slow_computer_keeps_up_with_the_sound() {
     }
     println!("{n} pictures, {worst:.2} s late at worst");
     assert!(worst < 3.0, "{worst}");
+}
+
+/// Letters that join, stack, run from right to left or are borrowed from
+/// another font: every pixel of the export is as the preview draws it.
+#[test]
+fn other_languages_look_the_same_in_the_export() {
+    let texts = [
+        ("thai", "\u{E27}\u{E31}\u{E19}\u{E19}\u{E35}\u{E49}\u{E40}\u{E23}\u{E32}\u{E44}\u{E1B}\u{E17}\u{E30}\u{E40}\u{E25}\u{E17}\u{E35}\u{E48}\u{E20}\u{E39}\u{E40}\u{E01}\u{E47}\u{E15} ok bro"),
+        ("arabic", "\u{645}\u{631}\u{62D}\u{628}\u{627} \u{628}\u{627}\u{644}\u{639}\u{627}\u{644}\u{645} 2026 CUE"),
+        ("hebrew", "\u{5E9}\u{5DC}\u{5D5}\u{5DD}, 100% \u{1F602}"),
+        ("hindi", "\u{928}\u{92E}\u{938}\u{94D}\u{924}\u{947} \u{926}\u{94B}\u{938}\u{94D}\u{924}\u{94B}\u{902} \u{915}\u{93F}"),
+        ("japanese", "\u{4ECA}\u{65E5}\u{306F}\u{697D}\u{3057}\u{3044}\u{3067}\u{3059}"),
+        ("marks", "cafe\u{301} no\u{308}el"),
+    ];
+    let (w, h) = (1280, 720);
+    let tmp = TempDir::new().unwrap();
+    let info = clip(tmp.path(), "a.mp4", w, h, texts.len() as f32, "black");
+    let mut d = Doc { style: Style::for_frame(w, h), ..Default::default() };
+    let who = d.speaker_index("Kai");
+    d.speakers[who].color = [255; 3];
+    (d.style.shadow, d.style.pop) = (false, false);
+    for (i, (_, text)) in texts.iter().enumerate() {
+        let (a, b) = (i as f64, i as f64 + 1.0);
+        d.captions.push(cue::model::Caption { id: i as u64, speaker: who, text: text.to_string(), start: Some(a), end: Some(b), pos: None, scale: None, check: false });
+    }
+    for (kind, font) in [("borrowed", Font::bundled()), ("thick", Font::open(Path::new("cue:Noto Sans Bold")).unwrap())] {
+        let out = tmp.path().join(format!("{kind}.mov"));
+        assert_eq!(run(&d, &font, &info, Kind::Burned(Default::default()), &out, &AtomicBool::new(false), |_| {}), Ok(Some(out.clone())));
+        for (i, p) in place(&d, &font, w, h).iter().enumerate() {
+            let real = frame(&out, i as f64 + 0.5, w, h);
+            let mut m = raster::text(&font, &p.lines, p.fs, 8.0);
+            if let Some(c) = raster::emoji(&font.emoji(&p.lines, p.fs), m.w, m.h) {
+                m.a.iter_mut().zip(&c).for_each(|(a, c)| *a = (*a).max(c[1]));
+            }
+            // The preview's letters as a whole picture.
+            let mut mine = vec![0u8; (w * h) as usize];
+            let (left, top) = ((p.x - m.w as f32 / 2.0).round() as i32, (p.y - m.h as f32 / 2.0).round() as i32);
+            for (k, a) in m.a.iter().enumerate() {
+                let (x, y) = (left + (k % m.w) as i32, top + (k / m.w) as i32);
+                if (0..w as i32).contains(&x) && (0..h as i32).contains(&y) {
+                    mine[(y * w as i32 + x) as usize] = *a;
+                }
+            }
+            if let Ok(dir) = std::env::var("CUE_SHOTS") {
+                let grey = |px: Vec<u8>, name: String| {
+                    let raw = tmp.path().join("grey");
+                    std::fs::write(&raw, px).unwrap();
+                    let args = ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "1280x720", "-i"];
+                    Command::new("ffmpeg").args(args).arg(&raw).args(["-vf", "crop=1280:200:0:520"]).arg(Path::new(&dir).join(name)).status().unwrap();
+                };
+                grey(mine.clone(), format!("lang-{kind}-{}-preview.png", texts[i].0));
+                grey(real.chunks(4).map(|c| c[1]).collect(), format!("lang-{kind}-{}-export.png", texts[i].0));
+            }
+            let ink = mine.iter().filter(|a| **a > 128).count();
+            // Different only along the edges, where rounding moves half a pixel.
+            let far = |a: usize| {
+                let (x, y) = ((a % w as usize) as i32, (a / w as usize) as i32);
+                let near = |v: &dyn Fn(usize) -> u8| {
+                    let all = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (x + dx, y + dy)));
+                    let all: Vec<u8> = all.filter(|q| (0..w as i32).contains(&q.0) && (0..h as i32).contains(&q.1)).map(|q| v((q.1 * w as i32 + q.0) as usize)).collect();
+                    (*all.iter().min().unwrap(), *all.iter().max().unwrap())
+                };
+                let (lo, hi) = near(&|i| mine[i]);
+                let r = real[a * 4 + 1];
+                r > hi.saturating_add(60) || r < lo.saturating_sub(60)
+            };
+            let wrong = (0..mine.len()).filter(|&a| far(a)).count();
+            println!("{kind} {}: {ink} pixels of letters, {wrong} wrong", texts[i].0);
+            assert!(ink > 1500, "{kind} {}: hardly anything is drawn", texts[i].0);
+            assert!(wrong * 500 < ink, "{kind} {}: {wrong} of {ink} pixels differ", texts[i].0);
+        }
+    }
 }

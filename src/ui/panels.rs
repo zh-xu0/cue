@@ -1,6 +1,7 @@
 //! Caption list, the customising panel and the tap-to-time strip.
 use super::*;
 use crate::app::{App, Scope, Tab};
+use crate::font::Lacks;
 use crate::model::Style;
 use crate::{tools, transcript};
 use eframe::egui::{Align2, StrokeKind, Widget};
@@ -388,18 +389,10 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
                 text.surrender_focus();
                 next = ui.input(|i| i.modifiers.command);
             }
-            let missing = {
-                let face = app.font.face();
-                crate::emoji::units(&app.doc.captions[i].text)
-                    .filter(|u| u.emoji.is_none())
-                    .filter_map(|u| u.text.chars().next())
-                    .any(|c| !c.is_whitespace() && face.glyph_index(c).is_none())
-            };
-            if missing {
-                note(ui, "This font is missing some of these characters. The export will borrow them from another font, so they will look different from the preview.");
-            }
-            if app.doc.captions[i].text.chars().any(crate::font::joins) {
-                note(ui, "CUE shows the letters of this language one by one. The exported video joins and orders them properly.");
+            match app.font.lacks(&app.doc.captions[i].text) {
+                Lacks::Nothing => {}
+                Lacks::Some => note(ui, "This font does not have some of these letters, so they come from another font."),
+                Lacks::All => note(ui, "No font on this computer was found for some of these characters. The exported video may look different from the preview."),
             }
             ui.horizontal(|ui| {
                 let doc = &mut app.doc;

@@ -906,7 +906,7 @@ impl App {
         }
         self.player = None; // stop the old sound before starting the new
         self.heard = None;
-        match Player::start(info, self.t, self.speed, self.volume) {
+        match Player::start(info, self.t, self.speed, self.volume, !self.settings.no_card_playback) {
             Ok(p) => self.player = Some(p),
             Err(e) => self.fail(e),
         }

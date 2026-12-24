@@ -537,6 +537,15 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
         if menu_item(ui, icon, label, "", true) {
             app.set_light(!app.settings.light);
         }
+        // Only large videos use it, so only then can it be in the way.
+        if app.info.as_ref().is_some_and(|i| i.heavy()) {
+            let now = if app.settings.no_card_playback { "Off" } else { "On" };
+            if menu_item(ui, Icon::Play, "Play with graphics card", now, true) {
+                app.stop();
+                app.settings.no_card_playback ^= true;
+                app.keep_settings();
+            }
+        }
         if menu_item(ui, Icon::Update, "Updates", "", true) {
             app.stop();
             app.dialog = Some(Dialog::Update);

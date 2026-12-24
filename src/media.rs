@@ -4,7 +4,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -605,11 +605,29 @@ enum Effort {
     Least,
 }
 
+/// Works with every card on Windows. For a kind of video that the card does not
+/// know, ffmpeg uses the processor.
+const CARD: &str = if cfg!(windows) { "d3d11va" } else { "auto" };
+/// How often the graphics card has let playback down since CUE was opened.
+static LET_DOWN: AtomicU8 = AtomicU8::new(0);
+
+impl VideoInfo {
+    /// Large or fast enough that the graphics card should decode it. All others
+    /// are easy for any processor, and cannot fail because of a driver.
+    pub fn heavy(&self) -> bool {
+        self.width as f64 * self.height as f64 * self.fps > 1920.0 * 1080.0 * 48.0
+    }
+}
+
 /// The pictures of the video from a certain time on.
 struct Reel {
     frames: Receiver<Frame>,
     pending: Option<Frame>,
     effort: Effort,
+    /// Decoded by the graphics card, as far as it can.
+    card: bool,
+    /// ffmpeg has ended.
+    over: bool,
     opened: Instant,
     /// The time of the newest picture that has arrived.
     newest: f64,
@@ -617,7 +635,7 @@ struct Reel {
 }
 
 impl Reel {
-    fn open(info: &VideoInfo, from: f64, effort: Effort) -> Result<Reel, String> {
+    fn open(info: &VideoInfo, from: f64, effort: Effort, card: Option<&str>) -> Result<Reel, String> {
         let (w, h) = preview_size(info);
         let fps = info.fps.min(if effort == Effort::All { 30.0 } else { 15.0 });
         let mut cmd = tools::command("ffmpeg");
@@ -627,6 +645,9 @@ impl Reel {
             Effort::Less => drop(cmd.args(["-skip_frame", "noref"])),
             // From the one before, or a later one would be shown too early.
             Effort::Least => drop(cmd.args(["-noaccurate_seek", "-skip_frame", "nokey"])),
+        }
+        if let Some(name) = card {
+            cmd.args(["-hwaccel", name]);
         }
         let (cut, _) = info.open_at(&mut cmd, from);
         cmd.args(["-map", "0:v:0", "-vf", &format!("{cut}{}fps={fps}:start_time=0,scale={w}:{h}:flags=bilinear,{}null", info.prepare(), info.flatten()), "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
@@ -648,13 +669,19 @@ impl Reel {
                 }
             }
         });
-        Ok(Reel { frames, pending: None, effort, opened: Instant::now(), newest: from, _child: child })
+        Ok(Reel { frames, pending: None, effort, card: card.is_some(), over: false, opened: Instant::now(), newest: from, _child: child })
     }
 
     /// Whether the next picture is there.
     fn ready(&mut self) -> bool {
         if self.pending.is_none() {
-            self.pending = self.frames.try_recv().ok();
+            self.pending = match self.frames.try_recv() {
+                Ok(f) => Some(f),
+                Err(e) => {
+                    self.over |= e == TryRecvError::Disconnected;
+                    None
+                }
+            };
             if let Some(f) = &self.pending {
                 self.newest = f.t;
             }
@@ -688,8 +715,10 @@ const WAIT: Duration = Duration::from_millis(2500);
 const BEHIND: f64 = 0.7;
 
 impl Player {
-    pub fn start(info: &VideoInfo, from: f64, speed: f64, volume: f32) -> Result<Player, String> {
-        let reel = Reel::open(info, from, Effort::All)?;
+    /// `card` allows the graphics card to help with large videos.
+    pub fn start(info: &VideoInfo, from: f64, speed: f64, volume: f32, card: bool) -> Result<Player, String> {
+        let card = card && info.heavy() && LET_DOWN.load(Ordering::Relaxed) < 2;
+        let reel = Reel::open(info, from, Effort::All, card.then_some(CARD))?;
         let now = Instant::now();
         Ok(Player {
             info: info.clone(),
@@ -709,6 +738,13 @@ impl Player {
 
     /// Current media time. Never runs backwards.
     pub fn time(&mut self) -> f64 {
+        // A card or driver that cannot do it gives no picture at all.
+        if self.begun.is_none() && self.reel.card && !self.reel.ready() && self.reel.over {
+            LET_DOWN.store(2, Ordering::Relaxed);
+            if let Ok(reel) = Reel::open(&self.info, self.from, Effort::All, None) {
+                (self.reel, self.opened) = (reel, Instant::now());
+            }
+        }
         // Sound and picture begin together.
         if self.begun.is_none() && (self.reel.ready() || self.opened.elapsed() > WAIT) {
             self.begun = Some(Instant::now());
@@ -778,9 +814,17 @@ impl Player {
         if !late || ended || self.reel.effort == Effort::Least && waited < 5.0 {
             return;
         }
-        let less = if self.reel.effort == Effort::All { Effort::Less } else { Effort::Least };
+        let less = match self.reel.effort {
+            // Perhaps the card has stopped, or is slower than the processor.
+            Effort::All if self.reel.card => {
+                LET_DOWN.fetch_add(1, Ordering::Relaxed);
+                Effort::All
+            }
+            Effort::All => Effort::Less,
+            _ => Effort::Least,
+        };
         // Opening it takes a moment too.
-        if let Ok(reel) = Reel::open(&self.info, (t + 0.5 * self.speed).min(self.duration), less) {
+        if let Ok(reel) = Reel::open(&self.info, (t + 0.5 * self.speed).min(self.duration), less, None) {
             self.reel = reel;
         }
     }
@@ -803,8 +847,9 @@ mod tests {
             .unwrap();
         assert!(ok.success());
         let info = probe(&path).unwrap();
-        for (effort, most) in [(Effort::All, 0.08), (Effort::Less, 0.08), (Effort::Least, 2.05)] {
-            let reel = Reel::open(&info, 2.5, effort).unwrap();
+        let kinds = [(Effort::All, 0.08, None), (Effort::All, 0.08, Some(CARD)), (Effort::Less, 0.08, None), (Effort::Least, 2.05, None)];
+        for (effort, most, card) in kinds {
+            let reel = Reel::open(&info, 2.5, effort, card).unwrap();
             let frames: Vec<Frame> = reel.frames.iter().collect();
             assert!(frames.len() > 45, "{effort:?}");
             for f in frames {
@@ -812,5 +857,28 @@ mod tests {
                 assert!(real - f.t < 0.08 && f.t - real < most, "{effort:?}: the picture of {real} at {}", f.t);
             }
         }
+    }
+
+    #[test]
+    fn a_card_that_does_not_work_is_left_alone() {
+        let dir = tools::TempDir::new().unwrap();
+        let path = dir.path().join("n.mp4");
+        let ok = tools::command("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=3", "-pix_fmt", "yuv420p"]).arg(&path).status().unwrap();
+        assert!(ok.success());
+        let info = probe(&path).unwrap();
+        assert!(!info.heavy() && VideoInfo { width: 3840, height: 2160, fps: 60.0, ..info.clone() }.heavy());
+        let mut p = Player::start(&info, 0.5, 1.0, 0.0, true).unwrap();
+        assert!(!p.reel.card, "a small video does not need it");
+        p.reel = Reel::open(&info, 0.5, Effort::All, Some("no such card")).unwrap();
+        let begun = Instant::now();
+        let mut first = None;
+        while first.is_none() && begun.elapsed().as_secs() < 5 {
+            let t = p.time();
+            first = p.frame(t).map(|f| (f.t, t));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let (f, t) = first.expect("a picture from the processor");
+        assert!((f - t).abs() < 0.12 && !p.reel.card && LET_DOWN.load(Ordering::Relaxed) >= 2);
+        LET_DOWN.store(0, Ordering::Relaxed);
     }
 }

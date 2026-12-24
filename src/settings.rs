@@ -39,6 +39,8 @@ pub struct Settings {
     pub export: crate::export::Video,
     /// Whether to export with the graphics card.
     pub use_card: bool,
+    /// Play large videos with the processor alone.
+    pub no_card_playback: bool,
     /// The kind of transcript exported last, and whether it leaves out who is speaking.
     pub words: crate::transcript::Form,
     pub hide_names: bool,

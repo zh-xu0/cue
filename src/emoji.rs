@@ -185,7 +185,7 @@ fn end(s: &Seg) -> [f32; 2] {
 }
 
 /// Reverses a shape whose edges mostly run the wrong way.
-fn same_way_round(segs: Vec<Seg>) -> Vec<Seg> {
+pub fn same_way_round(segs: Vec<Seg>) -> Vec<Seg> {
     let loops: Vec<&[Seg]> = segs.chunk_by(|_, b| !matches!(b, Seg::Move(_))).collect();
     let area = |l: &&[Seg]| -> f32 {
         let p: Vec<[f32; 2]> = l.iter().map(end).collect();

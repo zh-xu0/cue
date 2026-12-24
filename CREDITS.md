@@ -48,6 +48,8 @@ CUE is made by Zachary Xu and is under the [GNU GPL, version 3 or later](LICENSE
 | [rfd](https://github.com/PolyMeilex/rfd) | the rfd contributors | file windows | MIT |
 | [fontique](https://github.com/linebender/parley) | the Parley authors | finding installed fonts | MIT or Apache 2.0 |
 | [ttf-parser](https://github.com/harfbuzz/ttf-parser) | the ttf-parser authors | reading fonts | MIT or Apache 2.0 |
+| [HarfRust](https://github.com/harfbuzz/harfrust) | the HarfBuzz and RustyBuzz contributors | joining and stacking the letters of Arabic, Hindi, Thai and other languages | MIT |
+| [ICU4X](https://github.com/unicode-org/icu4x) | the Unicode Consortium and contributors | finding the words of Thai and similar languages | Unicode License 3.0 |
 | [ab_glyph](https://github.com/alexheretic/ab-glyph) | Alex Butler and contributors | drawing captions in the preview | Apache 2.0 |
 | [serde](https://serde.rs) | David Tolnay, Erick Tryzelaar and contributors | saving projects | MIT or Apache 2.0 |
 | [zip](https://github.com/zip-rs/zip2) | Mathijs van de Nes, Chris Hennick and contributors | unpacking updates | MIT |
@@ -55,6 +57,6 @@ CUE is made by Zachary Xu and is under the [GNU GPL, version 3 or later](LICENSE
 
 ## Everything else
 
-CUE also uses 306 Rust libraries in total, counting the ones above and the libraries they need. They are all listed, with full licence texts, in [THIRD-PARTY-LICENCES.txt](licences/THIRD-PARTY-LICENCES.txt).
+CUE also uses 313 Rust libraries in total, counting the ones above and the libraries they need. They are all listed, with full licence texts, in [THIRD-PARTY-LICENCES.txt](licences/THIRD-PARTY-LICENCES.txt).
 
 CUE is an independent project. It is not made or endorsed by any of the projects or companies named here.

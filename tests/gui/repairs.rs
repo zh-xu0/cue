@@ -688,3 +688,42 @@ fn both_themes_with_everything_new() {
     }
     app(&mut h).set_light(false);
 }
+
+// ---- other languages, and the graphics card
+
+#[test]
+fn borrowed_letters_are_explained_and_drawn() {
+    let dir = TempDir::new().unwrap();
+    let mut h = build(true);
+    app(&mut h).open_video(&clip(dir.path(), "v.mp4", "640x360", 6));
+    app(&mut h).parsed = transcript::parse("[00:01.00 - 00:02.00] Kai: hello\n");
+    app(&mut h).use_draft();
+    app(&mut h).dialog = None;
+    h.run_steps(4);
+    app(&mut h).font = cue::font::Font::bundled();
+    let id = app(&mut h).doc.captions[0].id;
+    app(&mut h).select_only(Some(id));
+    app(&mut h).seek(1.5);
+    h.run_steps(3);
+    let borrowed = "come from another font";
+    assert!(h.query_by_label_contains(borrowed).is_none());
+    app(&mut h).doc.captions[0].text = "\u{E27}\u{E31}\u{E19}\u{E19}\u{E35}\u{E49}\u{E40}\u{E23}\u{E32}\u{E44}\u{E1B}\u{E17}\u{E30}\u{E40}\u{E25} ok".into();
+    h.run_steps(4);
+    assert!(h.query_by_label_contains(borrowed).is_some());
+    shot(&mut h, "repairs-thai");
+}
+
+#[test]
+fn the_card_can_be_switched_off_for_large_videos() {
+    let (mut h, _d, _v) = ready(6, FOUR);
+    let label = "Play with graphics card";
+    click(&mut h, "Menu");
+    assert!(h.query_by_label(label).is_none(), "small videos do not use it");
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    let info = app(&mut h).info.as_mut().unwrap();
+    (info.width, info.height, info.fps) = (3840, 2160, 60.0);
+    menu(&mut h, label);
+    assert!(app(&mut h).settings.no_card_playback);
+    menu(&mut h, label);
+    assert!(!app(&mut h).settings.no_card_playback);
+}

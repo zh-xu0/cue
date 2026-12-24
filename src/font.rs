@@ -1,7 +1,9 @@
 //! Font loading and the metrics libass uses, so preview and export agree.
-use crate::emoji;
+use crate::emoji::{self, Seg};
+use crate::shape::{self, Line};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 use ttf_parser::{name_id, Face, GlyphId};
 
 const BUNDLED: &[u8] = include_bytes!("../assets/Anton-Regular.ttf");
@@ -117,6 +119,26 @@ pub struct Font {
     /// How wide the first 128 characters are. Looking them up every time made
     /// the size slider slow in long projects.
     plain: Arc<[f32; 128]>,
+    shaping: Arc<Shaping>,
+}
+
+/// What is needed for writing that is more than one letter after another.
+#[derive(Default)]
+struct Shaping {
+    font: OnceLock<Option<harfrust::Font>>,
+    /// Lines worked out before, by text and direction. None for ordinary ones.
+    lines: Mutex<HashMap<(String, bool), Option<Arc<Line>>>>,
+    english: OnceLock<bool>,
+}
+
+/// Whether a font has the letters of a text.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Lacks {
+    Nothing,
+    /// Another font has them.
+    Some,
+    /// No font that was found has them.
+    All,
 }
 
 /// Where an emoji goes: its square, measured from the caption's centre.
@@ -147,7 +169,6 @@ pub fn mark(c: char) -> bool {
 }
 
 /// Letters that change with the ones beside them, or run from right to left.
-/// The export writes them properly, but the preview puts one after another.
 pub fn joins(c: char) -> bool {
     matches!(c as u32, 0x0590..=0x08FF | 0x0900..=0x0DFF | 0x0E00..=0x0EFF | 0x0F00..=0x109F | 0x1780..=0x17FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
 }
@@ -184,7 +205,7 @@ impl Font {
             let plain = std::array::from_fn(|i| wide(&face, i as u8 as char, a + d));
             (family, face.is_bold(), face.is_italic(), face.weight().to_number().clamp(100, 900), a, d, capital, Arc::new(plain))
         };
-        Ok(Font { data: Arc::new(data), family, path, bold, italic, weight, ascent, descent, capital, plain })
+        Ok(Font { data: Arc::new(data), family, path, bold, italic, weight, ascent, descent, capital, plain, shaping: Default::default() })
     }
 
     pub fn bundled() -> Font {
@@ -249,6 +270,70 @@ impl Font {
         fs / (self.ascent + self.descent)
     }
 
+    /// Whether it is the very same font.
+    pub fn is(&self, other: &Font) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+
+    pub fn has_english(&self) -> bool {
+        *self.shaping.english.get_or_init(|| {
+            let face = self.face();
+            (' '..='~').all(|c| face.glyph_index(c).is_some())
+        })
+    }
+
+    pub fn shaper(&self) -> Option<&harfrust::Font> {
+        let open = || {
+            let data: Arc<dyn AsRef<[u8]> + Send + Sync> = self.data.clone();
+            harfrust::Font::new(harfrust::font::Blob::from(data), 0)
+        };
+        self.shaping.font.get_or_init(open).as_ref()
+    }
+
+    /// A line worked out by `shape`, if it is not an ordinary one.
+    fn shaped(&self, text: &str, left: bool) -> Option<Arc<Line>> {
+        let key = (text.to_string(), left);
+        let mut lines = self.shaping.lines.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = lines.get(&key) {
+            return l.clone();
+        }
+        let new = shape::needed(self, text).then(|| Arc::new(shape::line(self, text, left)));
+        // If no font has a sign, the export may still find one by itself.
+        let new = new.filter(|l| l.whole || text.chars().any(joins));
+        if lines.len() > 20_000 {
+            lines.clear();
+        }
+        lines.insert(key, new.clone());
+        new
+    }
+
+    /// Whether all letters of a caption are in this font.
+    pub fn lacks(&self, text: &str) -> Lacks {
+        let face = self.face();
+        let gone = |c: char| !shape::seen(c) && face.glyph_index(c).is_none();
+        if !emoji::units(text).any(|u| u.emoji.is_none() && u.text.chars().any(gone)) {
+            return Lacks::Nothing;
+        }
+        let found = |l: &str| self.shaped(l, false).is_some_and(|l| l.whole);
+        // Line by line, as each is remembered.
+        if text.split('\n').filter(|l| shape::needed(self, l)).all(found) { Lacks::Some } else { Lacks::All }
+    }
+
+    /// The outlines of a caption's letters around its centre, in pixels. None if
+    /// it is ordinary text, which `raster` and libass write themselves.
+    pub fn outlines(&self, lines: &[String], fs: f32) -> Option<Vec<Vec<Seg>>> {
+        if !lines.iter().any(|l| self.shaped(l, false).is_some()) {
+            return None;
+        }
+        let (left, mut out) = (shape::runs_left(lines), Vec::new());
+        for (i, text) in lines.iter().enumerate() {
+            let line = self.shaped(text, left).unwrap_or_else(|| Arc::new(shape::line(self, text, left)));
+            let y = (i as f32 - lines.len() as f32 / 2.0) * fs + self.ascent * self.scale(fs);
+            line.outlines(-line.width * fs / 2.0, y, fs, &mut out);
+        }
+        Some(out)
+    }
+
     /// How far one character or emoji moves the next one along.
     pub fn advance(&self, face: &Face, unit: &emoji::Unit, fs: f32) -> f32 {
         if unit.emoji.is_some() {
@@ -264,11 +349,16 @@ impl Font {
     }
 
     pub fn width(&self, face: &Face, text: &str, fs: f32) -> f32 {
+        if !(text.is_ascii() && self.has_english()) {
+            if let Some(l) = self.shaped(text, false) {
+                return l.width * fs;
+            }
+        }
         emoji::units(text).map(|u| self.advance(face, &u, fs)).sum()
     }
 
     /// Emoji are a little taller than capital letters.
-    fn emoji_size(&self, fs: f32) -> f32 {
+    pub fn emoji_size(&self, fs: f32) -> f32 {
         (1.25 * self.capital * self.scale(fs)).min(fs)
     }
 
@@ -277,10 +367,15 @@ impl Font {
         let face = self.face();
         let size = self.emoji_size(fs);
         let mut out = Vec::new();
+        let left = shape::runs_left(lines);
         for (i, line) in lines.iter().enumerate() {
             let base = (i as f32 - lines.len() as f32 / 2.0) * fs + self.ascent * self.scale(fs);
             let y = base - (self.capital * self.scale(fs) + size) / 2.0;
             let mut x = -self.width(&face, line, fs) / 2.0;
+            if let Some(l) = self.shaped(line, left) {
+                out.extend(l.emoji.iter().map(|&(glyph, at)| Spot { glyph, x: x + at * fs + 0.04 * size, y, size }));
+                continue;
+            }
             for u in emoji::units(line) {
                 let adv = self.advance(&face, &u, fs);
                 if let Some(glyph) = u.emoji {

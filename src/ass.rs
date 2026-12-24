@@ -104,6 +104,15 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u
     // The font's own weight, or libass makes it bolder. In a style, every
     // number but zero would mean bold.
     let text = format!("{{\\b{}}}{text}", font.weight);
+    // Letters that join or come from another font are drawn as shapes, exactly
+    // as in the preview.
+    let (corner, text) = match font.outlines(&p.lines, p.fs) {
+        Some(o) => {
+            let whole = Shape { color: [0, 0, 0, 255], segs: o.concat() };
+            ("\\an7", format!("{{\\p4}}{}", drawing(&Spot { glyph: Default::default(), x: 0.0, y: 0.0, size: 1.0 }, [&whole])))
+        }
+        None => ("", text),
+    };
     let emoji: Vec<(Spot, Vec<Shape>)> =
         font.emoji(&p.lines, p.fs).into_iter().map(|s| { let shapes = emoji::shapes(s.glyph); (s, shapes) }).collect();
     let pop = pop_tags(st);
@@ -128,7 +137,7 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u
         let alpha = alpha(st.shadow_opacity);
         let _ = writeln!(
             out,
-            "Dialogue: 1,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}\\blur{blur:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&{pop}}}{text}",
+            "Dialogue: 1,{a},{b},D,,0,0,0,,{{{corner}\\pos({:.2},{:.2})\\fs{:.2}\\blur{blur:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&{pop}}}{text}",
             p.x + off, p.y + off, p.fs, border([0; 3])
         );
         for (spot, shapes) in &emoji {
@@ -142,7 +151,7 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u
     let [r, g, bl] = tone(p.color);
     let _ = writeln!(
         out,
-        "Dialogue: 2,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\fs{:.2}{}\\1c&H{bl:02X}{g:02X}{r:02X}&{pop}}}{text}",
+        "Dialogue: 2,{a},{b},D,,0,0,0,,{{{corner}\\pos({:.2},{:.2})\\fs{:.2}{}\\1c&H{bl:02X}{g:02X}{r:02X}&{pop}}}{text}",
         p.x, p.y, p.fs, border(st.outline_color)
     );
     for (spot, shapes) in &emoji {

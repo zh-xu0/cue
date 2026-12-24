@@ -12,6 +12,7 @@ pub mod media;
 pub mod model;
 pub mod raster;
 pub mod settings;
+pub mod shape;
 pub mod timing;
 pub mod tools;
 pub mod transcript;

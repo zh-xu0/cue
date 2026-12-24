@@ -55,6 +55,9 @@ impl OutlineBuilder for Pen<'_> {
 }
 
 pub fn text(font: &Font, lines: &[String], fs: f32, pad: f32) -> Mask {
+    if let Some(shapes) = font.outlines(lines, fs) {
+        return shaped(&shapes, fs * lines.len() as f32, pad);
+    }
     let face = font.face();
     let widths: Vec<f32> = lines.iter().map(|l| font.width(&face, l, fs)).collect();
     let tw = widths.iter().copied().fold(0.0, f32::max);
@@ -94,6 +97,46 @@ pub fn text(font: &Font, lines: &[String], fs: f32, pad: f32) -> Mask {
     Mask { w, h, a }
 }
 
+/// Letters that are outlines already, around the centre of the caption.
+fn shaped(shapes: &[Vec<Seg>], height: f32, pad: f32) -> Mask {
+    let points = |s: &Seg| match *s {
+        Seg::Move(p) | Seg::Line(p) => [p; 3],
+        Seg::Curve(a, b, p) => [a, b, p],
+    };
+    // Tone marks may reach above their line, and tails below it.
+    let reach = |i: usize| shapes.iter().flatten().flat_map(points).map(|p| p[i].abs()).fold(0.0, f32::max);
+    let side = |r: f32| ((2.0 * (r + pad)).ceil() as usize + 2).clamp(1, 8192);
+    let (w, h) = (side(reach(0)), side(reach(1).max(height / 2.0)));
+    let mut r = Rasterizer::new(w, h);
+    let at = |p: [f32; 2]| point((p[0] + w as f32 / 2.0).clamp(0.0, w as f32 - 0.01), (p[1] + h as f32 / 2.0).clamp(0.0, h as f32 - 0.01));
+    shapes.iter().for_each(|s| draw(&mut r, s, at));
+    let mut a = vec![0u8; w * h];
+    r.for_each_pixel(|i, v| a[i] = (v.min(1.0) * 255.0 + 0.5) as u8);
+    Mask { w, h, a }
+}
+
+fn draw(r: &mut Rasterizer, segs: &[Seg], at: impl Fn([f32; 2]) -> Point) {
+    let (mut from, mut first) = (point(0.0, 0.0), point(0.0, 0.0));
+    for seg in segs {
+        match *seg {
+            Seg::Move(p) => {
+                r.draw_line(from, first);
+                first = at(p);
+                from = first;
+            }
+            Seg::Line(p) => {
+                r.draw_line(from, at(p));
+                from = at(p);
+            }
+            Seg::Curve(a, b, p) => {
+                r.draw_cubic(from, at(a), at(b), at(p));
+                from = at(p);
+            }
+        }
+    }
+    r.draw_line(from, first);
+}
+
 /// The emoji of a caption in colour (premultiplied), on a canvas the size of
 /// its mask, or none if it has none.
 pub fn emoji(spots: &[Spot], w: usize, h: usize) -> Option<Vec<[u8; 4]>> {
@@ -114,25 +157,7 @@ pub fn emoji(spots: &[Spot], w: usize, h: usize) -> Option<Vec<[u8; 4]>> {
         };
         for shape in emoji::shapes(s.glyph) {
             let mut r = Rasterizer::new(n, n);
-            let (mut from, mut first) = (point(0.0, 0.0), point(0.0, 0.0));
-            for seg in &shape.segs {
-                match *seg {
-                    Seg::Move(p) => {
-                        r.draw_line(from, first);
-                        first = at(p);
-                        from = first;
-                    }
-                    Seg::Line(p) => {
-                        r.draw_line(from, at(p));
-                        from = at(p);
-                    }
-                    Seg::Curve(a, b, p) => {
-                        r.draw_cubic(from, at(a), at(b), at(p));
-                        from = at(p);
-                    }
-                }
-            }
-            r.draw_line(from, first);
+            draw(&mut r, &shape.segs, at);
             let [cr, cg, cb, ca] = shape.color;
             r.for_each_pixel(|i, v| {
                 let (x, y) = (l0 as isize + (i % n) as isize, t0 as isize + (i / n) as isize);

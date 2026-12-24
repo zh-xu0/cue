@@ -46,6 +46,8 @@ pub const CREDITS: &[(&str, &[Credit])] = &[
         c("rfd", "the rfd contributors", "file windows", "MIT", "https://github.com/PolyMeilex/rfd"),
         c("fontique", "the Parley authors", "finding installed fonts", "MIT or Apache 2.0", "https://github.com/linebender/parley"),
         c("ttf-parser", "the ttf-parser authors", "reading fonts", "MIT or Apache 2.0", "https://github.com/harfbuzz/ttf-parser"),
+        c("HarfRust", "the HarfBuzz and RustyBuzz contributors", "joining and stacking the letters of Arabic, Hindi, Thai and other languages", "MIT", "https://github.com/harfbuzz/harfrust"),
+        c("ICU4X", "the Unicode Consortium and contributors", "finding the words of Thai and similar languages", "Unicode License 3.0", "https://github.com/unicode-org/icu4x"),
         c("ab_glyph", "Alex Butler and contributors", "drawing captions in the preview", "Apache 2.0", "https://github.com/alexheretic/ab-glyph"),
         c("serde", "David Tolnay, Erick Tryzelaar and contributors", "saving projects", "MIT or Apache 2.0", "https://serde.rs"),
         c("zip", "Mathijs van de Nes, Chris Hennick and contributors", "unpacking updates", "MIT", "https://github.com/zip-rs/zip2"),

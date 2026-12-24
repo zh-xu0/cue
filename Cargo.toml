@@ -1,6 +1,6 @@
 [package]
 name = "cue"
-version = "1.1.1"
+version = "1.2.0"
 edition = "2021"
 rust-version = "1.96"
 license = "GPL-3.0-or-later"
@@ -27,6 +27,13 @@ ureq = { version = "3", features = ["platform-verifier"] }
 sha2 = "0.10"
 ab_glyph_rasterizer = "0.1"
 fontique = { version = "0.13", features = ["fontconfig-dlopen"] }
+# These draw languages whose letters join, stack or run from right to left.
+harfrust = "0.15"
+unicode-bidi = "0.3"
+unicode-script = "0.5"
+unicode-segmentation = "1"
+# Finds the words of Thai and other languages that are written without spaces.
+icu_segmenter = { version = "2", default-features = false, features = ["compiled_data", "lstm"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(windows)'.dependencies]

@@ -19,11 +19,11 @@ The captions in the finished video:
 - **Exports** a finished MP4 or MOV, only the captions on a see-through video for DaVinci Resolve, or the words as SRT, VTT or text.
 - **Saves as you go**, next to your video.
 
-In Arabic, Hebrew, Hindi, Thai and other languages whose letters join or stack, CUE shows the letters one by one while you edit. The exported video joins and orders them properly. For letters that a font does not have, the export borrows another font.
+Captions can be in any language, also Arabic, Hebrew, Hindi and Thai, and look the same in CUE as in the exported video. For letters that a font does not have, CUE borrows another font from your computer. In the boxes where you type, Arabic and Hebrew words can still stand in the wrong order; on the video they are right.
 
 ## What you need
 
-**Windows:** 64-bit Windows 10 or 11. There is nothing else to install: the video and speech programs are in the zip, and the Visual C++ Redistributable is not needed. If CUE cannot open its window, update the graphics driver: [NVIDIA](https://www.nvidia.com/en-us/drivers/), [AMD](https://www.amd.com/en/support/download/drivers.html) or [Intel](https://www.intel.com/content/www/us/en/download-center/home.html).
+**Windows:** 64-bit Windows 10 or 11. There is nothing else to install: the video and speech programs are in the zip, and the Visual C++ Redistributable is not needed. If CUE cannot open its window, update the graphics driver: [NVIDIA](https://www.nvidia.com/en-us/drivers/), [AMD](https://www.amd.com/en/support/download/drivers.html) or [Intel](https://www.intel.com/content/www/us/en/download-center/home.html). The graphics card also helps to play 4K and other large videos. If they look wrong or stutter, turn off "Play with graphics card" in the menu.
 
 **Linux:** [Git](https://git-scm.com), [Rust](https://rustup.rs) 1.96 or newer, [CMake](https://cmake.org/download/), [FFmpeg](https://ffmpeg.org/download.html), a C and C++ compiler, and the ALSA development files. [The commands below](#linux) install them, except Rust on Debian and Ubuntu.
 
