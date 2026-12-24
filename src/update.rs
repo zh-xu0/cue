@@ -17,9 +17,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The code has changes that are not in the release with this number. Found
 /// out by build.rs.
 pub const UNRELEASED: bool = option_env!("CUE_UNRELEASED").is_some();
-const LATEST: &str = "https://api.github.com/repos/zh-xu0/cue/releases/latest";
+const LATEST: &str = "https://api.github.com/repos/zh-xu0/CUE/releases/latest";
 /// Where people can fetch it themselves.
-pub const PAGE: &str = "https://github.com/zh-xu0/cue/releases/latest";
+pub const PAGE: &str = "https://github.com/zh-xu0/CUE/releases/latest";
 const PACKAGE: &str = "CUE-windows.zip";
 /// The folder inside the zip, and the program inside that.
 const FOLDER: &str = "CUE";

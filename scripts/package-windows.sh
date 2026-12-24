@@ -13,8 +13,8 @@ sep=$'\x1f'
 flags="--remap-path-prefix=$PWD=/cue"
 flags+="$sep--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 flags+="$sep--remap-path-prefix=${CARGO_TARGET_DIR:-$PWD/target}=/target"
-CARGO_ENCODED_RUSTFLAGS="$flags" cargo build --locked --release --target "$target" --bin cue
-exe="${CARGO_TARGET_DIR:-target}/$target/release/cue.exe"
+CARGO_ENCODED_RUSTFLAGS="$flags" cargo build --locked --release --target "$target" --bin CUE
+exe="${CARGO_TARGET_DIR:-target}/$target/release/CUE.exe"
 
 # fetch FILE URL SHA256: downloads a file once and checks it every time.
 fetch() {
@@ -88,7 +88,7 @@ cp LICENSE "$out/licences/CUE-GPL.txt"
 [ -z "$(git status --porcelain)" ] || echo "Warning: uncommitted changes, so CUE-source.txt will not match this build" >&2
 cat > "$out/licences/CUE-source.txt" <<TXT
 CUE, Copyright (C) 2026 Zachary Xu, under the GNU GPL, version 3 or later.
-Source code of this copy: https://github.com/zh-xu0/cue/tree/$(git rev-parse HEAD)
+Source code of this copy: https://github.com/zh-xu0/CUE/tree/$(git rev-parse HEAD)
 TXT
 cp CREDITS.md "$out/licences/CREDITS.txt"
 cp licences/*.txt "$out/licences/"

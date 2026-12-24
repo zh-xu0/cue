@@ -4,14 +4,14 @@ version = "1.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Colour-coded, animated captions for videos"
-repository = "https://github.com/zh-xu0/cue"
+repository = "https://github.com/zh-xu0/CUE"
 
 [lib]
 name = "cue"
 path = "src/lib.rs"
 
 [[bin]]
-name = "cue"
+name = "CUE"
 path = "src/main.rs"
 
 [dependencies]

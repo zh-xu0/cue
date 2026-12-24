@@ -89,7 +89,7 @@ If CUE ever closes by itself, %LOCALAPPDATA%\CUE\crash.txt says why.
 
 Credits
 CUE is made by Zachary Xu. It is free software under the GNU GPL, version 3 or
-later, with no warranty. The code is at https://github.com/zh-xu0/cue
+later, with no warranty. The code is at https://github.com/zh-xu0/CUE
 Its colours are Catppuccin Macchiato and Latte,
 and Auto-time uses Cohere Transcribe by Cohere through transcribe.cpp for
 English, and Whisper by OpenAI through whisper.cpp for other languages. The emoji are

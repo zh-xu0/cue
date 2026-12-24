@@ -21,7 +21,7 @@ The captions in the finished video:
 
 ### Windows 10 or 11
 
-1. [Download CUE-windows.zip](https://github.com/zh-xu0/cue/releases/latest/download/CUE-windows.zip).
+1. [Download CUE-windows.zip](https://github.com/zh-xu0/CUE/releases/latest/download/CUE-windows.zip).
 2. Right-click it, choose **Extract All**, and open `CUE.exe` in the new folder.
 
 Windows may warn that it does not know the app: choose **More info**, then **Run anyway**.
@@ -41,8 +41,8 @@ sudo apt install git build-essential pkg-config cmake curl ffmpeg libasound2-dev
 Then download, build and open it:
 
 ```
-git clone https://github.com/zh-xu0/cue.git
-cd cue
+git clone https://github.com/zh-xu0/CUE.git
+cd CUE
 git checkout $(git describe --tags --abbrev=0)    # the latest release
 ./open
 ```
@@ -61,13 +61,13 @@ Press **Download** when CUE offers a new version, then **Restart to update**.
 
 To do it by hand:
 
-1. Close CUE and [download the newest zip](https://github.com/zh-xu0/cue/releases/latest/download/CUE-windows.zip).
+1. Close CUE and [download the newest zip](https://github.com/zh-xu0/CUE/releases/latest/download/CUE-windows.zip).
 2. Extract it to a new folder and open `CUE.exe` there.
 3. Delete the old CUE folder, unless you keep files of your own in it.
 
 ### Linux
 
-Close CUE, then run this in the `cue` folder:
+Close CUE, then run this in the `CUE` folder:
 
 ```
 git switch main
@@ -87,11 +87,11 @@ CUE keeps its own files here:
 | Windows | `%LOCALAPPDATA%\CUE` (paste it into the address bar of File Explorer) |
 | Linux | `~/.local/share/CUE` |
 
-- **Free some space:** close CUE and delete the `models` folder in there. CUE downloads a speech model again when it needs one. On Linux, `cargo clean` in the `cue` folder removes the built files, and the next `./open` builds them again.
+- **Free some space:** close CUE and delete the `models` folder in there. CUE downloads a speech model again when it needs one. On Linux, `cargo clean` in the `CUE` folder removes the built files, and the next `./open` builds them again.
 - **Start fresh:** close CUE and delete `settings.json` in there. This forgets your style, people and recent videos, but not your captions.
 - **Back up your captions:** they are next to each video, in a file ending `.cue.json`. If CUE could not write there, they are in the `projects` folder in there.
-- **Remove CUE:** delete the folder you extracted or cloned, and CUE's own folder above. On Linux, also delete `~/.local/share/applications/cue.desktop`. Look in `projects` first, in case you still need those captions.
-- **Something went wrong?** `crash.txt` in there says why CUE closed. Please [open an issue](https://github.com/zh-xu0/cue/issues) and paste what it says, without anything private.
+- **Remove CUE:** delete the folder you extracted or cloned, and CUE's own folder above. On Linux, also delete `~/.local/share/applications/CUE.desktop`. Look in `projects` first, in case you still need those captions.
+- **Something went wrong?** `crash.txt` in there says why CUE closed. Please [open an issue](https://github.com/zh-xu0/CUE/issues) and paste what it says, without anything private.
 
 ## Transcripts
 
