@@ -525,7 +525,7 @@ fn update_button(app: &mut App, ui: &mut egui::Ui) {
 fn menu(app: &mut App, ui: &mut egui::Ui) {
     let button = icon_button(ui, Icon::Menu, "Menu");
     egui::Popup::menu(&button).gap(6.0).show(|ui| {
-        ui.set_width(220.0);
+        ui.set_width(250.0);
         ui.spacing_mut().item_spacing.y = 2.0;
         if menu_item(ui, Icon::Folder, "Open video", "Ctrl+O", true) {
             app.pick_video();

@@ -499,6 +499,15 @@ fn panels_can_be_resized() {
     settle(&mut h);
     click(&mut h, "Menu");
     shot(&mut h, "27-menu");
+    // Large videos have one more choice, the longest of all.
+    let small = app(&mut h).info.clone();
+    app(&mut h).info.as_mut().unwrap().width = 7680;
+    h.run_steps(3);
+    let (row, other) = (h.get_by_label("Play with graphics card").rect(), h.get_by_label("Credits").rect());
+    assert!(row.width() == other.width() && row.width() >= 250.0);
+    shot(&mut h, "27-menu-large-video");
+    app(&mut h).info = small;
+    h.run_steps(3);
     h.key_press(Key::Escape);
     click(&mut h, "People");
     shot(&mut h, "28-people");
