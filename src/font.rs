@@ -1,6 +1,7 @@
 //! Font loading and the metrics libass uses, so preview and export agree.
 use crate::emoji::{self, Seg};
 use crate::shape::{self, Line};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -225,7 +226,12 @@ impl Font {
         if !about.is_file() || about.len() > LARGEST {
             return Err("it is not a font".into());
         }
-        let data = std::fs::read(file).map_err(why)?;
+        // Some things that look like files have no end.
+        let mut data = Vec::new();
+        std::fs::File::open(file).and_then(|f| f.take(LARGEST + 1).read_to_end(&mut data)).map_err(why)?;
+        if data.len() as u64 > LARGEST {
+            return Err("it is not a font".into());
+        }
         Font::from_bytes(plain(data, index)?, Some(path.to_path_buf()))
     }
 
