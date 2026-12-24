@@ -588,7 +588,7 @@ const SHORTCUTS: [&[Group]; 2] = [&[
         (&["Ctrl", "+", "Click"], "Select one more, or one less"),
         (&["Ctrl", "+", "A"], "Select every caption"),
         (&["Click", "a name"], "Select all of that person's captions"),
-        (&["Double-click"], "Type in that caption"),
+        (&["Double-click"], "Type in it, also on the video itself"),
         (&["Right-click"], "Show what you can do with a caption"),
     ]),
 ], &[

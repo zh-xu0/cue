@@ -5,6 +5,7 @@ pub mod icons;
 pub mod panels;
 pub mod preview;
 pub mod timeline;
+pub mod typing;
 pub mod widgets;
 
 use crate::app::{App, Dialog};

@@ -5,7 +5,7 @@ use crate::emoji::{self, Seg};
 use crate::font::{joins, mark, Font};
 use fontique::{Collection, CollectionOptions, FallbackKey, FontStyle, SourceKind};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock};
 use ttf_parser::{GlyphId, OutlineBuilder};
 use unicode_script::{Script, UnicodeScript};
@@ -19,6 +19,8 @@ pub struct Line {
     pub emoji: Vec<(GlyphId, f32)>,
     /// Every letter was found in some font.
     pub whole: bool,
+    /// Where each character begins and ends.
+    pub edges: Vec<[f32; 2]>,
 }
 
 struct Letter {
@@ -30,6 +32,8 @@ struct Letter {
 
 /// A stretch of text in one font, one kind of writing and one direction.
 struct Run {
+    /// How many characters come before it.
+    from: usize,
     text: String,
     script: Script,
     level: unicode_bidi::Level,
@@ -38,13 +42,19 @@ struct Run {
 
 enum What {
     Text(Font),
-    Emoji(GlyphId),
+    /// Which one, and of how many characters it is made.
+    Emoji(GlyphId, usize),
 }
 
 /// Whether a line of these letters runs from right to left.
 pub fn runs_left(lines: &[String]) -> bool {
     let first = lines.iter().map(|l| unicode_bidi::get_base_direction(l.as_str())).find(|d| *d != unicode_bidi::Direction::Mixed);
     first == Some(unicode_bidi::Direction::Rtl)
+}
+
+/// Whether any of it runs from right to left.
+pub fn turns(text: &str) -> bool {
+    !text.is_ascii() && unicode_bidi::BidiInfo::new(text, None).has_rtl()
 }
 
 /// What belongs together and must not be torn apart: a letter with its marks,
@@ -83,12 +93,14 @@ pub fn seen(c: char) -> bool {
 pub fn line(font: &Font, text: &str, left: bool) -> Line {
     let base = if left { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
     let levels = unicode_bidi::BidiInfo::new(text, Some(base)).levels;
-    let (mut runs, mut at, mut whole): (Vec<Run>, usize, bool) = (Vec::new(), 0, true);
+    let (mut runs, mut at, mut count, mut whole): (Vec<Run>, usize, usize, bool) = (Vec::new(), 0, 0, true);
     for (part, emoji) in clusters(text) {
         let level = levels.get(at).copied().unwrap_or(base);
         at += part.len();
+        let from = count;
+        count += part.chars().count();
         if let Some(g) = emoji {
-            runs.push(Run { text: String::new(), script: Script::Common, level, what: What::Emoji(g) });
+            runs.push(Run { from, text: String::new(), script: Script::Common, level, what: What::Emoji(g, count - from) });
             continue;
         }
         let kind = |c: char| Some(c.script()).filter(|s| !matches!(s, Script::Common | Script::Inherited | Script::Unknown));
@@ -112,15 +124,19 @@ pub fn line(font: &Font, text: &str, left: bool) -> Line {
         }
         let own = if has(font) { Some(font.clone()) } else { stand_in(&part, script.unwrap_or(Script::Common)) };
         whole &= own.is_some();
-        runs.push(Run { text: part, script: script.unwrap_or(Script::Common), level, what: What::Text(own.unwrap_or_else(|| font.clone())) });
+        runs.push(Run { from, text: part, script: script.unwrap_or(Script::Common), level, what: What::Text(own.unwrap_or_else(|| font.clone())) });
     }
     let order = unicode_bidi::BidiInfo::reorder_visual(&runs.iter().map(|r| r.level).collect::<Vec<_>>());
-    let mut out = Line { width: 0.0, letters: Vec::new(), emoji: Vec::new(), whole };
+    let mut out = Line { width: 0.0, letters: Vec::new(), emoji: Vec::new(), whole, edges: vec![[0.0; 2]; count] };
     for r in order.into_iter().map(|i| &runs[i]) {
         match &r.what {
-            What::Emoji(g) => {
+            What::Emoji(g, n) => {
                 out.emoji.push((*g, out.width));
+                let from = out.width;
                 out.width += font.emoji_size(1.0) * 1.08;
+                // The characters after its first one take no room.
+                out.edges[r.from..r.from + n].fill([out.width; 2]);
+                out.edges[r.from][0] = from;
             }
             What::Text(f) => write(f, r, &mut out),
         }
@@ -145,10 +161,30 @@ fn write(font: &Font, run: &Run, out: &mut Line) {
         return;
     }
     let k = font.scale(1.0);
+    // The room that each group of characters takes, by its first byte.
+    let mut groups: BTreeMap<usize, [f32; 2]> = BTreeMap::new();
     for (g, p) in b.glyph_infos().iter().zip(b.glyph_positions()) {
         let (x, y) = (out.width + p.x_offset as f32 * k, p.y_offset as f32 * k);
         out.letters.push(Letter { font: font.clone(), glyph: GlyphId(g.glyph_id as u16), x, y });
+        let from = out.width;
         out.width += p.x_advance as f32 * k;
+        groups.entry(g.cluster as usize).and_modify(|e| e[1] = out.width).or_insert([from, out.width]);
+    }
+    let ends = groups.keys().copied().skip(1).chain([run.text.len()]);
+    let mut at = run.from;
+    for ((&start, &[from, to]), end) in groups.iter().zip(ends) {
+        let part = &run.text[start..end];
+        // Letters that became one sign share its room. Marks take none.
+        let alone = part.chars().all(mark);
+        let takes = |(i, c): (usize, char)| !mark(c) || alone && i == 0;
+        let letters = part.chars().enumerate().filter(|&c| takes(c)).count() as f32;
+        let mut n = 0.0;
+        for c in part.chars().enumerate() {
+            let a = n;
+            n += if takes(c) { 1.0 } else { 0.0 };
+            out.edges[at] = [a, n].map(|n| from + (to - from) * n / letters);
+            at += 1;
+        }
     }
 }
 
@@ -340,6 +376,25 @@ mod tests {
         let (hindi, _) = widths("\u{915}\u{93F}");
         let (ka, _) = widths("\u{915}");
         assert!(hindi.whole && hindi.letters.len() == 2 && hindi.letters[1].glyph == ka.letters[0].glyph);
+    }
+
+    #[test]
+    fn every_character_has_its_place() {
+        let f = Font::bundled();
+        let texts = [
+            "two words", "a\u{200B}b", "caf\u{E9}", "\u{E01}\u{E49}\u{E32} ok", "\u{915}\u{93F}\u{92E}\u{938}\u{94D}\u{924}\u{947}",
+            "a \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} b", "\u{E01}\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{E01}", "\u{4F60}\u{597D}",
+        ];
+        for s in texts {
+            let (e, wide) = (f.edges(s, 50.0), f.width(&f.face(), s, 50.0));
+            assert_eq!(e.len(), s.chars().count(), "{s}");
+            assert!(e[0][0].abs() < 1e-3 && (e.last().unwrap()[1] - wide).abs() < 1e-2, "{s}: {e:?} of {wide}");
+            assert!(e.iter().all(|e| e[0] <= e[1]) && e.windows(2).all(|w| (w[0][1] - w[1][0]).abs() < 1e-2), "{s}: {e:?}");
+        }
+        // A tone mark has no room of its own.
+        let e = f.edges("\u{E01}\u{E49}", 50.0);
+        assert!(e[0][1] > 1.0 && e[1][0] == e[1][1], "{e:?}");
+        assert!(turns("ok \u{5E9}") && !turns("\u{E01}\u{E49}"));
     }
 
     #[test]

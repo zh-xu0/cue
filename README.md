@@ -15,11 +15,11 @@ The captions in the finished video:
 - **Writes the captions for you**, or reads your transcript: plain text, SRT, VTT, or one copied from YouTube. Listening happens on your own computer, best in English and in 20 other languages too.
 - **Gives each person a colour**, and remembers them for the next video.
 - **Finds the times:** let CUE listen, or hold Space while each caption is spoken.
-- **Lets you change everything:** drag captions on the video or the timeline, edit the words, and use any font, emoji, an outline or a box behind the text.
+- **Lets you change everything:** drag captions on the video or the timeline, double-click one to type in it right on the video, pull its corners to resize it, and use any font, emoji, an outline or a box behind the text.
 - **Exports** a finished MP4 or MOV, only the captions on a see-through video for DaVinci Resolve, or the words as SRT, VTT or text.
 - **Saves as you go**, next to your video.
 
-Captions can be in any language, also Arabic, Hebrew, Hindi and Thai, and look the same in CUE as in the exported video. For letters that a font does not have, CUE borrows another font from your computer. In the boxes where you type, Arabic and Hebrew words can still stand in the wrong order; on the video they are right.
+Captions can be in any language, also Arabic, Hebrew, Hindi and Thai, and look the same in CUE as in the exported video. For letters that a font does not have, CUE borrows another font from your computer. In the boxes where you type, Arabic and Hebrew words can still stand in the wrong order; on the video they are right. Those two are typed in the box at the side, not on the video.
 
 ## What you need
 

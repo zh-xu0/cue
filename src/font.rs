@@ -363,6 +363,22 @@ impl Font {
         emoji::units(text).map(|u| self.advance(face, &u, fs)).sum()
     }
 
+    /// Where each character of a line begins and ends, from the line's left end.
+    pub fn edges(&self, text: &str, fs: f32) -> Vec<[f32; 2]> {
+        if let Some(l) = self.shaped(text, false) {
+            return l.edges.iter().map(|e| e.map(|x| x * fs)).collect();
+        }
+        let (face, mut x, mut out) = (self.face(), 0.0, Vec::new());
+        for u in emoji::units(text) {
+            let from = x;
+            x += self.advance(&face, &u, fs);
+            // What follows the first character is hidden or part of the emoji.
+            out.push([from, x]);
+            out.extend(u.text.chars().skip(1).map(|_| [x, x]));
+        }
+        out
+    }
+
     /// Emoji are a little taller than capital letters.
     pub fn emoji_size(&self, fs: f32) -> f32 {
         (1.25 * self.capital * self.scale(fs)).min(fs)

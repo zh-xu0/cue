@@ -4,6 +4,7 @@ mod features;
 mod fixes;
 mod habits;
 mod repairs;
+mod typing;
 mod updates;
 
 use cue::app::{App, Dialog, Scope};
@@ -434,6 +435,8 @@ fn text_can_be_edited_from_anywhere() {
     settle(&mut h);
     let at = on_video(&mut h, 0.5, 0.865);
     double(&mut h, at);
+    h.key_press(Key::End);
+    h.step();
     type_in(&mut h, "2");
     assert_eq!(app(&mut h).doc.captions[0].text, "yo go sell that 12");
 

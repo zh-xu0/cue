@@ -124,6 +124,8 @@ pub struct App {
     head: Option<(u64, u64)>,
     /// Put the cursor in the selected caption's text box on the next frame.
     pub edit_text: bool,
+    /// The caption that is being typed in on the video itself.
+    pub typing: Option<ui::typing::Typing>,
     pub scope: Scope,
     pub dialog: Option<Dialog>,
     pub tab: Tab,
@@ -192,6 +194,7 @@ pub struct App {
     wraps: crate::layout::Wraps,
     pub masks: HashMap<ui::preview::MaskKey, ui::preview::Masks>,
     pub drag: Option<ui::preview::Drag>,
+    pub resize: Option<ui::preview::Resize>,
     /// Where the video is on screen.
     pub stage: egui::Rect,
     pub timeline: ui::timeline::Timeline,
@@ -247,6 +250,7 @@ impl App {
             reveal: false,
             head: None,
             edit_text: false,
+            typing: None,
             scope: Scope::Caption,
             dialog: None,
             tab: Tab::Caption,
@@ -296,6 +300,7 @@ impl App {
             wraps: Default::default(),
             masks: HashMap::new(),
             drag: None,
+            resize: None,
             stage: egui::Rect::ZERO,
             timeline: Default::default(),
             picks: channel(),
@@ -1039,6 +1044,21 @@ impl App {
         self.select(id, !showing);
         self.edit_text = true;
         self.tab = Tab::Caption;
+    }
+
+    /// The same, but on the video. `at` is where it was clicked.
+    pub fn edit_on_video(&mut self, id: u64, at: Option<egui::Pos2>) {
+        self.edit(id);
+        self.type_on_video(at);
+    }
+
+    /// Moves typing that is about to begin from the text box to the video.
+    pub fn type_on_video(&mut self, at: Option<egui::Pos2>) {
+        let shown = self.selected.filter(|id| self.caption(*id).is_some_and(|c| c.span().is_some()));
+        if let (true, Some(id)) = (self.edit_text, shown) {
+            self.edit_text = false;
+            self.typing = Some(ui::typing::Typing::new(id, at));
+        }
     }
 
     pub fn select(&mut self, id: u64, go: bool) {

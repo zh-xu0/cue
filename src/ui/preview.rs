@@ -33,6 +33,16 @@ pub struct Drag {
     rest: Vec<(u64, [f32; 2])>,
 }
 
+/// A corner of the selected caption is being dragged.
+pub struct Resize {
+    id: u64,
+    grab: egui::Pos2,
+    /// From the point that stays in its place to the corner.
+    arm: egui::Vec2,
+    /// The size as it was when the drag began.
+    from: f32,
+}
+
 pub fn upload(ctx: &egui::Context, m: &Mask) -> TextureHandle {
     let pixels = m.a.iter().map(|&a| Color32::from_rgba_premultiplied(a, a, a, a)).collect();
     ctx.load_texture("caption", egui::ColorImage::new([m.w, m.h], pixels), egui::TextureOptions::LINEAR)
@@ -91,11 +101,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     let ppp = ui.ctx().pixels_per_point();
     let st = app.doc.style.clone();
     let t = app.t;
-    let now: Vec<Placed> = app.layout().iter().filter(|p| p.start <= t && t < p.end).cloned().collect();
+    let mut now: Vec<Placed> = app.layout().iter().filter(|p| p.start <= t && t < p.end).cloned().collect();
+    let gone = app.typing.as_ref().is_some_and(|w| app.selected != Some(w.id) || app.caption(w.id).is_none_or(|c| c.span().is_none()));
+    if gone || !enabled || app.tap.is_some() {
+        app.typing = None;
+    }
+    // The caption that is being typed in stays, also when it has no words.
+    let mut typed = None;
+    if let Some(id) = app.typing.as_ref().map(|w| w.id) {
+        if let Some(p) = now.iter_mut().find(|p| app.doc.captions[p.index].id == id) {
+            super::typing::make_room(&app.doc.captions[p.index], p);
+            typed = Some(p.clone());
+        } else {
+            typed = super::typing::place(app, id);
+            now.extend(typed.clone());
+        }
+    }
+    let pop = |p: &Placed| if typed.as_ref().is_some_and(|w| w.index == p.index) { 1.0 } else { pop_scale(&st, t - p.start) };
+    let empty = |p: &Placed| p.lines.iter().all(String::is_empty);
     let to_screen = |x: f32, y: f32| view.min + vec2(x, y) * k;
     // Boxes sit beneath everything else.
-    for p in &now {
-        let s = pop_scale(&st, t - p.start);
+    for p in now.iter().filter(|p| !empty(p)) {
+        let s = pop(p);
         if let (true, Some((w, h, r))) = (s > 0.0, p.back(&st)) {
             let [cr, cg, cb] = st.back_color;
             let fill = Color32::from_rgba_unmultiplied(cr, cg, cb, (st.back_opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
@@ -105,8 +132,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     }
     // All shadows sit beneath all text, as in the export.
     for shadow in [true, false] {
-        for p in &now {
-            let s = pop_scale(&st, t - p.start);
+        for p in now.iter().filter(|p| !empty(p)) {
+            let s = pop(p);
             if s <= 0.0 || (shadow && !st.shadow) {
                 continue;
             }
@@ -133,6 +160,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     }
 
     let resp = ui.interact(view, ui.scope_id().with("stage"), Sense::CLICK | Sense::DRAG);
+    if let Some(p) = &typed {
+        if super::typing::show(app, ui, view, k, p) {
+            return;
+        }
+    }
     let area = |p: &Placed| {
         let (w, h) = p.back(&st).map_or((p.width, p.height()), |(w, h, _)| (w, h));
         Rect::from_center_size(to_screen(p.x, p.y), vec2(w, h) * k).expand(4.0)
@@ -147,8 +179,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         if Some(id_of(p)) != app.selected {
             paint.rect_stroke(area(p), 3.0, Stroke::new(1.0, Color32::from_white_alpha(140)), StrokeKind::Outside);
+            if app.player.is_none() && app.drag.is_none() {
+                resp.clone().on_hover_text_at_pointer("Drag to move, double-click to type");
+            }
         }
     }
+
+    let one = now.iter().find(|p| chosen == [id_of(p)] && app.player.is_none() && app.drag.is_none()).map(|p| {
+        let c = &app.doc.captions[p.index];
+        let size = st.size * c.scale.or(app.doc.speakers[c.speaker].scale).unwrap_or(1.0);
+        // One with a place of its own grows around its middle, others up from their last line.
+        let below = if c.pos.is_some() { 0.0 } else { (p.height() - p.fs) / 2.0 };
+        (area(p), c.id, to_screen(p.x, p.y + below), size)
+    });
 
     let edit = if resp.double_clicked() { hover.map(id_of) } else { None };
     let more = if resp.secondary_clicked() { hover.map(id_of) } else { None };
@@ -164,7 +207,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         }
     }
     if let Some(id) = edit {
-        app.edit(id);
+        app.edit_on_video(id, resp.interact_pointer_pos());
         return;
     }
     if let Some(id) = more {
@@ -221,6 +264,59 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     }
     if !ui.input(|i| i.pointer.any_down()) {
         app.drag = None;
+    }
+    if let Some((r, id, still, size)) = one {
+        corners(app, ui, r, id, still, size);
+    }
+}
+
+/// The corners of the selected caption, which make it larger or smaller.
+fn corners(app: &mut App, ui: &mut egui::Ui, r: Rect, id: u64, still: egui::Pos2, size: f32) {
+    use egui::CursorIcon::{ResizeNeSw, ResizeNwSe};
+    // Small captions must keep some room between them, to be moved and clicked.
+    let side = (r.height() * 0.5).min(16.0);
+    let all = [(r.left_top(), ResizeNwSe), (r.right_top(), ResizeNeSw), (r.right_bottom(), ResizeNwSe), (r.left_bottom(), ResizeNeSw)];
+    for (i, (at, icon)) in all.into_iter().enumerate() {
+        let resp = ui.interact(Rect::from_center_size(at, vec2(side, side)), ui.scope_id().with(("corner", i)), Sense::CLICK | Sense::DRAG);
+        let held = resp.is_pointer_button_down_on() || resp.dragged();
+        let dot = if held || resp.hovered() { 5.5 } else { 4.5 };
+        ui.painter().circle(at, dot, Color32::WHITE, Stroke::new(1.5, accent()));
+        if held || resp.hovered() {
+            ui.ctx().set_cursor_icon(icon);
+        }
+        if let (true, Some(grab)) = (resp.drag_started(), ui.input(|i| i.pointer.press_origin())) {
+            app.resize = Some(Resize { id, grab, arm: at - still, from: size });
+        }
+    }
+    if !ui.input(|i| i.pointer.any_down()) {
+        app.resize = None;
+    }
+    let (Some(d), Some(m)) = (&app.resize, ui.input(|i| i.pointer.interact_pos())) else { return };
+    // As far as the mouse went along the line from the still point to the corner.
+    let part = 1.0 + (m - d.grab).dot(d.arm) / d.arm.length_sq().max(1.0);
+    // The same steps and limits as the slider.
+    let new = (d.from * part * 1000.0).round().clamp(30.0, 300.0) / 1000.0;
+    if d.id == id && (new - size).abs() > 1e-4 && m != d.grab {
+        set_size(app, id, app.scope, new);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Changes the size of a caption, of its speaker's, or of all, like `set_position`.
+pub fn set_size(app: &mut App, id: u64, scope: Scope, size: f32) {
+    let Some(i) = app.doc.captions.iter().position(|c| c.id == id) else { return };
+    let (s, base) = (app.doc.captions[i].speaker, app.doc.style.size);
+    match scope {
+        Scope::Caption => app.doc.captions[i].scale = Some(size / base),
+        Scope::Speaker => {
+            app.doc.captions[i].scale = None;
+            app.doc.speakers[s].scale = Some(size / base);
+        }
+        Scope::All => {
+            app.doc.captions[i].scale = None;
+            app.doc.speakers[s].scale = None;
+            app.doc.style.size = size;
+        }
     }
 }
 

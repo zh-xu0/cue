@@ -6,9 +6,12 @@ const TWO: &str = "[00:01.00 - 00:02.00] Kai: one\n[00:03.00 - 00:04.00] Zach: t
 
 /// A window with a video and this transcript, ready to edit.
 pub fn ready(secs: u32, script: &str) -> (H, TempDir, PathBuf) {
+    ready_in(start(), secs, script)
+}
+
+pub fn ready_in(mut h: H, secs: u32, script: &str) -> (H, TempDir, PathBuf) {
     let dir = TempDir::new().unwrap();
     let video = clip(dir.path(), "v.mp4", "640x360", secs);
-    let mut h = start();
     app(&mut h).open_video(&video);
     app(&mut h).parsed = cue::transcript::parse(script);
     app(&mut h).use_draft();

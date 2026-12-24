@@ -69,7 +69,9 @@ Up / Down      previous or next caption
 Home / End     start or end of the video
 1 to 9         give the selected caption to that person, play the next
 N              add a caption at the playhead
-Enter          change the text of the selected caption (or double-click it),
+Double-click   on a caption on the video: type right there
+Drag           a caption on the video to move it, or its corners to resize it
+Enter          change the text of the selected caption in the box at the side,
                and again when done. Shift+Enter starts a new line, and
                Ctrl+Enter goes on to the next caption
 Right-click    on a caption: everything you can do with it

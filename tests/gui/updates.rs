@@ -22,11 +22,12 @@ fn github(version: &str, zip: Vec<u8>) -> String {
             let mut c = c.unwrap();
             let mut ask = [0; 4096];
             let n = c.read(&mut ask).unwrap();
-            let body = if ask[..n].starts_with(b"GET /zip") { &zip[..] } else { answer.as_bytes() };
+            // The download takes a second, so that a busy computer sees it going on.
+            let (body, rest) = if ask[..n].starts_with(b"GET /zip") { (&zip[..], 160) } else { (answer.as_bytes(), 60) };
             let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
             for part in body.chunks((body.len() / 6).max(400)) {
                 let _ = c.write_all(part);
-                std::thread::sleep(Duration::from_millis(60));
+                std::thread::sleep(Duration::from_millis(rest));
             }
         }
     });

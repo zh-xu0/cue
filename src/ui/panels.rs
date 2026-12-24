@@ -517,18 +517,7 @@ fn size(app: &mut App, ui: &mut egui::Ui, i: usize) {
     labelled(ui, "Size", |ui| {
         if let Some(v) = whole(ui, "Size", now * 1000.0, 30.0, 300.0, "") {
             let size = v / 1000.0;
-            match app.scope {
-                Scope::Caption => app.doc.captions[i].scale = Some(size / base),
-                Scope::Speaker => {
-                    app.doc.captions[i].scale = None;
-                    app.doc.speakers[k].scale = Some(size / base);
-                }
-                Scope::All => {
-                    app.doc.captions[i].scale = None;
-                    app.doc.speakers[k].scale = None;
-                    app.doc.style.size = size;
-                }
-            }
+            super::preview::set_size(app, app.doc.captions[i].id, app.scope, size);
         }
     });
 }
