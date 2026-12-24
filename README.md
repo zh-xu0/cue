@@ -24,7 +24,7 @@ The captions in the finished video:
 1. [Download CUE-windows.zip](https://github.com/zh-xu0/cue/releases/latest/download/CUE-windows.zip).
 2. Right-click it, choose **Extract All**, and open `CUE.exe` in the new folder.
 
-Windows may warn that it does not know the app: choose **More info**, then **Run anyway**. CUE tells you when there is a newer version and can install it for you.
+Windows may warn that it does not know the app: choose **More info**, then **Run anyway**.
 
 ### Linux
 
@@ -47,11 +47,51 @@ git checkout $(git describe --tags --abbrev=0)    # the latest release
 ./open
 ```
 
-The first time takes a few minutes. After that, `./open` starts CUE. When there is a new release, CUE shows the command that updates it.
-
-For changes that are not released yet, run `git switch main`, `git pull` and `./open`. CUE then says "unreleased changes" after its version number.
+The first time takes a few minutes. After that, `./open` starts CUE.
 
 To build the Windows version yourself, see [scripts](scripts/README.md).
+
+## Update
+
+CUE looks for a new version when it opens. Your version number is in the menu, and **Updates** there checks again. Your captions and settings stay when you update.
+
+### Windows
+
+Press **Download** when CUE offers a new version, then **Restart to update**.
+
+To do it by hand:
+
+1. Close CUE and [download the newest zip](https://github.com/zh-xu0/cue/releases/latest/download/CUE-windows.zip).
+2. Extract it to a new folder and open `CUE.exe` there.
+3. Delete the old CUE folder, unless you keep files of your own in it.
+
+### Linux
+
+Close CUE, then run this in the `cue` folder:
+
+```
+git switch main
+git pull
+git checkout $(git describe --tags --abbrev=0)    # the latest release
+./open
+```
+
+Leave out the `git checkout` line to try changes that are not released yet. CUE then says "unreleased changes" after its version number.
+
+## Look after it
+
+CUE keeps its own files here:
+
+| | Folder |
+|---|---|
+| Windows | `%LOCALAPPDATA%\CUE` (paste it into the address bar of File Explorer) |
+| Linux | `~/.local/share/CUE` |
+
+- **Free some space:** close CUE and delete the `models` folder in there. CUE downloads a speech model again when it needs one. On Linux, `cargo clean` in the `cue` folder removes the built files, and the next `./open` builds them again.
+- **Start fresh:** close CUE and delete `settings.json` in there. This forgets your style, people and recent videos, but not your captions.
+- **Back up your captions:** they are next to each video, in a file ending `.cue.json`. If CUE could not write there, they are in the `projects` folder in there.
+- **Remove CUE:** delete the folder you extracted or cloned, and CUE's own folder above. Look in `projects` first, in case you still need those captions.
+- **Something went wrong?** `crash.txt` in there says why CUE closed. Please [open an issue](https://github.com/zh-xu0/cue/issues) and paste what it says, without anything private.
 
 ## Transcripts
 
