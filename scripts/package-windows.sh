@@ -68,7 +68,10 @@ fi
 
 # The shared build keeps ffmpeg and ffprobe from each carrying their own copy.
 # Builds from the last day of a month stay available for two years.
+# After changing it, run ffmpeg-source.sh too, which collects its source and licences.
 name=ffmpeg-n9.1-7-gb19b76de55-win64-gpl-shared-9.1
+source="ffmpeg-$(sed -n 's/^commit=\(.\{10\}\).*/\1/p' scripts/ffmpeg-source.sh)"
+[[ "$name" == *"-g${source#ffmpeg-}-"* ]] || { echo "ffmpeg-source.sh is for another version of ffmpeg" >&2; exit 1; }
 fetch "$cache/$name.zip" \
     "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/$name.zip" \
     65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4
@@ -100,10 +103,11 @@ FFmpeg $version, by the FFmpeg developers, under the GNU GPL version 3.
 It is an unmodified copy of $name from
 https://github.com/BtbN/FFmpeg-Builds
 
-FFmpeg source code:             https://github.com/FFmpeg/FFmpeg (the code after "g" above is the commit)
-Build scripts and library list: https://github.com/BtbN/FFmpeg-Builds
 The build also contains libass, x264, x265 and other libraries, each under its
-own licence. The build scripts give the source and exact version of each one.
+own licence. The licences are in ffmpeg-libraries.txt.
+
+The complete source code of FFmpeg and these libraries, with the build scripts:
+https://github.com/zh-xu0/CUE/releases/tag/$source
 TXT
 sed 's/$/\r/' assets/windows-readme.txt > "$out/READ ME.txt"
 (cd dist && bsdtar --format zip -cf CUE-windows.zip CUE)

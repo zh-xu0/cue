@@ -17,6 +17,20 @@ if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
     exit 1
 fi
 
+# The source of the ffmpeg in the zip has a release of its own, which only changes with ffmpeg.
+source="ffmpeg-$(sed -n 's/^commit=\(.\{10\}\).*/\1/p' scripts/ffmpeg-source.sh)"
+file="dist/ffmpeg-source/$source-source.tar.xz"
+if ! gh release view "$source" >/dev/null 2>&1; then
+    (cd dist/ffmpeg-source && sha256sum -c --quiet "$source-source.tar.xz.sha256") || { echo "Run scripts/ffmpeg-source.sh first." >&2; exit 1; }
+fi
+
 cargo test --locked
 CUE_RELEASE=1 scripts/package-windows.sh
-gh release create "$tag" dist/CUE-windows.zip dist/CUE-windows.zip.sha256 --target "$commit" --title "CUE ${tag#v}" --notes-file "$notes"
+if ! gh release view "$source" >/dev/null 2>&1; then
+    # Never the latest release, because CUE looks there for updates. The tag goes on
+    # the first commit, because "git describe" in the README must not find it.
+    gh release create "$source" "$file" "$file.sha256" --latest=false --target "$(git rev-list --max-parents=0 HEAD)" \
+        --title "Source code of FFmpeg ${source#ffmpeg-}" \
+        --notes "The source code of the FFmpeg in the Windows version of CUE, and of every library inside it. You do not need this to use CUE: get [the latest version](https://github.com/zh-xu0/CUE/releases/latest) instead."
+fi
+gh release create "$tag" dist/CUE-windows.zip dist/CUE-windows.zip.sha256 --target "$commit" --latest --title "CUE ${tag#v}" --notes-file "$notes"
