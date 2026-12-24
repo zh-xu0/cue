@@ -98,7 +98,8 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> Response {
     resp.on_hover_text(tip)
 }
 
-pub fn menu_item(ui: &mut egui::Ui, icon: Icon, label: &str, on: bool) -> bool {
+/// A line in a menu. `key` does the same and is shown at its end.
+pub fn menu_item(ui: &mut egui::Ui, icon: Icon, label: &str, key: &str, on: bool) -> bool {
     ui.add_enabled_ui(on, |ui| {
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, on, label));
@@ -108,6 +109,7 @@ pub fn menu_item(ui: &mut egui::Ui, icon: Icon, label: &str, on: bool) -> bool {
         focus_ring(ui, &resp, r.shrink(2.0), 9.0);
         icons::draw(ui.painter(), r.left_center() + vec2(20.0, 0.0), 18.0, icon, dim(ui, accent_text()));
         ui.painter().text(r.left_center() + vec2(42.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), dim(ui, super::text()));
+        ui.painter().text(r.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, key, FontId::proportional(12.0), dim(ui, muted()));
         resp.clicked()
     })
     .inner
@@ -237,7 +239,7 @@ pub fn colour_dot(ui: &mut egui::Ui, color: &mut [u8; 3], inside: &str, tip: &st
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), tip));
     let p = ui.painter();
     p.circle_filled(r.center(), 13.0, rgb(*color));
-    p.circle_stroke(r.center(), 13.0, if resp.hovered() { Stroke::new(2.0, accent()) } else { Stroke::new(1.0, line()) });
+    p.circle_stroke(r.center(), 13.0, if resp.hovered() { Stroke::new(2.0, mark()) } else { Stroke::new(1.0, line()) });
     focus_ring(ui, &resp, r, 14.0);
     p.text(r.center(), Align2::CENTER_CENTER, inside, FontId::new(12.5, super::bold_family()), on_colour(*color));
     egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).gap(6.0).show(|ui| {
@@ -263,7 +265,7 @@ pub fn swatches(ui: &mut egui::Ui, color: &mut [u8; 3]) {
         ui.painter().circle_filled(r.center(), 9.0, rgb(c));
         ui.painter().circle_stroke(r.center(), 9.0, edge());
         if *color == c {
-            ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(2.0, accent()));
+            ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(2.0, mark()));
         }
         focus_ring(ui, &resp, r.expand(1.0), 12.0);
         if resp.clicked() {
@@ -327,7 +329,9 @@ fn picker(ui: &mut egui::Ui, color: &mut [u8; 3]) {
     let typed = id.with("code");
     let code = format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]);
     let mut text = ui.data(|d| d.get_temp::<String>(typed)).unwrap_or(code);
-    let edit = ui.add(egui::TextEdit::singleline(&mut text).desired_width(90.0).margin(vec2(10.0, 5.0)));
+    // Another colour while this is not a code, as nothing happens then.
+    let col = if parse_code(&text).is_some() { super::text() } else { super::warn() };
+    let edit = ui.add(egui::TextEdit::singleline(&mut text).text_color(col).desired_width(90.0).margin(vec2(10.0, 5.0)));
     let edit = named(edit, "Colour code");
     if edit.has_focus() {
         if let Some(c) = parse_code(&text) {
@@ -339,9 +343,11 @@ fn picker(ui: &mut egui::Ui, color: &mut [u8; 3]) {
     }
 }
 
-/// Reads a colour such as "#12ab9f".
+/// Reads a colour such as "#12ab9f", or "#f80" for "#ff8800".
 fn parse_code(s: &str) -> Option<[u8; 3]> {
     let s = s.trim().trim_start_matches('#');
+    let long: String = s.chars().flat_map(|c| [c, c]).collect();
+    let s = if s.len() == 3 { &long } else { s };
     if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
@@ -357,6 +363,7 @@ mod tests {
     fn colour_codes() {
         assert_eq!(parse_code(" #12aB9f "), Some([0x12, 0xab, 0x9f]));
         assert_eq!(parse_code("00ff00"), Some([0, 255, 0]));
-        assert!(parse_code("#fff").is_none() && parse_code("#+12345").is_none() && parse_code("éé12").is_none());
+        assert_eq!(parse_code("#f80"), Some([0xff, 0x88, 0]));
+        assert!(parse_code("#ff").is_none() && parse_code("#+12345").is_none() && parse_code("éé12").is_none());
     }
 }

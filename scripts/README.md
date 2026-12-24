@@ -10,14 +10,14 @@ For working on CUE itself. Run them from the main folder.
 | `third-party.py` | updates the credits and licence texts. Run it after changing dependencies |
 | `ffmpeg-source.sh` | collects the source and licences of the FFmpeg in the zip. Run it after changing FFmpeg. Needs `podman` and about 5 GB |
 | `ffmpeg-licences.py` | writes `licences/ffmpeg-libraries.txt`. `ffmpeg-source.sh` calls it |
-| `emoji-font.sh` | makes the emoji font. Only for adding newer emoji |
+| `emoji-font.sh` | makes the emoji font. Only for adding newer emoji. Needs [uv](https://docs.astral.sh/uv/) |
 
 ## Build the Windows version
 
-On Arch Linux, set up the tools once. `rustup` replaces the `rust` package.
+It needs Rust 1.96 or newer. On Arch Linux, set up the tools once. `rustup` replaces the `rust` package.
 
 ```
-sudo pacman -S rustup mingw-w64-gcc cmake unzip libarchive
+sudo pacman -S --needed git base-devel rustup mingw-w64-gcc cmake curl unzip libarchive
 rustup default stable
 rustup target add x86_64-pc-windows-gnu
 ```

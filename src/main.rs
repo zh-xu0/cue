@@ -31,7 +31,7 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::SUCCESS;
         }
         Ok(Err(e)) => sorry(&format!("CUE could not open its window: {e}\n\nUpdating the graphics driver usually helps.")),
-        Err(_) => sorry(&format!("CUE stopped because of a mistake in the program. Your captions were saved a moment ago.\n\nDetails: {}", log.display())),
+        Err(_) => sorry(&format!("CUE stopped because of a mistake in the program. CUE saves every few seconds, so little or nothing is lost. Open the video again to go on.\n\nDetails: {}", log.display())),
     }
     std::process::ExitCode::FAILURE
 }
@@ -44,7 +44,7 @@ fn run() -> eframe::Result {
             .with_app_id("CUE")
             .with_icon(icon)
             .with_inner_size([1360.0, 860.0])
-            .with_min_inner_size([960.0, 620.0])
+            .with_min_inner_size([960.0, 480.0])
             .with_drag_and_drop(true),
         // The window opens where and how it was last closed.
         persist_window: true,

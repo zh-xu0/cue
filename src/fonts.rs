@@ -20,6 +20,8 @@ pub struct Family {
     pub faces: Vec<Face>,
     /// Which face to start with: the regular one.
     pub usual: usize,
+    /// The kinds of letters it has, as in `LETTERS`.
+    pub letters: u16,
 }
 
 impl Family {
@@ -44,7 +46,29 @@ const GOOD: &[&str] = &[
 ];
 const GOOD_SHOWN: usize = 8;
 
-/// Every family that can write English, by name. Takes a moment.
+/// Kinds of letters: where they begin and end, and a few that a font must have
+/// to count. English comes first.
+const LETTERS: [(u32, u32, &str); 10] = [
+    (0x21, 0x7E, "AZaz09.,!?'"),
+    (0x0E01, 0x0E5B, "กทอี"),
+    (0x0600, 0x06FF, "بعمل"),
+    (0x0590, 0x05FF, "אבש"),
+    (0x0900, 0x097F, "कमर"),
+    (0x4E00, 0x9FFF, "一人大"),
+    (0x3041, 0x30FF, "あアん"),
+    (0xAC00, 0xD7A3, "한국가"),
+    (0x0400, 0x04FF, "Жая"),
+    (0x1EA0, 0x1EF9, "ạếợ"),
+];
+pub const ENGLISH: u16 = 1;
+
+/// The kinds of letters in a text, without the English ones.
+pub fn needed(text: &str) -> u16 {
+    let kind = |c: char| LETTERS.iter().position(|k| (k.0..=k.1).contains(&(c as u32))).map_or(0, |i| 1 << i);
+    text.chars().filter(|c| !c.is_ascii()).fold(0, |all, c| all | kind(c))
+}
+
+/// Every family that can write in one of those languages, by name. Takes a moment.
 pub fn installed() -> Vec<Family> {
     let mut all = Collection::new(CollectionOptions { shared: false, system_fonts: true });
     let names: Vec<String> = all.family_names().map(String::from).collect();
@@ -81,9 +105,13 @@ pub fn installed() -> Vec<Family> {
         }
         let faces = best;
         let usual = (0..faces.len()).min_by_key(|&i| (faces[i].0, (faces[i].1 - 400.0).abs() as i32));
-        let Some(usual) = usual.filter(|&i| writes_english(&faces[i].3).unwrap_or(false)) else { continue };
+        let Some(usual) = usual else { continue };
+        let letters = letters(&faces[usual].3).unwrap_or(0);
+        if letters == 0 {
+            continue;
+        }
         let faces = faces.into_iter().map(|(slanted, weight, _, font)| Face { name: describe(weight, slanted), font }).collect();
-        out.push(Family { name, faces, usual });
+        out.push(Family { name, faces, usual, letters });
     }
     // Some fonts go by several names, such as "Lato" and "Lato Black".
     out.sort_by(|a, b| a.font().cmp(b.font()).then(a.name.len().cmp(&b.name.len())));
@@ -147,9 +175,9 @@ fn describe(weight: f32, slanted: bool) -> String {
     }
 }
 
-/// Whether a font has the English letters. Reads only the part that says so,
-/// as there can be thousands of fonts. Symbol fonts do not have them.
-fn writes_english(font: &Path) -> Option<bool> {
+/// The kinds of letters that a font has. Reads only the part that says so,
+/// as there can be thousands of fonts. Symbol fonts have none of them.
+fn letters(font: &Path) -> Option<u16> {
     let (path, index) = font::split_index(font);
     let mut f = File::open(path).ok()?;
     let mut read = |at: u64, n: usize| {
@@ -171,7 +199,7 @@ fn writes_english(font: &Path) -> Option<bool> {
     let data = read(u32_at(cmap, 8) as u64, (u32_at(cmap, 12) as usize).min(8 << 20))?;
     let table = ttf_parser::cmap::Table::parse(&data)?;
     let has = |c: char| table.subtables.into_iter().any(|s| s.is_unicode() && s.glyph_index(c as u32).is_some_and(|g| g.0 != 0));
-    Some("AZaz09.,!?'".chars().all(has))
+    Some((0..LETTERS.len()).filter(|&i| LETTERS[i].2.chars().all(has)).fold(0, |all, i| all | 1 << i))
 }
 
 /// A font's own name written in it, for the list. None if it cannot be.
@@ -205,8 +233,18 @@ mod tests {
     }
 
     #[test]
+    fn letters_of_other_languages() {
+        assert_eq!(needed("Hello! café … 😂"), 0);
+        assert_eq!(needed("สวัสดี ok"), 1 << 1);
+        assert_eq!(needed("你好 あ"), 1 << 5 | 1 << 6);
+        for (lo, hi, some) in LETTERS {
+            assert!(some.chars().all(|c| (lo..=hi).contains(&(c as u32))), "{some}");
+        }
+    }
+
+    #[test]
     fn searching() {
-        let one = |n: &str| Family { name: n.into(), faces: vec![Face { name: "Regular".into(), font: n.into() }], usual: 0 };
+        let one = |n: &str| Family { name: n.into(), faces: vec![Face { name: "Regular".into(), font: n.into() }], usual: 0, letters: ENGLISH };
         let all = [one("Arial"), one("Arial Black"), one("Blackout"), one("Impact")];
         let names = |w: &str| search(&all, w).into_iter().map(|f| f.0).collect::<Vec<_>>();
         assert_eq!(names("black"), ["Blackout", "Arial Black"]);
@@ -215,7 +253,7 @@ mod tests {
         assert_eq!(good(&all).into_iter().map(|f| f.0).collect::<Vec<_>>(), ["Impact", "Arial Black", "Arial"]);
         // The same when the black one is a weight of another family.
         let face = |n: &str| Face { name: n.into(), font: n.into() };
-        let all = [Family { name: "Arial".into(), faces: vec![face("Regular"), face("Semi Bold"), face("Black")], usual: 0 }];
+        let all = [Family { name: "Arial".into(), faces: vec![face("Regular"), face("Semi Bold"), face("Black")], usual: 0, letters: ENGLISH }];
         assert_eq!(search(&all, "arial black"), [("Arial Black".to_string(), PathBuf::from("Black"))]);
         assert_eq!(search(&all, "arial semibold")[0].0, "Arial Semi Bold");
         assert_eq!((search(&all, "arial").len(), search(&all, "black").len()), (1, 0));

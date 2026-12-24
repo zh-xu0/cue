@@ -208,35 +208,65 @@ pub fn blur(m: &Mask, sigma: f32) -> Mask {
     if sigma < 0.2 {
         return Mask { w: m.w, h: m.h, a: m.a.clone() };
     }
-    let n = (sigma * 3.0).ceil() as isize;
-    let mut kern: Vec<f32> = (-n..=n).map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma)).exp()).collect();
-    let sum: f32 = kern.iter().sum();
+    let n = (sigma * 3.0).ceil() as usize;
+    let mut kern: Vec<f32> = (0..=n).map(|i| (-((i * i) as f32) / (2.0 * sigma * sigma)).exp()).collect();
+    let sum: f32 = kern[0] + 2.0 * kern[1..].iter().sum::<f32>();
     kern.iter_mut().for_each(|k| *k /= sum);
-    let pass = |src: &[f32], len: usize, count: usize, step: usize, stride: usize| {
-        let mut out = vec![0f32; src.len()];
-        for line in 0..count {
-            for i in 0..len {
-                let mut v = 0.0;
-                for (j, k) in kern.iter().enumerate() {
-                    let p = i as isize + j as isize - n;
-                    if p >= 0 && (p as usize) < len {
-                        v += k * src[line * stride + p as usize * step];
-                    }
-                }
-                out[line * stride + i * step] = v;
+    // Whole rows at a time, so that the compiler can work on many pixels at once.
+    let add = |out: &mut [f32], from: &[f32], k: f32| out.iter_mut().zip(from).for_each(|(o, v)| *o += k * v);
+    let mut x = vec![0f32; m.w * m.h];
+    let mut row = vec![0f32; m.w + 2 * n];
+    for (out, src) in x.chunks_mut(m.w).zip(m.a.chunks(m.w)) {
+        row[n..n + m.w].iter_mut().zip(src).for_each(|(r, v)| *r = *v as f32);
+        for (j, &k) in kern.iter().enumerate() {
+            add(out, &row[n - j..n - j + m.w], k);
+            if j > 0 {
+                add(out, &row[n + j..n + j + m.w], k);
             }
         }
-        out
-    };
-    let src: Vec<f32> = m.a.iter().map(|&v| v as f32).collect();
-    let x = pass(&src, m.w, m.h, 1, m.w);
-    let y = pass(&x, m.h, m.w, m.w, 1);
-    Mask { w: m.w, h: m.h, a: y.iter().map(|v| (v + 0.5) as u8).collect() }
+    }
+    let mut a = vec![0u8; m.w * m.h];
+    let mut sum = vec![0f32; m.w];
+    let line = |y: usize| &x[y * m.w..(y + 1) * m.w];
+    for (y, out) in a.chunks_mut(m.w).enumerate() {
+        sum.fill(0.0);
+        for (j, &k) in kern.iter().enumerate() {
+            if y >= j {
+                add(&mut sum, line(y - j), k);
+            }
+            if j > 0 && y + j < m.h {
+                add(&mut sum, line(y + j), k);
+            }
+        }
+        out.iter_mut().zip(&sum).for_each(|(o, v)| *o = (v + 0.5) as u8);
+    }
+    Mask { w: m.w, h: m.h, a }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadows_are_soft_and_even() {
+        let mut m = Mask { w: 41, h: 31, a: vec![0; 41 * 31] };
+        for y in 10..21 {
+            m.a[y * 41 + 15..y * 41 + 26].fill(255);
+        }
+        let sigma = 3.0f32;
+        let b = blur(&m, sigma);
+        // The same worked out plainly for each pixel.
+        let n = (sigma * 3.0).ceil() as i32;
+        let k = |d: i32| (-((d * d) as f32) / (2.0 * sigma * sigma)).exp();
+        let all: f32 = (-n..=n).map(k).sum();
+        for y in 0..31 {
+            for x in 0..41 {
+                let along = |at: i32, a: i32, b: i32| (a..b).filter(|p| (p - at).abs() <= n).map(|p| k(p - at)).sum::<f32>() / all;
+                let want = 255.0 * along(x, 15, 26) * along(y, 10, 21);
+                assert!((b.a[(y * 41 + x) as usize] as f32 - want).abs() <= 1.0, "{x},{y}");
+            }
+        }
+    }
 
     #[test]
     fn outlines_are_round_and_quick() {

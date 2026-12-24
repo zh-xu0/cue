@@ -84,6 +84,8 @@ pub struct Line {
     pub text: String,
     pub start: Option<f64>,
     pub end: Option<f64>,
+    /// Nobody said when it ends, so the end is a guess.
+    pub guessed: bool,
 }
 
 #[derive(Debug, Default)]
@@ -241,6 +243,13 @@ fn split_speaker(s: &str) -> Option<(&str, &str)> {
     ok.then_some((name, text))
 }
 
+/// "Kai: hello" for somebody who is in the project already. Their name counts
+/// however odd it is, and the words stay exactly as they are.
+fn split_known<'a>(s: &'a str, people: &[&str]) -> Option<(&'a str, &'a str)> {
+    let after = |n: &&str| Some((s.get(..n.len()).filter(|p| p == n)?, s[n.len()..].strip_prefix(':')?.trim()));
+    people.iter().filter(|n| !n.trim().is_empty()).filter_map(after).max_by_key(|m| m.0.len())
+}
+
 /// The times of an SRT or VTT caption: a line with nothing else on it, except
 /// for settings such as "align:start".
 fn cue_time(l: &str) -> Option<(f64, f64)> {
@@ -270,11 +279,12 @@ struct Raw {
 type Warnings = Vec<(usize, String)>;
 
 pub fn parse(input: &str) -> Parsed {
-    parse_with(input, &|_| false)
+    parse_with(input, &[], &|_| false)
 }
 
-/// `friend` tells whether a name is known from an earlier video.
-pub fn parse_with(input: &str, friend: &dyn Fn(&str) -> bool) -> Parsed {
+/// `people` are in the project already, and `friend` tells whether a name is
+/// known from an earlier video.
+pub fn parse_with(input: &str, people: &[&str], friend: &dyn Fn(&str) -> bool) -> Parsed {
     let input = input.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let input = input.replace(['\u{200b}', '\u{200e}', '\u{200f}', '\u{feff}'], "");
     let lines: Vec<&str> = input.lines().map(str::trim).collect();
@@ -284,14 +294,19 @@ pub fn parse_with(input: &str, friend: &dyn Fn(&str) -> bool) -> Parsed {
     let others = lines.iter().filter(|l| !l.is_empty() && !is_number(l) && !l.starts_with("```")).count();
     let captions = times > 0 && (input.starts_with("WEBVTT") || times * 5 >= others);
     let mut warnings = Vec::new();
-    let raw = if captions { read_captions(&lines, &mut warnings) } else { read_plain(&lines, &mut warnings) };
-    let mut out = settle(raw, captions, friend, warnings);
+    let raw = if captions { read_captions(&lines, &mut warnings) } else { read_plain(&lines, people, &mut warnings) };
+    let mut out = settle(raw, captions, people, friend, warnings);
     fill_ends(&mut out.lines);
     out
 }
 
 /// Decides which names are people, and writes the final lines.
-fn settle(raw: Vec<Raw>, captions: bool, friend: &dyn Fn(&str) -> bool, mut warnings: Warnings) -> Parsed {
+fn settle(mut raw: Vec<Raw>, captions: bool, people: &[&str], friend: &dyn Fn(&str) -> bool, mut warnings: Warnings) -> Parsed {
+    for r in raw.iter_mut().filter(|r| r.who.is_none()) {
+        if let Some((who, body)) = split_known(&r.body, people).map(|(w, b)| (w.to_string(), b.to_string())) {
+            (r.who, r.body) = (Some(who), body);
+        }
+    }
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     // Around a transcript with times, a chat program may say something itself.
     let timed = raw.iter().any(|r| r.time.is_some());
@@ -336,7 +351,7 @@ fn settle(raw: Vec<Raw>, captions: bool, friend: &dyn Fn(&str) -> bool, mut warn
             Some((a, b)) => (Some(a), b),
             None => (None, None),
         };
-        out.lines.push(Line { speaker: speaker.into(), text: text.into(), start, end });
+        out.lines.push(Line { speaker: speaker.into(), text: text.into(), start, end, guessed: false });
     }
     if nameless.len() > 3 {
         warnings.push((0, format!("{} captions have no name, so they were given to \"{UNKNOWN}\"", nameless.len())));
@@ -356,7 +371,7 @@ fn spoken_time(s: &str) -> bool {
         && words.chunks(2).all(|w| is_number(w[0]) && ["second", "minute", "hour"].contains(&w[1].trim_end_matches('s')))
 }
 
-fn read_plain(lines: &[&str], warnings: &mut Warnings) -> Vec<Raw> {
+fn read_plain(lines: &[&str], people: &[&str], warnings: &mut Warnings) -> Vec<Raw> {
     let mut out: Vec<Raw> = Vec::new();
     // A time, and maybe a name, on a line above the words they belong to.
     let mut above: Option<(usize, Option<String>, Time)> = None;
@@ -367,6 +382,19 @@ fn read_plain(lines: &[&str], warnings: &mut Warnings) -> Vec<Raw> {
     };
     for (i, raw) in lines.iter().enumerate() {
         let n = i + 1;
+        let (time, rest) = take_time(raw);
+        if let Some((who, body)) = split_known(rest, people) {
+            let time = match time {
+                Some(t) => {
+                    lost(&above, warnings);
+                    above = None;
+                    Some(t)
+                }
+                None => above.take().map(|a| a.2),
+            };
+            out.push(Raw { line: n, who: Some(who.into()), body: body.into(), time });
+            continue;
+        }
         let mut line = bare(raw);
         if line.is_empty() || raw.starts_with("```") || line.chars().all(|c| "-=_*|: ".contains(c)) {
             continue;
@@ -572,8 +600,88 @@ fn fill_ends(lines: &mut [Line]) {
             let guess = a + guess_duration(&lines[i].text);
             let next = lines[i + 1..].iter().find_map(|l| l.start).filter(|n| *n > a + 0.25);
             lines[i].end = Some(next.map_or(guess, |n| n.min(guess)));
+            lines[i].guessed = true;
         }
     }
+}
+
+/// Puts back what a transcript does not have, for the lines that were in the
+/// project before: exact times, places, sizes and line breaks. Returns whether
+/// this is still mostly the same transcript.
+pub fn keep_old(old: Vec<Caption>, lines: &[Line], new: &mut Vec<Caption>) -> bool {
+    let plain = |s: &str| s.replace("-->", "->").split_whitespace().collect::<Vec<_>>().join(" ");
+    let ms = |t: Option<f64>| t.map(|t| (t * 1000.0).round() as i64);
+    type Key = (usize, String, Option<i64>, Option<i64>);
+    let key = |c: &Caption| -> Key { (c.speaker, plain(&c.text), ms(c.start), ms(c.end)) };
+    let (was, is): (Vec<Key>, Vec<Key>) = (old.iter().map(key).collect(), new.iter().map(key).collect());
+    let worded: Vec<usize> = (0..old.len()).filter(|&i| !was[i].1.is_empty()).collect();
+    // For every new line, the old one it comes from.
+    let mut from: Vec<Option<usize>> = vec![None; new.len()];
+    let mut used = vec![false; old.len()];
+    // What stayed the same before and after a change comes first, or a line
+    // said more than once could be taken for another.
+    let head = worded.iter().zip(&is).take_while(|(o, n)| was[**o] == **n).count();
+    let left = worded.len().min(is.len()) - head;
+    let tail = worded.iter().rev().zip(is.iter().rev()).take(left).take_while(|(o, n)| was[**o] == **n).count();
+    let ends = (0..head).map(|i| (worded[i], i)).chain((1..=tail).map(|i| (worded[worded.len() - i], is.len() - i)));
+    for (o, n) in ends {
+        (from[n], used[o]) = (Some(o), true);
+    }
+    // Then the rest: all the same, then the same but for the end, then only the
+    // words.
+    for parts in [3, 2, 1] {
+        let short = |k: &Key| (k.0, k.1.clone(), k.2.filter(|_| parts > 1), k.3.filter(|_| parts > 2), parts == 1 || k.2.is_some());
+        let mut spare: std::collections::HashMap<_, std::collections::VecDeque<usize>> = Default::default();
+        for &o in worded.iter().filter(|&&o| !used[o]) {
+            spare.entry(short(&was[o])).or_default().push_back(o);
+        }
+        for n in (0..is.len()).filter(|&n| from[n].is_none()).collect::<Vec<_>>() {
+            if let Some(o) = spare.get_mut(&short(&is[n])).and_then(|s| s.pop_front()) {
+                (from[n], used[o]) = (Some(o), true);
+            }
+        }
+    }
+    for (n, c) in new.iter_mut().enumerate() {
+        let Some(o) = from[n] else { continue };
+        let before = &old[o];
+        let exact = is[n].2 == was[o].2 && (is[n].3 == was[o].3 || lines.get(n).is_some_and(|l| l.guessed) && before.end > before.start);
+        let (start, end) = (c.start, c.end);
+        *c = Caption { id: c.id, ..before.clone() };
+        if !exact {
+            (c.start, c.end, c.check) = (if is[n].2 == was[o].2 { before.start } else { start }, end, false);
+        }
+    }
+    let kin = from.iter().flatten().count() * 2 >= worded.len().max(1);
+    if kin {
+        // Captions without words cannot be in a transcript. They stay behind
+        // the caption they followed.
+        let to: std::collections::HashMap<usize, usize> = from.iter().enumerate().filter_map(|(n, o)| Some(((*o)?, n + 1))).collect();
+        let mut after: Vec<Vec<Caption>> = vec![Vec::new(); new.len() + 1];
+        let mut place = 0;
+        for (o, c) in old.iter().enumerate() {
+            if let Some(n) = to.get(&o) {
+                place = *n;
+            } else if was[o].1.is_empty() {
+                after[place].push(c.clone());
+            }
+        }
+        let mut id = new.len() as u64;
+        let mut empty = after.into_iter();
+        let mut out: Vec<Caption> = Vec::new();
+        let mut put = |out: &mut Vec<Caption>, list: Option<Vec<Caption>>| {
+            for c in list.into_iter().flatten() {
+                id += 1;
+                out.push(Caption { id, ..c });
+            }
+        };
+        put(&mut out, empty.next());
+        for c in new.drain(..) {
+            out.push(c);
+            put(&mut out, empty.next());
+        }
+        *new = out;
+    }
+    kin
 }
 
 /// Replaces the captions, keeping the style and any speakers already set up.
@@ -672,7 +780,7 @@ mod tests {
     #[test]
     fn srt_and_vtt() {
         let p = parse("1\r\n00:00:01,000 --> 00:00:02,500\r\nKai: <i>hello</i>\r\nthere\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\nno name\r\n");
-        assert_eq!(p.lines[0], Line { speaker: "Kai".into(), text: "hello there".into(), start: Some(1.0), end: Some(2.5) });
+        assert_eq!(p.lines[0], Line { speaker: "Kai".into(), text: "hello there".into(), start: Some(1.0), end: Some(2.5), guessed: false });
         assert_eq!(p.lines[1].speaker, UNKNOWN);
         assert_eq!(p.warnings.len(), 1);
         let v = parse("WEBVTT\n\n00:01.000 --> 00:02.000 align:start\n<v Kai>yo <3</v>\n");
@@ -745,7 +853,7 @@ mod tests {
         // A friend, or a name that comes back, is a person.
         let text = srt(&["guys", "Kai: no", "we need money", "ok", "hm"]);
         assert_eq!(parse(&text).lines[1].speaker, UNKNOWN);
-        assert_eq!(parse_with(&text, &|n| n == "Kai").lines[1].speaker, "Kai");
+        assert_eq!(parse_with(&text, &[], &|n| n == "Kai").lines[1].speaker, "Kai");
         assert_eq!(parse(&srt(&["guys", "Kai: no", "we", "ok", "hm", "Kai: yes"])).lines[1].speaker, "Kai");
     }
 
@@ -770,6 +878,29 @@ mod tests {
         is(&read("WEBVTT\n\nNOTE made by hand\n\nintro\n00:01.000 --> 00:02.000\n<v.loud Kai>a &quot;b&quot; <v Zach>it&#39;s\n\nNOTE bye\nnow\n\n00:03.000 --> 00:04.000\n<v Kai>c"), &[
             ("Kai", "a \"b\"", t(1.0)), ("Zach", "it's", t(1.0)), ("Kai", "c", t(3.0)),
         ]);
+    }
+
+    #[test]
+    fn people_in_the_project_keep_their_names() {
+        let names = ["_Kai_", "Dr. No: the second", "the one with the very long name indeed", "- Zoë", "12. Max", "**Bo**", "Kai"];
+        let mut d = Doc::default();
+        for (i, n) in names.iter().enumerate() {
+            let speaker = d.speaker_index(n);
+            let start = (i % 2 == 0).then_some(i as f64);
+            d.captions.push(Caption {
+                id: i as u64 + 1, speaker, text: format!("**oh** no: {i}"), start, end: start.map(|s| s + 0.5), pos: None, scale: None, check: false,
+            });
+        }
+        for form in [Form::Text, Form::Srt] {
+            let p = parse_with(&write(&d, form, true), &names, &|_| false);
+            let want: Vec<_> = names.iter().enumerate().filter(|(i, _)| form == Form::Text || i % 2 == 0).collect();
+            assert_eq!(p.lines.iter().map(|l| l.speaker.as_str()).collect::<Vec<_>>(), want.iter().map(|w| *w.1).collect::<Vec<_>>());
+            assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+            assert!(p.lines.iter().zip(&want).all(|(l, (i, _))| l.text == format!("**oh** no: {i}")), "{:?}", p.lines);
+        }
+        // Everything else is still read as before.
+        let p = parse_with("[00:01.00 - 00:02.00] Zach: hi\n00:05\nKai: yo", &names, &|_| false);
+        assert_eq!((p.lines[0].speaker.as_str(), p.lines[1].speaker.as_str(), p.lines[1].start), ("Zach", "Kai", Some(5.0)));
     }
 
     #[test]

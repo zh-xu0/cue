@@ -212,6 +212,8 @@ pub fn run(
     part.push(format!(".part.{}", kind.extension()));
     let part = PathBuf::from(part);
 
+    let _note = tools::Unfinished::new(&part);
+
     let mut c = tools::command("ffmpeg");
     c.current_dir(tmp.path()).args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]);
     args(&mut c, info, kind);
@@ -227,15 +229,18 @@ pub fn run(
     result
 }
 
+/// Names like this one that are not taken: "name (2)", "name (3)".
+pub fn others(output: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    let stem = output.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = output.extension().unwrap_or_default().to_string_lossy();
+    (2..100).map(move |n| output.with_file_name(format!("{stem} ({n}).{ext}"))).filter(|p| !p.exists())
+}
+
 /// Gives the finished file its name. Windows refuses while a player has the
 /// old file open, and then the new one is called "name (2)".
 fn finish(part: &Path, output: &Path) -> Result<PathBuf, String> {
     let Err(e) = std::fs::rename(part, output) else { return Ok(output.to_path_buf()) };
-    let stem = output.file_stem().unwrap_or_default().to_string_lossy();
-    let ext = output.extension().unwrap_or_default().to_string_lossy();
-    (2..100)
-        .map(|n| output.with_file_name(format!("{stem} ({n}).{ext}")))
-        .filter(|p| !p.exists())
+    others(output)
         .find(|p| std::fs::rename(part, p).is_ok())
         .ok_or_else(|| format!("Could not save {}: {e}", output.display()))
 }
@@ -252,7 +257,8 @@ fn kept_hdr(info: &VideoInfo, kind: Kind) -> Option<&'static str> {
 fn encoder(v: Video, deep: bool) -> Vec<&'static str> {
     let level = |best: &'static str, small: &'static str| if v.small { small } else { best };
     let mut a = match (v.format, v.card) {
-        (Format::ProRes, _) => return vec!["-c:v", "prores_ks", "-profile:v", "hq", "-vendor", "apl0"],
+        // About three times as fast as `prores_ks`. 3 is HQ.
+        (Format::ProRes, _) => return vec!["-c:v", "prores_aw", "-profile:v", "3", "-vendor", "apl0"],
         (Format::H264, None) => vec!["-c:v", "libx264", "-preset", "medium", "-crf", level("16", "22")],
         (Format::H265, None) => {
             vec!["-c:v", "libx265", "-preset", "medium", "-x265-params", "log-level=error", "-crf", level("18", "24")]
@@ -283,9 +289,15 @@ fn encoder(v: Video, deep: bool) -> Vec<&'static str> {
 
 fn args(c: &mut Command, info: &VideoInfo, kind: Kind) {
     const ASS: &str = "ass=filename=captions.ass:fontsdir=fonts";
+    // The labels must be on the pictures themselves. The options for them are not enough.
+    const USUAL: &str = "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv";
     match kind {
         Kind::Burned(v) => {
-            c.arg("-i").arg(&info.path).args(["-map", "0:v:0", "-map", "0:a?"]);
+            c.arg("-i").arg(&info.path).args(["-map", "0:v:0"]);
+            // A track that ffmpeg cannot read would stop the whole export.
+            for (n, _) in info.sounds() {
+                c.args(["-map", &format!("0:a:{n}")]);
+            }
             // These need an even width and height.
             let even = "crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0";
             // The kind of pixels, before the captions are drawn and after.
@@ -296,11 +308,13 @@ fn args(c: &mut Command, info: &VideoInfo, kind: Kind) {
                 Format::H265 => (String::new(), "yuv420p"),
                 Format::ProRes => ("format=yuv422p10le,".into(), "yuv422p10le"),
             };
+            // Recordings of a screen may be stored as red, green and blue.
+            let before = if info.is_rgb() { format!("scale=out_color_matrix=bt709:out_range=tv,format={},{USUAL},", if v.format == Format::ProRes || info.deep() && v.format == Format::H265 { "yuv422p10le" } else { "yuv420p" }) } else { before };
             c.arg("-vf").arg(format!("{}{before}{ASS},{even},format={after}", info.prepare()));
             c.args(encoder(v, info.deep()));
             if v.format == Format::ProRes {
                 c.args(["-c:a", "pcm_s24le"]);
-            } else if info.tracks.iter().all(|t| matches!(t.as_str(), "aac" | "mp3" | "ac3" | "alac")) {
+            } else if info.sounds().all(|(_, t)| matches!(t, "aac" | "mp3" | "ac3" | "alac")) {
                 c.args(["-c:a", "copy"]);
             } else {
                 c.args(["-c:a", "aac", "-b:a", "320k"]);
@@ -315,9 +329,10 @@ fn args(c: &mut Command, info: &VideoInfo, kind: Kind) {
             // Blending onto clear black gives premultiplied colour; editors expect
             // straight alpha in ProRes 4444, otherwise edges go dark.
             let vf = format!("{ASS}:alpha=1,setparams=alpha_mode=premultiplied,unpremultiply=inplace=1,\
-                 scale=out_color_matrix=bt709:out_range=tv,format=yuva444p10le");
+                 scale=out_color_matrix=bt709:out_range=tv,format=yuva444p10le,{USUAL}");
             c.args(["-f", "lavfi", "-i", &src, "-vf", &vf]);
-            c.args(["-c:v", "prores_ks", "-profile:v", "4444", "-vendor", "apl0", "-alpha_bits", "16"]);
+            // 4 is 4444, which has transparency.
+            c.args(["-c:v", "prores_aw", "-profile:v", "4", "-vendor", "apl0"]);
             // Without these, editors have to guess the colours.
             c.args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]);
         }
@@ -326,6 +341,7 @@ fn args(c: &mut Command, info: &VideoInfo, kind: Kind) {
 
 fn supervise(mut c: Command, duration: f64, cancel: &AtomicBool, progress: impl Fn(f32)) -> Result<bool, String> {
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    tools::bind(&mut c);
     let mut child = c.spawn().map_err(|e| format!("Could not start ffmpeg: {e}"))?;
     tools::tie(&child);
     let mut stderr = child.stderr.take().unwrap();

@@ -111,7 +111,11 @@ fn rows(app: &App) -> Vec<Row> {
     let list = &app.fonts;
     let of = |f: &Family| Row::Font(f.name.clone(), Some(f.font().into()));
     let included = || INCLUDED.iter().map(|i| (i.0.to_string(), PathBuf::from(i.1)));
-    let found = list.families.as_deref().unwrap_or_default();
+    // Fonts without English letters are only of use for a language they have.
+    let need = app.doc.captions.iter().fold(0, |all, c| all | fonts::needed(&c.text));
+    let all = list.families.as_deref().unwrap_or_default();
+    let found: Vec<Family> = all.iter().filter(|f| f.letters & (fonts::ENGLISH | need) != 0).cloned().collect();
+    let found = &found[..];
     let typed = list.search.trim().to_lowercase();
     let mut out = Vec::new();
     if !typed.is_empty() {
@@ -126,6 +130,12 @@ fn rows(app: &App) -> Vec<Row> {
     if !app.settings.fonts.is_empty() {
         out.push(Row::Title("Used before"));
         out.extend(app.settings.fonts.iter().map(|(n, p)| Row::Font(n.clone(), Some(p.clone()))));
+    }
+    let mut fit: Vec<&Family> = found.iter().filter(|f| need != 0 && f.letters & need == need).collect();
+    if !fit.is_empty() {
+        out.push(Row::Title("For the language of these captions"));
+        fit.sort_by_key(|f| std::cmp::Reverse(f.faces.len()));
+        out.extend(fit.into_iter().take(6).map(of));
     }
     out.push(Row::Title("Suggested"));
     out.push(Row::Font(usual.clone(), None));
@@ -187,7 +197,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     continue;
                 }
                 Row::ShowAll(n) => {
-                    if menu_item(ui, Icon::Down, &format!("Show all {n} fonts"), true) {
+                    if menu_item(ui, Icon::Down, &format!("Show all {n} fonts"), "", true) {
                         app.fonts.all = true;
                     }
                     continue;
@@ -244,7 +254,7 @@ pub fn button(app: &mut App, ui: &mut egui::Ui) {
     let Some(family) = family.filter(|f| f.faces.len() > 1) else { return };
     labelled(ui, "Weight", |ui| {
         let face = family.faces.iter().find(|f| Some(&f.font) == now.as_ref());
-        egui::ComboBox::from_id_salt("weight")
+        let list = egui::ComboBox::from_id_salt("weight")
             .selected_text(face.map_or("", |f| f.name.as_str()))
             .width(ui.available_width())
             .show_ui(ui, |ui| {
@@ -252,5 +262,6 @@ pub fn button(app: &mut App, ui: &mut egui::Ui) {
                     ui.selectable_value(&mut app.doc.style.font, Some(f.font.clone()), &f.name);
                 }
             });
+        named(list.response, "Weight");
     });
 }

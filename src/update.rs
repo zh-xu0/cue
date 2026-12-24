@@ -195,7 +195,7 @@ impl Updater {
                 set(State::Unpacking(release.clone()));
                 let done = unpack(&zip, &home, &release.version);
                 let _ = std::fs::remove_file(&zip);
-                done.map_err(|e| format!("The update could not be unpacked. Is the drive full?\n\n{e}"))
+                done.map_err(|e| format!("The update could not be unpacked. Try again, and check that the drive is not full.\n\n{e}"))
             };
             set(match work() {
                 Ok(()) => State::Ready(release.clone()),

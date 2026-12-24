@@ -1,6 +1,6 @@
 //! Transport controls and the caption blocks, one row per person.
 use super::icons::Icon;
-use super::{accent, clock, edge, icon_button, icons, ink, is_light, line, muted, name_colour, on_colour, rgb, short_line};
+use super::{accent, clock, edge, icon_button, icons, ink, is_light, line, mark, muted, name_colour, on_colour, rgb, short_line};
 use crate::app::App;
 use eframe::egui::emath::GuiRounding;
 use eframe::egui::{self, pos2, vec2, FontId, PointerButton, Rect, Sense, Stroke, StrokeKind};
@@ -31,6 +31,7 @@ struct Drag {
     rest: Vec<(u64, f64, f64)>,
     /// Holding still is not dragging, however long it lasts.
     moved: bool,
+    check: bool,
 }
 
 pub struct Timeline {
@@ -40,6 +41,8 @@ pub struct Timeline {
     /// How far the rows are scrolled up, in points.
     down: f32,
     drag: Option<Drag>,
+    /// Esc was pressed, so the mouse does nothing until it is let go.
+    ignore: bool,
     /// Where each visible block was last drawn.
     blocks: Vec<(u64, Rect)>,
     /// Seconds in view, and the width they are drawn in.
@@ -80,10 +83,27 @@ impl Timeline {
 impl Default for Timeline {
     fn default() -> Self {
         Timeline {
-            zoom: 0.0, scroll: 0.0, down: 0.0, drag: None, blocks: Vec::new(), span: 0.0, width: 0.0,
+            zoom: 0.0, scroll: 0.0, down: 0.0, drag: None, ignore: false, blocks: Vec::new(), span: 0.0, width: 0.0,
             handle: Rect::ZERO, hold: None, top: 0.0, was: (0.0, false),
         }
     }
+}
+
+/// Puts captions that are being dragged back. Returns false if none are.
+pub fn cancel(app: &mut App) -> bool {
+    let Some(d) = app.timeline.drag.take() else { return false };
+    app.timeline.ignore = true;
+    if d.moved {
+        for (id, a, b) in d.rest.into_iter().chain([(d.id, d.from.0, d.from.1)]) {
+            if let Some(c) = app.caption_mut(id) {
+                (c.start, c.end) = (Some(a), Some(b));
+            }
+        }
+        if let Some(c) = app.caption_mut(d.id) {
+            c.check = d.check;
+        }
+    }
+    true
 }
 
 pub fn height(app: &App) -> f32 {
@@ -214,7 +234,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         clip.rect_filled(r, 7.0, col.gamma_multiply(if sel { 1.0 } else { 0.72 }));
         clip.rect_stroke(r, 7.0, edge(), StrokeKind::Inside);
         if sel {
-            clip.rect_stroke(r, 7.0, Stroke::new(2.0, accent()), StrokeKind::Outside);
+            clip.rect_stroke(r, 7.0, Stroke::new(2.0, mark()), StrokeKind::Outside);
         }
         if r.width() > 24.0 {
             let ink = on_colour(app.doc.speakers[c.speaker].color);
@@ -236,8 +256,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let x = x_of(app.t);
     // Starts below the times, so that it does not cross them out.
     if (track.left() - 1.0..=track.right() + 1.0).contains(&x) {
-        paint.line_segment([pos2(x, top - 4.0), pos2(x, rect.bottom())], Stroke::new(2.0, accent()));
-        paint.rect_filled(Rect::from_center_size(pos2(x, top - 2.0), vec2(9.0, 9.0)), 3.0, accent());
+        paint.line_segment([pos2(x, top - 4.0), pos2(x, rect.bottom())], Stroke::new(2.0, mark()));
+        paint.rect_filled(Rect::from_center_size(pos2(x, top - 2.0), vec2(9.0, 9.0)), 3.0, mark());
     }
     if hidden > 0.0 {
         // Shows that there are more rows, and moves them.
@@ -255,6 +275,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // The names have clicks of their own.
     let beside = ui.input(|i| i.pointer.press_origin()).is_some_and(|o| o.x < track.left());
     if app.tap.is_some() || beside {
+        return;
+    }
+    if app.timeline.ignore {
+        app.timeline.ignore = ui.input(|i| i.pointer.any_down());
         return;
     }
     let icon = app.timeline.drag.as_ref().map(|d| d.grip).or(over.map(|o| o.1));
@@ -290,7 +314,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     _ => Vec::new(),
                 };
                 let rest = rest.into_iter().filter(|r| *r != id).filter_map(|r| app.caption(r)?.span().map(|(a, b)| (r, a, b))).collect();
-                app.timeline.drag = Some(Drag { id, grip, from, grab: t_of(m.x), rest, moved: false });
+                let check = app.caption(id).is_some_and(|c| c.check);
+                app.timeline.drag = Some(Drag { id, grip, from, grab: t_of(m.x), rest, moved: false, check });
             }
         }
     }
@@ -302,6 +327,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if let Some((id, ..)) = over {
             app.edit(id);
         }
+    }
+    if let Some((id, ..)) = over.filter(|_| resp.secondary_clicked()) {
+        super::panels::open_menu(app, ui, id);
     }
     let at = ui.input(|i| i.pointer.interact_pos());
     let begun = ui.input(|i| i.pointer.press_origin());
@@ -318,8 +346,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else if (resp.dragged_by(PointerButton::Primary) || pressed) && at.is_some() {
         let t = t_of(at.unwrap().x);
         if (t - app.t).abs() > 1e-6 {
-            app.stop();
-            app.seek(t);
+            if pressed {
+                app.stop();
+                app.seek(t);
+            } else {
+                app.scrub(t);
+            }
         }
     }
     if !ui.input(|i| i.pointer.any_down()) {
@@ -453,7 +485,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
     let centre = middle.center().round_to_pixels(ui.pixels_per_point());
     ui.painter().circle_filled(centre, if play.hovered() { 20.0 } else { 18.5 }, accent());
     icons::draw(ui.painter(), centre, 21.0, icon, super::ON_ACCENT);
-    if play.on_hover_text("Space").clicked() {
+    if play.on_hover_text(format!("{name} (Space)")).clicked() {
         app.toggle_play();
     }
     ui.scope_builder(layout(false), |ui| {
@@ -462,11 +494,12 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new(format!("/ {}", clock(app.duration()))).color(muted()));
         ui.add_space(4.0);
         let now = app.speed;
-        egui::ComboBox::from_id_salt("speed").width(62.0).selected_text(format!("{now}x")).show_ui(ui, |ui| {
+        let list = egui::ComboBox::from_id_salt("speed").width(62.0).selected_text(format!("{now}x")).show_ui(ui, |ui| {
             for s in [0.5, 0.75, 1.0, 1.5, 2.0] {
                 ui.selectable_value(&mut app.speed, s, format!("{s}x"));
             }
         });
+        super::named(list.response, "Speed").on_hover_text("Speed");
         if app.speed != now && app.player.is_some() {
             app.play();
         }

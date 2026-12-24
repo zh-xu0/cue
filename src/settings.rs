@@ -119,9 +119,61 @@ impl Settings {
         }
         let _ = std::fs::create_dir_all(file.parent().unwrap_or(file));
         let new = file.with_extension(format!("{}.tmp", std::process::id()));
-        if std::fs::write(&new, text).is_ok() {
-            let _ = std::fs::rename(&new, file);
+        if std::fs::write(&new, text).is_ok() && std::fs::rename(&new, file).is_ok() {
+            // Everything in them is in the new file now. Left there, they would
+            // come back when somebody deletes it to start afresh.
+            for old in ["colours.json", "theme.txt"] {
+                let _ = std::fs::remove_file(file.with_file_name(old));
+            }
         }
+    }
+
+    /// What to write when another CUE window has changed the file since `base`
+    /// was read or written: what was changed here, and all else as it is there.
+    pub fn joined(&self, base: &Settings, file: &Path) -> Settings {
+        let other = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Settings>(&b).ok());
+        let Some(other) = other.filter(|o| o != base) else { return self.clone() };
+        let map = |s: &Settings| match serde_json::to_value(s) {
+            Ok(serde_json::Value::Object(m)) => m,
+            _ => Default::default(),
+        };
+        let (mine, base, mut out) = (map(self), map(base), map(&other));
+        for (name, value) in mine {
+            if base.get(&name) != Some(&value) {
+                out.insert(name, value);
+            }
+        }
+        let Ok(mut out) = serde_json::from_value::<Settings>(out.into()) else { return self.clone() };
+        // Lists have something from both, the newest from here first.
+        out.friends = self.friends.clone();
+        out.places = self.places.clone();
+        out.recent = self.recent.clone();
+        out.fonts = self.fonts.clone();
+        for f in other.friends {
+            if !out.friends.iter().any(|x| x.name.to_lowercase() == f.name.to_lowercase()) {
+                out.friends.push(f);
+            }
+        }
+        for p in other.places {
+            if !out.places.iter().any(|x| x.0 == p.0) {
+                out.places.push(p);
+            }
+        }
+        for p in other.recent {
+            if !out.recent.contains(&p) {
+                out.recent.push(p);
+            }
+        }
+        for f in other.fonts {
+            if !out.fonts.iter().any(|x| x.0 == f.0 || x.1 == f.1) {
+                out.fonts.push(f);
+            }
+        }
+        out.friends.truncate(FRIENDS);
+        out.places.truncate(PLACES);
+        out.recent.truncate(RECENT);
+        out.fonts.truncate(FONTS);
+        Settings { keep_file: self.keep_file, ..out }
     }
 
     pub fn colour_of(&self, name: &str) -> Option<[u8; 3]> {
@@ -196,6 +248,26 @@ mod tests {
         assert_eq!((s.recent.len(), s.recent[0].to_str()), (RECENT, Some("1.mp4")));
         s.save(&file);
         assert_eq!(Settings::load(&file), s);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(Settings::load(&file), Settings::default(), "starting afresh forgets everything");
+    }
+
+    #[test]
+    fn two_windows_remember_together() {
+        let dir = tools::TempDir::new().unwrap();
+        let file = dir.path().join("settings.json");
+        let base = Settings { volume: Some(0.5), ..Default::default() };
+        base.save(&file);
+        let (mut a, mut b) = (base.clone(), base.clone());
+        a.remember_friend("Kai", [1, 2, 3]);
+        a.light = true;
+        a.joined(&base, &file).save(&file);
+        b.remember_friend("Zach", [4, 5, 6]);
+        b.volume = Some(0.2);
+        b.joined(&base, &file).save(&file);
+        let both = Settings::load(&file);
+        assert_eq!(both.friends.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Zach", "Kai"]);
+        assert!(both.light && both.volume == Some(0.2));
     }
 
     #[test]

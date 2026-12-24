@@ -52,7 +52,10 @@ fn similarity(a: &str, b: &str) -> f32 {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Outcome {
     pub timed: usize,
+    /// Not matched well, and without a time.
     pub unsure: usize,
+    /// Not matched well, so the time from before was kept.
+    pub kept: usize,
 }
 
 /// The words of a caption. Scripts without spaces are cut into characters, as
@@ -88,7 +91,7 @@ fn number<'a>(words: impl Iterator<Item = &'a str>) -> (Vec<usize>, Vec<&'a str>
 }
 
 /// Matches heard words to the transcript in order and times the captions.
-/// Lines that do not match well are flagged and left without a time.
+/// Lines that do not match well are flagged. They keep the time they had, if any.
 pub fn align(doc: &mut Doc, heard: &[Word], replace: bool) -> Outcome {
     let mut words: Vec<(usize, String)> = Vec::new();
     for (i, c) in doc.captions.iter().enumerate() {
@@ -156,10 +159,10 @@ pub fn align(doc: &mut Doc, heard: &[Word], replace: bool) -> Outcome {
         let ok = !hits.is_empty() && hits.len() * 2 >= mine.len();
         if !ok {
             c.check = true;
-            if replace {
-                (c.start, c.end) = (None, None);
+            match c.span() {
+                Some(_) => out.kept += 1,
+                None => out.unsure += 1,
             }
-            out.unsure += 1;
             continue;
         }
         let (first, last) = (hits[0], hits[hits.len() - 1]);
@@ -169,6 +172,7 @@ pub fn align(doc: &mut Doc, heard: &[Word], replace: bool) -> Outcome {
         c.end = Some(end.max(start + 0.3));
         c.check = false;
         out.timed += 1;
+        super::make_room(doc, ci);
     }
     out
 }
@@ -182,7 +186,7 @@ mod tests {
     fn matches_in_order_despite_mishearing() {
         let mut d = doc("A: guys we haven't-\nB: no such thing\nA: we need money");
         let o = align(&mut d, &heard("Guys, we havent um no such things we need money."), false);
-        assert_eq!(o, Outcome { timed: 3, unsure: 0 });
+        assert_eq!(o, Outcome { timed: 3, ..Default::default() });
         assert_eq!(d.captions[0].start, Some(0.0));
         assert_eq!(d.captions[1].start, Some(2.0));
         assert_eq!(d.captions[2].span(), Some((3.5, 4.9)));
@@ -202,7 +206,7 @@ mod tests {
     fn unmatched_lines_are_flagged_not_guessed() {
         let mut d = doc("A: hello there\nB: zebra quantum pickle\nA: goodbye now");
         let o = align(&mut d, &heard("hello there goodbye now"), false);
-        assert_eq!(o, Outcome { timed: 2, unsure: 1 });
+        assert_eq!(o, Outcome { timed: 2, unsure: 1, kept: 0 });
         assert!(d.captions[1].check && d.captions[1].start.is_none());
     }
 
@@ -213,6 +217,9 @@ mod tests {
         assert_eq!(d.captions[0].span(), Some((9.0, 10.0)));
         assert_eq!(align(&mut d, &[], false).timed, 0);
         assert_eq!(align(&mut Doc::default(), &heard("a b"), true), Outcome::default());
+        // Doing them all again must not lose a good time to a bad match.
+        assert_eq!(align(&mut d, &heard("zebra quantum"), true), Outcome { timed: 0, unsure: 1, kept: 1 });
+        assert_eq!((d.captions[0].span(), d.captions[0].check), (Some((9.0, 10.0)), true));
     }
 
     #[test]
@@ -220,7 +227,7 @@ mod tests {
         let w = |t: &str, s: f64| Word { text: t.into(), joined: true, start: s, end: s + 0.2 };
         let mut d = doc("A: 你好世界\nA: 再见");
         let ears = [w("你", 1.0), w("好", 1.2), w("世", 1.4), w("界", 1.6), w("再", 4.0), w("见", 4.2)];
-        assert_eq!(align(&mut d, &ears, false), Outcome { timed: 2, unsure: 0 });
+        assert_eq!(align(&mut d, &ears, false), Outcome { timed: 2, ..Default::default() });
         assert_eq!(d.captions[1].start, Some(4.0));
     }
 

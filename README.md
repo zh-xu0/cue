@@ -2,6 +2,8 @@
 
 CUE adds colour-coded, animated captions to videos. Give it a video and say who said what, pick a colour for each person, and export. It works on Windows and Linux, with landscape and vertical videos.
 
+Free and open source, and your videos never leave your computer. **[Download for Windows](https://github.com/zh-xu0/CUE/releases/latest/download/CUE-windows.zip)** (about 115 MB) or [build it on Linux](#linux).
+
 ![CUE with a video of a campsite at sunset. Two people talk at once, one captioned in green and one in white, and every caption is on a timeline below.](.github/screenshot.png)
 
 The captions in the finished video:
@@ -17,11 +19,13 @@ The captions in the finished video:
 - **Exports** a finished MP4 or MOV, only the captions on a see-through video for DaVinci Resolve, or the words as SRT, VTT or text.
 - **Saves as you go**, next to your video.
 
+In Arabic, Hebrew, Hindi, Thai and other languages whose letters join or stack, CUE shows the letters one by one while you edit. The exported video joins and orders them properly. For letters that a font does not have, the export borrows another font.
+
 ## What you need
 
 **Windows:** 64-bit Windows 10 or 11. There is nothing else to install: the video and speech programs are in the zip, and the Visual C++ Redistributable is not needed. If CUE cannot open its window, update the graphics driver: [NVIDIA](https://www.nvidia.com/en-us/drivers/), [AMD](https://www.amd.com/en/support/download/drivers.html) or [Intel](https://www.intel.com/content/www/us/en/download-center/home.html).
 
-**Linux:** [Git](https://git-scm.com), [Rust](https://rustup.rs), [CMake](https://cmake.org/download/), [FFmpeg](https://ffmpeg.org/download.html), a C and C++ compiler, and the ALSA development files. [The commands below](#linux) install them, except Rust on Debian and Ubuntu.
+**Linux:** [Git](https://git-scm.com), [Rust](https://rustup.rs) 1.96 or newer, [CMake](https://cmake.org/download/), [FFmpeg](https://ffmpeg.org/download.html), a C and C++ compiler, and the ALSA development files. [The commands below](#linux) install them, except Rust on Debian and Ubuntu.
 
 **Space and internet:** the Windows app takes about 300 MB. Linux needs more, because it builds the app. The first time CUE listens to a video it downloads a speech model: 335 MB for English, up to 488 MB for other languages. After that it works without the internet.
 
@@ -30,7 +34,8 @@ The captions in the finished video:
 ### Windows 10 or 11
 
 1. [Download CUE-windows.zip](https://github.com/zh-xu0/CUE/releases/latest/download/CUE-windows.zip).
-2. Right-click it, choose **Extract All**, and open `CUE.exe` in the new folder.
+2. Right-click it and choose **Extract All**.
+3. In the new folder, open the `CUE` folder, then `CUE.exe`.
 
 Windows may warn that it does not know the app: choose **More info**, then **Run anyway**.
 
@@ -59,18 +64,27 @@ The first time takes a few minutes. After that, `./open` starts CUE. It also add
 
 To build the Windows version yourself, see [scripts](scripts/README.md).
 
+## Your first video
+
+1. Open your video.
+2. Paste a transcript. Or press **Write captions from the video**, then press 1, 2 and 3 to say who said each line.
+3. If captions have no time yet, press **Auto-time**, or tap along with Space.
+4. Press **Export**. For DaVinci Resolve, choose **Captions only** and put the file on the track above your edit.
+
+Press F1 in CUE to see every keyboard shortcut, or right-click a caption to see what you can do with it.
+
 ## Update
 
 CUE looks for a new version when it opens. Your version number is in the menu, and **Updates** there checks again. Your captions and settings stay when you update.
 
 ### Windows
 
-Press **Download** when CUE offers a new version, then **Restart to update**.
+When there is a new version, CUE shows it once, and after that an **Update** button at the top. Press **Download** there, go on working, and press **Restart to update** when it suits you.
 
 To do it by hand:
 
 1. Close CUE and [download the newest zip](https://github.com/zh-xu0/CUE/releases/latest/download/CUE-windows.zip).
-2. Extract it to a new folder and open `CUE.exe` there.
+2. Extract it to a new folder, and open `CUE.exe` in the `CUE` folder there.
 3. Delete the old CUE folder, unless you keep files of your own in it.
 
 ### Linux

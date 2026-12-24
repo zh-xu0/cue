@@ -1,7 +1,7 @@
 CUE (Captioning Utility Engine)
 
 1. Right-click the zip and choose "Extract All". CUE does not work from inside
-   the zip.
+   the zip. In the new folder, open the folder called CUE.
    Keep CUE.exe and the "tools" folder together.
 2. Double-click CUE.exe.
    Windows may say it does not recognise the app, because it is not signed.
@@ -42,14 +42,16 @@ CUE needs Windows 10 or 11, 64-bit. Nothing else has to be installed.
 
 Updates
 CUE asks GitHub for a newer version when it opens, and sends nothing about you
-or your videos. If there is one, press "Download", go on working, and press
-"Restart to update" when it suits you. The same window, "Updates" in the menu,
-shows your version and has a switch to turn this off.
+or your videos. If there is one, press "Update" at the top, then "Download". Go
+on working, and press "Restart to update" when it suits you. The same window,
+"Updates" in the menu, shows your version and has a switch to turn this off.
 Keep the CUE folder where Windows lets you change files, such as Documents.
 
 Fonts
 In the Style tab, click the font's name to use any font on your computer. A
 project opened on a computer without that font uses another one and says so.
+In Arabic, Hebrew, Hindi, Thai and similar languages, CUE shows the letters one
+by one while you edit. The exported video joins and orders them properly.
 
 Emoji
 While typing in a caption, press the Windows key and the full stop to pick one.
@@ -63,21 +65,27 @@ Home / End     start or end of the video
 1 to 9         give the selected caption to that person, play the next
 N              add a caption at the playhead
 Enter          change the text of the selected caption (or double-click it),
-               and again when done. Shift+Enter starts a new line
+               and again when done. Shift+Enter starts a new line, and
+               Ctrl+Enter goes on to the next caption
+Right-click    on a caption: everything you can do with it
+Ctrl+Up / Down previous or next caption that needs fixing
+Alt+Left / Right  move the selected captions by one frame (Shift too: ten)
 L              repeat the selected caption, or stop
 S              split the caption at the playhead
 M              join the caption with that person's next one
 Shift+click    select all captions up to this one (or Shift+Up / Down)
 Ctrl+click     select one more caption (Ctrl+A for all)
 Click a name   on the timeline: select all of that person's captions
-Ctrl+F         find and replace words
+Ctrl+F         find and replace words (F3 and Shift+F3 go through them)
 I / O          start or end the selected caption at the playhead
+Shift+I / O    go to where the selected caption starts or ends
+Esc            clear the selection, or close what is open
 Delete         delete the selected captions (or Backspace)
-Ctrl+Z         undo (Ctrl+Y to redo)
+Ctrl+Z         undo (Ctrl+Y or Ctrl+Shift+Z to redo)
 Ctrl+O         open a video
 Ctrl+S         save now (CUE also saves by itself)
 Ctrl+E         export
-Scroll         move along the timeline (or drag the bar under it)
+Scroll         move along the timeline (or drag it with the middle button)
 Ctrl+scroll    zoom the timeline (or Ctrl+plus / minus, Ctrl+0 for all of it)
 F11            fullscreen, or back to a window
 

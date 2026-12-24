@@ -33,8 +33,73 @@ pub fn hide_window(_c: &mut Command) {
     }
 }
 
-/// Makes a helper stop when CUE does, even if CUE crashes. Elsewhere helpers
-/// already stop by themselves, because nobody reads what they write.
+/// Makes a helper stop when CUE does, even if CUE crashes. This is for Linux,
+/// and `tie` for Windows. It also stops when the thread that started it ends,
+/// so that thread has to wait for it.
+pub fn bind(_c: &mut Command) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        extern "C" {
+            fn prctl(option: std::ffi::c_int, ...) -> std::ffi::c_int;
+        }
+        const PR_SET_PDEATHSIG: std::ffi::c_int = 1;
+        const SIGKILL: std::ffi::c_ulong = 9;
+        // SAFETY: a plain system call, which may be made between fork and exec.
+        unsafe {
+            _c.pre_exec(|| {
+                prctl(PR_SET_PDEATHSIG, SIGKILL);
+                Ok(())
+            });
+        }
+    }
+}
+
+/// Remembers a file that is not finished yet, so that it can be removed later
+/// if CUE does not live to do it. Forget the note by dropping it.
+pub struct Unfinished(PathBuf);
+
+impl Unfinished {
+    pub fn new(file: &Path) -> Unfinished {
+        let folder = data_dir().join("unfinished");
+        let note = folder.join(format!("{}-{}", std::process::id(), number()));
+        let _ = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&note, file.as_os_str().as_encoded_bytes()));
+        Unfinished(note)
+    }
+
+    /// Removes what copies of CUE that are gone have left behind.
+    fn clean_up() {
+        for e in std::fs::read_dir(data_dir().join("unfinished")).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            // Windows does not let a file go that is still being written.
+            if name.split('-').next().is_some_and(|pid| cfg!(target_os = "linux") && Path::new("/proc").join(pid).exists()) {
+                continue;
+            }
+            let Some(file) = std::fs::read(e.path()).ok().and_then(|b| String::from_utf8(b).ok()).map(PathBuf::from) else { continue };
+            // Only what an export calls its unfinished files.
+            let ours = file.file_name().is_some_and(|n| n.to_string_lossy().contains(".part."));
+            if !ours || std::fs::remove_file(&file).is_ok() || !file.exists() {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// A different number every time.
+fn number() -> u32 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    N.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Makes a helper stop when CUE does, even if CUE crashes. This is for Windows,
+/// and `bind` for Linux.
 pub fn tie(_c: &std::process::Child) {
     #[cfg(windows)]
     {
@@ -82,15 +147,13 @@ impl TempDir {
         Self::inside(&std::env::temp_dir())
     }
     pub fn inside(folder: &Path) -> std::io::Result<Self> {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static N: AtomicU32 = AtomicU32::new(0);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.subsec_nanos());
         let p = folder.join(format!(
             "cue-{}-{}-{nanos}",
             std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
+            number()
         ));
         std::fs::create_dir(&p)?;
         Ok(TempDir(p))
@@ -108,6 +171,7 @@ impl Drop for TempDir {
 
 /// Removes temporary folders and half downloads that a crash left behind.
 pub fn clean_up() {
+    Unfinished::clean_up();
     let ours = |name: &str| {
         let parts: Vec<&str> = name.split('-').collect();
         parts.len() == 4 && parts[0] == "cue" && parts[1..].iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
@@ -140,4 +204,9 @@ pub fn absolute(p: &Path) -> PathBuf {
 pub fn tail(s: &str) -> String {
     let lines: Vec<&str> = s.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     lines[lines.len().saturating_sub(4)..].join("\n")
+}
+
+/// "1 caption", "2 captions".
+pub fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }

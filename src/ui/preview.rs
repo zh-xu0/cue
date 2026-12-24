@@ -29,6 +29,8 @@ pub struct Drag {
     grab: egui::Pos2,
     /// Position being changed, as it was when the drag began.
     from: [f32; 2],
+    /// Other chosen captions, which move along, and where they were.
+    rest: Vec<(u64, [f32; 2])>,
 }
 
 pub fn upload(ctx: &egui::Context, m: &Mask) -> TextureHandle {
@@ -149,6 +151,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     }
 
     let edit = if resp.double_clicked() { hover.map(id_of) } else { None };
+    let more = if resp.secondary_clicked() { hover.map(id_of) } else { None };
     if resp.clicked() {
         match hover.map(id_of) {
             Some(id) => {
@@ -157,11 +160,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
                 }
                 app.reveal = true;
             }
-            None => app.selected = None,
+            None => app.select_only(None),
         }
     }
     if let Some(id) = edit {
         app.edit(id);
+        return;
+    }
+    if let Some(id) = more {
+        super::panels::open_menu(app, ui, id);
         return;
     }
     if resp.drag_started() {
@@ -169,7 +176,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         let hit = origin.and_then(|m| now.iter().rev().find(|p| area(p).contains(m)).map(|p| (m, p)));
         if let Some((grab, p)) = hit {
             app.stop();
-            app.group.clear();
             let c = &app.doc.captions[p.index];
             let from = match app.scope {
                 Scope::Caption => [p.x / vw, p.y / vh],
@@ -177,9 +183,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
                 Scope::Speaker | Scope::All => app.doc.speakers[c.speaker].pos.unwrap_or(st.pos),
             };
             let id = c.id;
+            let mut rest = Vec::new();
+            if app.scope == Scope::Caption && chosen.len() > 1 && chosen.contains(&id) {
+                let all = app.layout();
+                let others = all.iter().map(|p| (app.doc.captions[p.index].id, [p.x / vw, p.y / vh]));
+                rest = others.filter(|o| o.0 != id && chosen.contains(&o.0)).collect();
+            } else {
+                app.group.clear();
+            }
             app.selected = Some(id);
             app.reveal = true;
-            app.drag = Some(Drag { id, grab, from });
+            app.drag = Some(Drag { id, grab, from, rest });
         }
     }
     if let (Some(d), Some(m)) = (&app.drag, ui.input(|i| i.pointer.interact_pos())) {
@@ -196,7 +210,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         }
         let (id, scope) = (d.id, app.scope);
         if by.length() > 0.0 {
+            let (dx, dy) = (x - d.from[0], y - d.from[1]);
+            let rest: Vec<_> = d.rest.iter().map(|&(id, [x, y])| (id, [(x + dx).clamp(0.0, 1.0), (y + dy).clamp(0.0, 1.0)])).collect();
             set_position(app, id, scope, [x, y]);
+            for (id, pos) in rest {
+                set_position(app, id, scope, pos);
+            }
         }
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     }

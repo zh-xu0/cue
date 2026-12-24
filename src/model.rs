@@ -113,9 +113,22 @@ impl Default for Style {
     }
 }
 
-/// The first quick colour that nobody has yet.
-pub fn free_colour(used: &[[u8; 3]]) -> Option<[u8; 3]> {
-    PALETTE.into_iter().find(|c| !used.contains(c))
+/// The first quick colour that nobody has yet, or a new one when all are taken.
+pub fn free_colour(used: &[[u8; 3]]) -> [u8; 3] {
+    if let Some(c) = PALETTE.into_iter().find(|c| !used.contains(c)) {
+        return c;
+    }
+    // The one that is most unlike those in use.
+    let apart = |a: [u8; 3], b: [u8; 3]| (0..3).map(|i| (a[i] as i32 - b[i] as i32).pow(2)).sum::<i32>();
+    let bright = |i: u8| {
+        let (h, s) = ((i % 24) as f32 / 4.0, if i < 24 { 1.0 } else { 0.5 });
+        [5.0, 3.0, 1.0].map(|n| {
+            let k: f32 = (n + h) % 6.0;
+            (255.0 * (1.0 - s * k.min(4.0 - k).clamp(0.0, 1.0))) as u8
+        })
+    };
+    let near = |c: &[u8; 3]| used.iter().map(|u| apart(*u, *c)).min().unwrap_or(0);
+    (0..48).map(bright).max_by_key(near).unwrap_or(PALETTE[0])
 }
 
 impl Style {
@@ -172,14 +185,28 @@ impl Doc {
         self.captions.iter().filter(|c| c.span().is_none()).count()
     }
 
+    /// Puts the captions in the order in which they are spoken. Those without a
+    /// time stay behind the caption they followed.
+    pub fn sort_by_time(&mut self) {
+        let mut groups: Vec<(f64, Vec<Caption>)> = Vec::new();
+        for c in self.captions.drain(..) {
+            match (c.span(), groups.last_mut()) {
+                (None, Some(g)) => g.1.push(c),
+                (span, _) => groups.push((span.map_or(-1.0, |s| s.0), vec![c])),
+            }
+        }
+        groups.sort_by(|a, b| a.0.total_cmp(&b.0));
+        self.captions = groups.into_iter().flat_map(|g| g.1).collect();
+    }
+
     /// Finds a speaker by name (ignoring case) or adds one with the next free colour.
     pub fn speaker_index(&mut self, name: &str) -> usize {
         let key = name.trim().to_lowercase();
-        if let Some(i) = self.speakers.iter().position(|s| s.name.to_lowercase() == key) {
+        if let Some(i) = self.speakers.iter().position(|s| s.name.trim().to_lowercase() == key) {
             return i;
         }
         let used: Vec<_> = self.speakers.iter().map(|s| s.color).collect();
-        let color = free_colour(&used).unwrap_or(PALETTE[used.len() % PALETTE.len()]);
+        let color = free_colour(&used);
         self.speakers.push(Speaker { name: name.trim().to_string(), color, pos: None, scale: None });
         self.speakers.len() - 1
     }
@@ -260,14 +287,35 @@ pub fn save(doc: &Doc, path: &Path) -> Result<(), String> {
     })
 }
 
-/// A name for a copy of a project that is about to be replaced.
-pub fn backup_path(project: &Path) -> PathBuf {
-    let name = |n: u32| {
+/// Waits until a file is really on the drive, so that a power cut cannot leave
+/// it empty.
+pub fn flush(path: &Path) {
+    let _ = std::fs::OpenOptions::new().write(true).open(path).and_then(|f| f.sync_all());
+}
+
+/// Copies a project that cannot be used, unless there is such a copy already.
+pub fn keep_copy(project: &Path) -> std::io::Result<PathBuf> {
+    let bytes = std::fs::read(project)?;
+    let new = backup_path(project);
+    let same = |p: &PathBuf| std::fs::read(p).is_ok_and(|b| b == bytes);
+    if let Some(old) = backups(project).take_while(|p| *p != new).find(same) {
+        return Ok(old);
+    }
+    std::fs::write(&new, bytes)?;
+    Ok(new)
+}
+
+fn backups(project: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    (1..1000).map(|n: u32| {
         let mut p = project.as_os_str().to_os_string();
         p.push(if n == 1 { ".bak".to_string() } else { format!(".bak{n}") });
         PathBuf::from(p)
-    };
-    (1..1000).map(name).find(|p| !p.exists()).unwrap_or_else(|| name(1))
+    })
+}
+
+/// A name for a copy of a project that is about to be replaced.
+pub fn backup_path(project: &Path) -> PathBuf {
+    backups(project).find(|p| !p.exists()).or(backups(project).next()).unwrap()
 }
 
 /// Tells whether a file was written since it was last looked at.
@@ -278,12 +326,20 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
     Some((m.modified().ok()?, m.len()))
 }
 
+/// The error for a project that this CUE is too old for.
+pub const NEWER: &str = "this project was saved by a newer version of CUE";
+
 pub fn load(path: &Path) -> Result<Doc, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let file: ProjectFile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    if file.version > 1 {
-        return Err("this project was saved by a newer version of CUE".into());
+    #[derive(Deserialize)]
+    struct Version {
+        version: u32,
     }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    // On its own first: the rest may look different in a newer one.
+    if serde_json::from_slice::<Version>(&bytes).is_ok_and(|v| v.version > 1) {
+        return Err(NEWER.into());
+    }
+    let file: ProjectFile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let mut doc = file.doc;
     doc.sanitize();
     Ok(doc)
@@ -402,6 +458,53 @@ mod tests {
         assert_eq!(d.speaker_index("Kai"), d.speaker_index("kai "));
         d.speaker_index("Zach");
         assert_ne!(d.speakers[0].color, d.speakers[1].color);
+    }
+
+    #[test]
+    fn times_come_back_exactly() {
+        let dir = crate::tools::TempDir::new().unwrap();
+        let p = dir.path().join("a.cue.json");
+        let mut d = sample();
+        for i in 1..3000u32 {
+            let t = i as f64 * 1001.0 / 30000.0 + 0.1;
+            (d.captions[0].start, d.captions[0].end) = (Some(t), Some(t + 1.0 / 3.0));
+            let text = serde_json::to_vec(&d).unwrap();
+            assert_eq!(serde_json::from_slice::<Doc>(&text).unwrap(), d);
+        }
+        save(&d, &p).unwrap();
+        assert_eq!(load(&p).unwrap(), d);
+    }
+
+    #[test]
+    fn projects_from_a_newer_version_are_known() {
+        let dir = crate::tools::TempDir::new().unwrap();
+        let p = dir.path().join("a.cue.json");
+        std::fs::write(&p, r#"{"version":2,"doc":"something else"}"#).unwrap();
+        assert_eq!(load(&p), Err(NEWER.into()));
+        // The same file is copied once, and a different one again.
+        let first = keep_copy(&p).unwrap();
+        assert_eq!(keep_copy(&p).unwrap(), first);
+        std::fs::write(&p, "{").unwrap();
+        assert_ne!(keep_copy(&p).unwrap(), first);
+    }
+
+    #[test]
+    fn everybody_gets_a_colour_of_their_own() {
+        let mut d = Doc::default();
+        for i in 0..40 {
+            d.speaker_index(&format!("P{i}"));
+        }
+        let colours: std::collections::HashSet<_> = d.speakers.iter().map(|s| s.color).collect();
+        assert_eq!(colours.len(), 40);
+    }
+
+    #[test]
+    fn captions_are_put_in_order() {
+        let mut d = sample();
+        let new = |id: u64, start: Option<f64>| Caption { id, start, end: start.map(|s| s + 1.0), ..sample().captions[0].clone() };
+        d.captions = vec![new(1, None), new(2, Some(9.0)), new(3, None), new(4, Some(3.0)), new(5, Some(3.0)), new(6, None)];
+        d.sort_by_time();
+        assert_eq!(d.captions.iter().map(|c| c.id).collect::<Vec<_>>(), [1, 4, 5, 6, 2, 3]);
     }
 
     #[test]

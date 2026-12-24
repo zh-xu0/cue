@@ -3,6 +3,7 @@
 mod features;
 mod fixes;
 mod habits;
+mod repairs;
 mod updates;
 
 use cue::app::{App, Dialog, Scope};
@@ -75,6 +76,7 @@ fn build_alone(foreign: bool) -> H {
             let app = app.get_or_insert_with(|| {
                 let mut a = App::with_settings(ui.ctx(), own_settings());
                 a.volume = 0.0;
+                a.patience = Duration::from_secs(20);
                 a
             });
             app.frame(ui);

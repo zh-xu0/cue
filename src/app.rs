@@ -9,7 +9,7 @@ use crate::transcript::{self, Parsed};
 use crate::update::{self, Updater};
 use crate::{tools, ui};
 use eframe::egui::{self, Key, Modifiers, TextureHandle};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
@@ -65,6 +65,8 @@ pub struct Find {
     pub with: String,
     /// Put the cursor in the first box on the next frame.
     pub focus: bool,
+    /// How many changes "Replace all" made, until something else is looked for.
+    pub changed: Option<usize>,
 }
 
 /// A question that must be answered before anything else.
@@ -78,6 +80,16 @@ pub enum Ask {
     Busy,
     /// Another CUE window saved different captions for this video.
     Changed,
+    /// The transcript window is being closed with changes in it.
+    Script,
+}
+
+/// A video that is still being looked at.
+struct Opening {
+    path: PathBuf,
+    info: Receiver<Result<VideoInfo, String>>,
+    /// Somebody said that unsaved captions may be lost.
+    sure: bool,
 }
 
 pub struct App {
@@ -126,6 +138,8 @@ pub struct App {
     /// Where each visible row of the caption list was last drawn.
     pub rows: Vec<(u64, egui::Rect)>,
     pub draft: String,
+    /// The draft before anything was typed in it.
+    script: String,
     pub parsed: Parsed,
     pub tap: Option<Tap>,
     /// Tap along for this person only.
@@ -157,7 +171,22 @@ pub struct App {
     /// The window is closing to install an update.
     restarting: bool,
     pub error: Option<String>,
+    /// Errors that are shown after that one.
+    later: VecDeque<String>,
+    opening: Option<Opening>,
+    /// Transcripts and other files for the video that is being opened.
+    waiting: Vec<PathBuf>,
+    /// How long the window may stand still for a video to open.
+    pub patience: Duration,
     pub show_licences: bool,
+    /// The box with a person's name that is being typed in.
+    pub naming: Option<(usize, egui::Id)>,
+    /// The caption that was right-clicked, and where.
+    pub menu: Option<(u64, egui::Pos2)>,
+    /// Captions are being moved with Alt held down.
+    nudged: bool,
+    /// Tab was used last, not the mouse.
+    tabbed: bool,
 
     placed: (Doc, Arc<Vec<crate::layout::Placed>>),
     wraps: crate::layout::Wraps,
@@ -172,6 +201,8 @@ pub struct App {
 
 /// Captions of one person that start this soon after each other can be joined.
 const JOIN: f64 = 2.0;
+/// How long a file may keep the window waiting.
+const PATIENCE: Duration = Duration::from_millis(400);
 /// How long a message stays in the top bar.
 const MESSAGE: Duration = Duration::from_secs(8);
 /// How often work in progress is saved, and a failed save is tried again.
@@ -219,7 +250,7 @@ impl App {
             scope: Scope::Caption,
             dialog: None,
             tab: Tab::Caption,
-            recent: settings.recent.iter().filter(|p| p.is_file()).cloned().collect(),
+            recent: existing(settings.recent.clone()),
             settings_saved: settings.clone(),
             settings,
             settings_file,
@@ -228,6 +259,7 @@ impl App {
             export_as: ExportAs::Video,
             rows: Vec::new(),
             draft: String::new(),
+            script: String::new(),
             parsed: Parsed::default(),
             tap: None,
             tap_who: None,
@@ -251,7 +283,15 @@ impl App {
             updates: Updater::default(),
             restarting: false,
             error: None,
+            later: VecDeque::new(),
+            opening: None,
+            waiting: Vec::new(),
+            patience: PATIENCE,
             show_licences: false,
+            naming: None,
+            menu: None,
+            nudged: false,
+            tabbed: false,
             placed: Default::default(),
             wraps: Default::default(),
             masks: HashMap::new(),
@@ -326,9 +366,29 @@ impl App {
 
     pub fn keep_settings(&mut self) {
         if self.settings != self.settings_saved {
+            // Another window may have remembered other things meanwhile.
+            self.settings = self.settings.joined(&self.settings_saved, &self.settings_file);
             self.settings.save(&self.settings_file);
+            if self.settings.light != ui::is_light() {
+                ui::theme(&self.ctx, self.settings.light);
+            }
             self.settings_saved = self.settings.clone();
         }
+    }
+
+    /// Shows an error, after any that is still on the screen.
+    pub fn fail(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        if self.error.is_none() {
+            self.error = Some(text);
+        } else if self.error.as_ref() != Some(&text) && !self.later.contains(&text) {
+            self.later.push_back(text);
+        }
+    }
+
+    /// The error on the screen was read.
+    pub fn next_error(&mut self) {
+        self.error = self.later.pop_front();
     }
 
     /// Shows a message in the top bar for a while.
@@ -339,10 +399,18 @@ impl App {
     }
     /// The message, or the name of the video when there is nothing to say.
     pub fn message(&self) -> String {
+        if let Some(o) = &self.opening {
+            return format!("Opening {}…", o.path.file_name().unwrap_or_default().to_string_lossy());
+        }
         if self.message_at.is_some_and(|t| t.elapsed() < MESSAGE) {
             return self.message.clone();
         }
         self.info.as_ref().map_or(String::new(), |i| i.path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+    }
+
+    /// A video is taking long to open.
+    pub fn is_opening(&self) -> bool {
+        self.opening.is_some()
     }
 
     /// A long job is running that the project must not change under.
@@ -357,6 +425,9 @@ impl App {
             return;
         }
         let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+        if self.opening.is_some() && ["txt", "srt", "vtt", "md", "ttf", "otf", "ttc", "otc"].contains(&ext.as_str()) {
+            return self.waiting.push(p.into());
+        }
         match ext.as_str() {
             "txt" | "srt" | "vtt" | "md" => self.open_transcript(p),
             "ttf" | "otf" | "ttc" | "otc" => self.doc.style.font = Some(tools::absolute(p)),
@@ -364,7 +435,7 @@ impl App {
                 let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 match name.strip_suffix(".cue.json") {
                     Some(v) => self.open_video(&p.with_file_name(v)),
-                    None => self.error = Some("That is not a CUE project. Choose a video, a transcript, or a file ending in .cue.json.".into()),
+                    None => self.fail("That is not a CUE project. Choose a video, a transcript, or a file ending in .cue.json."),
                 }
             }
             _ => self.open_video(p),
@@ -372,17 +443,58 @@ impl App {
     }
 
     pub fn open_video(&mut self, p: &Path) {
-        let info = match media::probe(p) {
+        self.look_at(p, false);
+    }
+
+    /// Finds out about a video on another thread. The window waits a moment for
+    /// it, which is enough unless the drive is asleep or far away.
+    fn look_at(&mut self, p: &Path, sure: bool) {
+        let (tx, info) = channel();
+        let (path, ctx) = (p.to_path_buf(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(media::probe(&path));
+            ctx.request_repaint();
+        });
+        self.opening = None;
+        match info.recv_timeout(self.patience) {
+            Ok(r) => self.looked_at(p, r, sure),
+            Err(_) => self.opening = Some(Opening { path: p.into(), info, sure }),
+        }
+    }
+
+    fn looked_at(&mut self, p: &Path, info: Result<VideoInfo, String>, sure: bool) {
+        let info = match info {
             Ok(i) => i,
-            Err(e) => return self.error = Some(e),
+            Err(e) => return self.fail(e),
         };
-        self.finish_edit();
-        self.save(true);
-        if self.unsaved.is_some() {
-            self.ask.get_or_insert(Ask::Open(p.into()));
-            return;
+        if !sure {
+            self.finish_edit();
+            self.save(true);
+            self.secure();
+            if self.unsaved.is_some() {
+                self.ask.get_or_insert(Ask::Open(p.into()));
+                return;
+            }
         }
         self.show_video(info);
+    }
+
+    /// Goes on with a video that took long to open.
+    fn go_on_opening(&mut self) {
+        if self.locked() || self.ask.is_some() {
+            return;
+        }
+        let Some(o) = &self.opening else { return };
+        let info = match o.info.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Ok(r) => r,
+            Err(_) => Err(media::cannot_open(&o.path, "CUE made a mistake while opening it.")),
+        };
+        let o = self.opening.take().unwrap();
+        self.looked_at(&o.path, info, o.sure);
+        for p in std::mem::take(&mut self.waiting) {
+            self.open_path(&p);
+        }
     }
 
     fn show_video(&mut self, info: VideoInfo) {
@@ -397,16 +509,20 @@ impl App {
         if let Some(p) = &project {
             match model::load(p) {
                 Ok(d) => found = Some(d),
+                Err(e) if e == model::NEWER => {
+                    return self.fail(format!(
+                        "The captions of this video were made with a newer version of CUE. Update CUE to open them. Nothing was changed.\n\n{}",
+                        p.display()
+                    ));
+                }
                 Err(e) => {
                     // Without a copy, the next save would be the end of it.
-                    let backup = model::backup_path(p);
-                    if std::fs::read(p).and_then(|b| std::fs::write(&backup, b)).is_err() {
-                        self.error = Some(format!(
+                    let Ok(backup) = model::keep_copy(p) else {
+                        return self.fail(format!(
                             "This video has saved captions, but they cannot be read at the moment. Another program may be using the file. \
                              Wait a little, then open the video again.\n\n{}: {e}", p.display()
                         ));
-                        return;
-                    }
+                    };
                     damaged = Some(format!(
                         "The saved captions of this video are damaged, so CUE starts without them. A copy of the file was kept.\n\n{}\n{e}",
                         backup.display()
@@ -419,8 +535,9 @@ impl App {
         self.tap = None;
         self.tap_who = None;
         self.listener = None;
-        self.selected = None;
-        self.group.clear();
+        self.select_only(None);
+        self.naming = None;
+        self.menu = None;
         self.find = None;
         self.picture = None;
         self.t = 0.0;
@@ -429,6 +546,7 @@ impl App {
         let carry = first && !self.doc.captions.is_empty();
         if !first {
             self.draft.clear();
+            self.script.clear();
             self.parsed = Parsed::default();
         }
         // Unless it has some of its own. Then the new ones are only offered.
@@ -437,12 +555,18 @@ impl App {
         self.unsaved = None;
         self.disk = project.and_then(|p| model::stamp(&p).map(|s| (p, s)));
         self.saved = found.clone().unwrap_or_default();
-        self.error = damaged.or(self.error.take());
         self.doc = match found {
             Some(d) => d,
             None if carry => Doc { style, ..std::mem::take(&mut self.doc) },
             None => Doc { style, ..Default::default() },
         };
+        if let Some(e) = damaged {
+            // The damaged file stays as it is until there is something to save.
+            if !carry {
+                self.saved = self.doc.clone();
+            }
+            self.fail(e);
+        }
         self.history.reset(&self.doc);
         self.settings.remember_video(&info.path);
         self.keep_settings();
@@ -467,10 +591,12 @@ impl App {
         let Some(ask) = self.ask.take() else { return };
         self.restarting &= yes;
         match ask {
-            Ask::Open(p) if yes => match media::probe(&p) {
-                Ok(i) => self.show_video(i),
-                Err(e) => self.error = Some(e),
-            },
+            Ask::Open(p) if yes => self.look_at(&p, true),
+            Ask::Script if yes => {
+                self.draft = self.script.clone();
+                self.parsed = Parsed::default();
+                self.dialog = None;
+            }
             Ask::Close | Ask::Busy if yes => {
                 self.closing = true;
                 self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -495,8 +621,7 @@ impl App {
         let theirs = match kept.and(theirs) {
             Ok(t) => t,
             Err(e) => {
-                self.error = Some(format!("The two versions could not be sorted out, so nothing was changed. CUE will ask again.\n\n{e}"));
-                return;
+                return self.fail(format!("The two versions could not be sorted out, so nothing was changed. CUE will ask again.\n\n{e}"));
             }
         };
         self.disk = model::stamp(&project).map(|s| (project, s));
@@ -504,8 +629,7 @@ impl App {
         if let Some(d) = theirs {
             self.saved = d.clone();
             self.doc = d;
-            self.selected = None;
-            self.group.clear();
+            self.select_only(None);
         }
         self.finish_edit();
         self.save(true);
@@ -519,14 +643,25 @@ impl App {
         if !self.doc.captions.is_empty() {
             self.draft = transcript::write(&self.doc, transcript::Form::Text, true);
             self.parsed = Parsed::default();
+            self.script = self.draft.clone();
         }
         self.dialog = Some(Dialog::Transcript);
+    }
+
+    /// Closes the transcript window, but asks first if something was typed.
+    pub fn close_script(&mut self) {
+        if self.draft.trim() == self.script.trim() {
+            self.dialog = None;
+        } else {
+            self.ask.get_or_insert(Ask::Script);
+        }
     }
 
     /// Reads the transcript again after it was changed.
     pub fn read_draft(&mut self) {
         let friends = &self.settings;
-        self.parsed = transcript::parse_with(&self.draft, &|n| friends.colour_of(n).is_some());
+        let people: Vec<&str> = self.doc.speakers.iter().map(|s| s.name.trim()).collect();
+        self.parsed = transcript::parse_with(&self.draft, &people, &|n| friends.colour_of(n).is_some());
     }
 
     pub fn open_transcript(&mut self, p: &Path) {
@@ -539,14 +674,14 @@ impl App {
                 self.copied = false;
                 let name = p.file_name().unwrap_or_default().to_string_lossy();
                 if b.trim_ascii().is_empty() {
-                    self.error = Some(format!("There is nothing in {name}."));
-                    return;
+                    return self.fail(format!("There is nothing in {name}."));
                 }
                 self.draft = decode(&b);
+                self.script = self.draft.clone();
                 self.read_draft();
                 self.dialog = Some(Dialog::Transcript);
             }
-            Err(e) => self.error = Some(media::cannot_open(p, &e.to_string())),
+            Err(e) => self.fail(media::cannot_open(p, &e.to_string())),
         }
     }
 
@@ -557,22 +692,17 @@ impl App {
         self.group.clear();
         let old = std::mem::take(&mut self.doc.captions);
         let before: BTreeSet<usize> = old.iter().map(|c| c.speaker).collect();
+        let people = self.doc.speakers.len();
         transcript::apply(&self.parsed, &mut self.doc);
-        // Captions that stayed the same keep their exact times and places.
-        let same = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-        let near = |a: Option<f64>, b: Option<f64>| a.zip(b).map_or(a.is_none() && b.is_none(), |(a, b)| (a - b).abs() < 0.002);
-        let mut at = 0;
-        for c in &mut self.doc.captions {
-            let hit = old[at..].iter().position(|o| o.speaker == c.speaker && same(&o.text) == same(&c.text) && (near(o.start, c.start) || o.span().is_none() && c.span().is_none()));
-            if let Some(k) = hit {
-                *c = Caption { id: c.id, ..old[at + k].clone() };
-                at += k + 1;
-            }
-        }
-        // Drop people left over from a previous transcript.
+        let same = transcript::keep_old(old, &self.parsed.lines, &mut self.doc.captions);
+        self.script = self.draft.clone();
+        // Drop people left over from a previous transcript, but not those who
+        // were just added to this one.
         let mut keep = Vec::new();
+        let speaks: BTreeSet<usize> = self.doc.captions.iter().map(|c| c.speaker).collect();
         for i in 0..self.doc.speakers.len() {
-            if self.doc.captions.iter().any(|c| c.speaker == i) {
+            let new = same && i < people && !before.contains(&i);
+            if new || speaks.contains(&i) {
                 keep.push(i);
             }
         }
@@ -585,7 +715,7 @@ impl App {
         let mut used: Vec<[u8; 3]> = Vec::new();
         let mut done = vec![false; self.doc.speakers.len()];
         for (i, s) in self.doc.speakers.iter().enumerate() {
-            if before.contains(&keep[i]) {
+            if before.contains(&keep[i]) || !speaks.contains(&keep[i]) {
                 used.push(s.color);
                 done[i] = true;
             }
@@ -599,7 +729,7 @@ impl App {
         }
         for (i, s) in self.doc.speakers.iter_mut().enumerate() {
             if !done[i] {
-                s.color = model::free_colour(&used).unwrap_or(s.color);
+                s.color = model::free_colour(&used);
                 used.push(s.color);
             }
         }
@@ -666,7 +796,7 @@ impl App {
         let name = if ext == "txt" { format!("{stem} transcript.txt") } else { format!("{stem}.{ext}") };
         self.pick(move |d| {
             let p = d.add_filter("Transcript", &[ext]).set_file_name(name).save_file()?;
-            Some(Picked::Words(form, with_extension(p, ext)))
+            Some(Picked::Words(form, chosen_path(p, ext)))
         });
     }
 
@@ -678,7 +808,7 @@ impl App {
                 self.dialog = None;
                 self.say(format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy()));
             }
-            Err(e) => self.error = Some(format!("Could not save {}: {e}", path.display())),
+            Err(e) => self.fail(format!("The transcript could not be saved there. Choose another folder, or check that the drive is not full.\n\n{}: {e}", path.display())),
         }
     }
 
@@ -688,7 +818,7 @@ impl App {
         self.pick(move |d| {
             let name = suggested.file_name()?.to_string_lossy().into_owned();
             let p = d.add_filter("Video", &[kind.extension()]).set_file_name(name).save_file()?;
-            Some(Picked::Export(kind, with_extension(p, kind.extension())))
+            Some(Picked::Export(kind, chosen_path(p, kind.extension())))
         });
     }
 
@@ -757,6 +887,15 @@ impl App {
         }
     }
 
+    /// The same while the mouse moves the playhead.
+    pub fn scrub(&mut self, t: f64) {
+        self.stop();
+        self.t = t.clamp(0.0, self.duration());
+        if let Some(s) = &self.scrubber {
+            s.drag(self.t);
+        }
+    }
+
     pub fn play(&mut self) {
         let Some(info) = &self.info else { return };
         if self.t >= info.duration - 0.05 {
@@ -769,7 +908,7 @@ impl App {
         self.heard = None;
         match Player::start(info, self.t, self.speed, self.volume) {
             Ok(p) => self.player = Some(p),
-            Err(e) => self.error = Some(e),
+            Err(e) => self.fail(e),
         }
     }
 
@@ -796,7 +935,8 @@ impl App {
         if self.looping.is_some() {
             return self.stop();
         }
-        let Some((id, start, _)) = self.selected.and_then(|id| self.caption(id)?.span().map(|(a, b)| (id, a, b))) else { return };
+        let Some(id) = self.needed() else { return };
+        let Some((start, _)) = self.caption(id).and_then(|c| c.span()) else { return self.say("This caption has no time yet.") };
         self.stop();
         self.t = start;
         self.play();
@@ -804,7 +944,7 @@ impl App {
     }
 
     /// Plays a caption to its end, to hear who says it.
-    fn play_once(&mut self, id: u64) {
+    pub fn play_once(&mut self, id: u64) {
         let Some((start, _)) = self.caption(id).and_then(|c| c.span()) else { return };
         self.stop();
         self.t = start;
@@ -828,7 +968,7 @@ impl App {
         if let Some((id, _)) = now.filter(|n| Some(n.0) != self.heard) {
             self.heard = Some(id);
             if self.selected != Some(id) {
-                self.selected = Some(id);
+                self.select_only(Some(id));
                 self.reveal = true;
             }
         }
@@ -860,6 +1000,38 @@ impl App {
         self.placed.1.clone()
     }
 
+    /// The selected caption. Says so if there is none, because a key was
+    /// pressed that needs one.
+    fn needed(&mut self) -> Option<u64> {
+        let one = self.selected.filter(|id| self.caption(*id).is_some());
+        if one.is_none() {
+            self.say("Select a caption first.");
+        }
+        one
+    }
+
+    /// Selects this caption and no other, or nothing at all.
+    pub fn select_only(&mut self, id: Option<u64>) {
+        self.selected = id;
+        self.group.clear();
+        self.head = None;
+    }
+
+    /// Finishes one caption, and starts typing in the next while it is heard.
+    pub fn edit_next(&mut self, id: u64) {
+        self.finish_edit();
+        let at = self.doc.captions.iter().position(|c| c.id == id).map_or(0, |i| i + 1);
+        let Some(next) = self.doc.captions.get(at).map(|c| c.id) else {
+            return self.say("That was the last caption.");
+        };
+        self.select_only(None);
+        self.edit(next);
+        self.reveal = true;
+        if self.info.as_ref().is_some_and(|i| i.audio_codec.is_some()) {
+            self.play_once(next);
+        }
+    }
+
     /// Selects a caption and starts typing in it.
     pub fn edit(&mut self, id: u64) {
         self.stop();
@@ -872,9 +1044,12 @@ impl App {
     pub fn select(&mut self, id: u64, go: bool) {
         self.selected = Some(id);
         if go {
+            let long = self.caption(id).and_then(|c| c.span()).map_or(f64::MAX, |(a, b)| b - a);
             if let Some(t) = self.caption(id).and_then(|c| c.start) {
-                // Land after the pop-in, where the caption is fully visible.
+                // Land after the pop-in, where the caption is fully visible, but
+                // not after a short caption.
                 let settle = (self.doc.style.grow_ms + self.doc.style.settle_ms) as f64 / 1000.0 + 0.01;
+                let settle = settle.min(long / 2.0);
                 self.seek(if self.player.is_some() { t } else { t + settle });
                 if self.looping.is_some() {
                     self.looping = Some(id); // what is repeated is what is selected
@@ -905,8 +1080,7 @@ impl App {
             check: false,
         });
         self.stop();
-        self.group.clear();
-        self.selected = Some(id);
+        self.select_only(Some(id));
         self.reveal = true;
         self.edit_text = true;
         self.tab = Tab::Caption;
@@ -979,37 +1153,44 @@ impl App {
         let gone = self.chosen();
         let Some(i) = self.doc.captions.iter().position(|c| gone.contains(&c.id)) else { return };
         self.doc.captions.retain(|c| !gone.contains(&c.id));
-        self.selected = self.doc.captions.get(i).or(self.doc.captions.last()).map(|c| c.id);
-        self.group.clear();
+        self.select_only(self.doc.captions.get(i).or(self.doc.captions.last()).map(|c| c.id));
+    }
+
+    /// The caption that the playhead is well inside of: the selected one, or
+    /// else the one that is showing.
+    fn at_playhead(&self) -> Option<usize> {
+        let there = |c: &Caption| c.span().is_some_and(|(a, b)| self.t > a + 0.05 && self.t < b - 0.05);
+        let all = &self.doc.captions;
+        all.iter().position(|c| Some(c.id) == self.selected && there(c)).or(all.iter().rposition(there))
     }
 
     /// Where a caption can be cut in two at the playhead: its place in the
-    /// list and the number of words that stay in the first half. This is the
-    /// selected caption, or else the one that is showing.
+    /// list, and how much of its text stays in the first half.
     pub fn split_point(&self) -> Option<(usize, usize)> {
-        let there = |c: &Caption| c.span().is_some_and(|(a, b)| self.t > a + 0.05 && self.t < b - 0.05);
-        let all = &self.doc.captions;
-        let i = all.iter().position(|c| Some(c.id) == self.selected && there(c)).or(all.iter().rposition(there))?;
-        let c = &all[i];
+        let i = self.at_playhead()?;
+        let c = &self.doc.captions[i];
         let (a, b) = c.span()?;
-        let words: Vec<usize> = c.text.split_whitespace().map(|w| w.chars().count() + 1).collect();
-        let (all, part) = (words.iter().sum::<usize>() as f64, (self.t - a) / (b - a));
-        let off = |n: usize| (words[..n].iter().sum::<usize>() as f64 / all - part).abs();
-        let n = (1..words.len()).min_by(|&x, &y| off(x).total_cmp(&off(y)))?;
-        Some((i, n))
+        Some((i, cut(&c.text, (self.t - a) / (b - a))?))
+    }
+
+    /// Why there is nothing to split.
+    pub fn why_no_split(&self) -> &'static str {
+        match self.at_playhead() {
+            Some(_) => "A single word cannot be split",
+            None => "Put the playhead inside this caption to split it",
+        }
     }
 
     pub fn split(&mut self) {
-        let Some((i, n)) = self.split_point() else { return };
+        let Some((i, n)) = self.split_point() else { return self.say(self.why_no_split()) };
         let (id, t) = (self.doc.next_id(), self.t);
         let c = &mut self.doc.captions[i];
-        let words: Vec<&str> = c.text.split_whitespace().collect();
-        let (first, second) = (words[..n].join(" "), words[n..].join(" "));
+        let (first, second) = (c.text[..n].trim().to_string(), c.text[n..].trim().to_string());
         let new = Caption { id, text: second, start: Some(t), ..c.clone() };
         (c.text, c.end) = (first, Some(t));
-        self.selected = Some(self.doc.captions[i].id);
+        let first = c.id;
         self.doc.captions.insert(i + 1, new);
-        self.group.clear();
+        self.select_only(Some(first));
     }
 
     /// The selected caption and the next one of the same person, if that one
@@ -1029,11 +1210,19 @@ impl App {
 
     /// Joins the selected caption and the same person's next one.
     pub fn merge(&mut self) {
-        let Some((i, k)) = self.merge_pair() else { return };
+        let Some((i, k)) = self.merge_pair() else {
+            if self.needed().is_some() {
+                self.say("This person says nothing soon after this caption.");
+            }
+            return;
+        };
         let next = self.doc.captions.remove(k);
         let i = i - (k < i) as usize;
         let c = &mut self.doc.captions[i];
-        c.text = format!("{} {}", c.text.trim(), next.text.trim()).trim().to_string();
+        let (a, b) = (c.text.trim(), next.text.trim());
+        // Chinese, Japanese and Thai have no space there.
+        let close = a.chars().last().is_some_and(tight) && b.chars().next().is_some_and(tight);
+        c.text = format!("{a}{}{b}", if close { "" } else { " " }).trim().to_string();
         c.end = match (c.end, next.end) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
@@ -1043,16 +1232,42 @@ impl App {
         self.group.clear();
     }
 
-    /// Goes to the next caption that has these words.
-    pub fn find_next(&mut self) {
-        let Some(f) = &self.find else { return };
-        let at = self.doc.captions.iter().position(|c| Some(c.id) == self.selected).map_or(0, |i| i + 1);
+    /// Goes to the nearest caption after or before the selected one for which
+    /// something is true, all the way round. Returns false if there is none.
+    fn go_to(&mut self, back: bool, wanted: impl Fn(&Caption) -> bool) -> bool {
         let n = self.doc.captions.len();
-        let hit = (0..n).map(|k| &self.doc.captions[(at + k) % n]).find(|c| replace(&c.text, &f.what, "").1 > 0);
-        if let Some(id) = hit.map(|c| c.id) {
-            self.group.clear();
-            self.select(id, true);
-            self.reveal = true;
+        let at = self.doc.captions.iter().position(|c| Some(c.id) == self.selected);
+        let first = at.map_or(if back { n } else { 0 }, |i| if back { i } else { i + 1 });
+        let place = |k: usize| if back { (first + 2 * n - 1 - k) % n } else { (first + k) % n };
+        let Some(id) = (0..n).map(|k| &self.doc.captions[place(k)]).find(|c| wanted(c)).map(|c| c.id) else { return false };
+        self.select_only(None);
+        self.select(id, true);
+        self.reveal = true;
+        true
+    }
+
+    /// Goes to the next caption that has these words, or the one before.
+    pub fn find_next(&mut self, back: bool) {
+        let what = self.find.as_ref().map_or(String::new(), |f| f.what.clone());
+        if what.is_empty() {
+            self.find.get_or_insert_default().focus = true;
+        } else if !self.go_to(back, |c| replace(&c.text, &what, "").1 > 0) {
+            self.say("Not found.");
+        }
+    }
+
+    /// How many captions have no time, have no words, or were timed without
+    /// being sure.
+    pub fn to_fix(&self) -> usize {
+        self.doc.captions.iter().filter(|c| unfinished(c)).count()
+    }
+
+    pub fn fix_next(&mut self, back: bool) {
+        self.once = None;
+        if self.go_to(back, unfinished) {
+            self.tab = Tab::Caption;
+        } else {
+            self.say("Every caption has words and a time.");
         }
     }
 
@@ -1062,7 +1277,7 @@ impl App {
     }
 
     pub fn replace_all(&mut self) {
-        let Some(f) = &self.find else { return };
+        let Some(f) = &mut self.find else { return };
         let mut n = 0;
         for c in &mut self.doc.captions {
             let (text, k) = replace(&c.text, &f.what, &f.with);
@@ -1071,12 +1286,32 @@ impl App {
                 n += k;
             }
         }
-        self.say(if n == 1 { "1 change made.".to_string() } else { format!("{n} changes made.") });
+        f.changed = Some(n);
+    }
+
+    /// Moves the chosen captions by a number of frames.
+    pub fn nudge(&mut self, frames: f64) {
+        if self.needed().is_none() {
+            return;
+        }
+        let (all, total) = (self.chosen(), self.duration());
+        let by = frames * self.info.as_ref().map_or(1.0 / 30.0, |i| 1.0 / i.fps);
+        let mut moved: Vec<&mut Caption> = self.doc.captions.iter_mut().filter(|c| c.span().is_some() && all.contains(&c.id)).collect();
+        if moved.is_empty() {
+            return self.say("This caption has no time yet.");
+        }
+        let (first, last) = moved.iter().filter_map(|c| c.span()).fold((f64::MAX, 0.0f64), |m, s| (m.0.min(s.0), m.1.max(s.1)));
+        let by = by.clamp(-first, (total - last).max(0.0));
+        for c in &mut moved {
+            (c.start, c.end) = (c.start.map(|t| t + by), c.end.map(|t| t + by));
+            c.check &= all.len() > 1;
+        }
+        (self.nudged, self.reveal) = (true, true);
     }
 
     pub fn set_edge(&mut self, start: bool) {
         let (t, max) = (self.t, self.duration());
-        let Some(c) = self.selected.and_then(|id| self.caption_mut(id)) else { return };
+        let Some(c) = self.needed().and_then(|id| self.caption_mut(id)) else { return };
         let guess = transcript::guess_duration(&c.text);
         if start {
             c.start = Some(t);
@@ -1093,6 +1328,8 @@ impl App {
     }
 
     pub fn start_tap(&mut self, all: bool) {
+        self.finish_edit();
+        self.tap_who = self.tap_who.filter(|w| *w < self.doc.speakers.len());
         // Doing them all again continues from the selected caption.
         let from = self.selected.filter(|_| all);
         let tap = Tap::new(&self.doc, all, self.tap_who, from);
@@ -1106,7 +1343,7 @@ impl App {
         let before = self.doc.captions[..i].iter().rev().find_map(|c| c.span());
         let from = before.map_or(0.0, |(a, b)| if self.tap_who.is_some() { a } else { b });
         self.tap = Some(tap);
-        self.selected = Some(first);
+        self.select_only(Some(first));
         self.reveal = true;
         self.dialog = None;
         self.stop();
@@ -1119,7 +1356,9 @@ impl App {
     pub fn end_tap(&mut self) {
         if let Some(t) = self.tap.take() {
             self.stop();
-            self.say(format!("{} of {} captions timed.", t.timed(), t.queue.len()));
+            // All of it is one step to undo.
+            self.finish_edit();
+            self.say(format!("{} of {} timed.", t.timed(), tools::count(t.queue.len(), "caption")));
         }
     }
 
@@ -1150,7 +1389,7 @@ impl App {
     pub fn write_captions(&mut self, words: &[timing::Word], language: &str) {
         let phrases = timing::phrases(words);
         if phrases.is_empty() {
-            self.error = Some("No speech was heard in this video.".into());
+            self.fail("No speech was heard in this video.");
             return self.after_writing_stopped();
         }
         if self.doc.speakers.is_empty() {
@@ -1174,26 +1413,32 @@ impl App {
                 check: false,
             })
             .collect();
-        self.selected = Some(1);
+        self.select_only(Some(1));
         self.reveal = true;
         let name = timing::LANGUAGES.iter().find(|l| l.0 == language).map_or(language, |l| l.1);
-        self.say(format!("{} captions written. Language: {name}.", self.doc.captions.len()));
+        self.say(format!("{} written. Language: {name}.", tools::count(self.doc.captions.len(), "caption")));
         self.dialog = Some(Dialog::Colours);
     }
 
-    /// Gives the selected caption to a person and moves on to the next one.
-    pub fn assign(&mut self, speaker: usize) {
-        let Some(i) = self.selected.and_then(|id| self.doc.captions.iter().position(|c| c.id == id)) else { return };
-        if speaker >= self.doc.speakers.len() {
-            return;
-        }
-        // While the video plays, the selection moves on by itself.
-        let playing = self.player.is_some() && self.once.is_none() && self.looping.is_none();
+    /// Gives the chosen captions to a person.
+    pub fn give(&mut self, speaker: usize) {
         let all = self.chosen();
         for c in self.doc.captions.iter_mut().filter(|c| all.contains(&c.id)) {
             c.speaker = speaker;
         }
-        if all.len() > 1 || playing {
+    }
+
+    /// Gives the selected caption to a person and moves on to the next one.
+    pub fn assign(&mut self, speaker: usize) {
+        let Some(id) = self.needed() else { return };
+        let Some(i) = self.doc.captions.iter().position(|c| c.id == id) else { return };
+        if speaker >= self.doc.speakers.len() {
+            return self.say(format!("There is no person number {}.", speaker + 1));
+        }
+        // While the video plays, the selection moves on by itself.
+        let playing = self.player.is_some() && self.once.is_none() && self.looping.is_none();
+        self.give(speaker);
+        if self.chosen().len() > 1 || playing {
             return;
         }
         if let Some(next) = self.doc.captions.get(i + 1).map(|c| c.id) {
@@ -1205,6 +1450,34 @@ impl App {
             }
         } else if self.once.is_some() {
             self.stop();
+        }
+    }
+
+    /// Finishes the name that was being typed, once its box is left.
+    pub fn finish_naming(&mut self) {
+        let left = |id| !self.ctx.memory(|m| m.has_focus(id));
+        if let Some((i, _)) = self.naming.filter(|n| left(n.1)) {
+            self.naming = None;
+            self.finish_name(i);
+        }
+    }
+
+    pub fn finish_name(&mut self, i: usize) {
+        if i >= self.doc.speakers.len() {
+            return;
+        }
+        let old = self.history.current().speakers.get(i).map(|s| s.name.clone());
+        if let (true, Some(old)) = (self.doc.speakers[i].name.trim().is_empty(), &old) {
+            self.doc.speakers[i].name = old.clone();
+        }
+        let new = old.as_ref() != Some(&self.doc.speakers[i].name);
+        if new && !self.renamed(i) {
+            // A friend from an earlier video gets their colour back, unless
+            // somebody here has it.
+            let c = self.settings.colour_of(&self.doc.speakers[i].name);
+            if let Some(c) = c.filter(|c| self.doc.speakers.iter().all(|s| s.color != *c)) {
+                self.doc.speakers[i].color = c;
+            }
         }
     }
 
@@ -1254,6 +1527,7 @@ impl App {
         }
         self.doc.speakers.remove(k);
         self.tap_who = None;
+        self.naming = self.naming.filter(|n| n.0 != k).map(|(i, id)| (i - (i > k) as usize, id));
         for c in &mut self.doc.captions {
             c.speaker -= (c.speaker > k) as usize;
         }
@@ -1262,6 +1536,13 @@ impl App {
     // ---- history and saving --------------------------------------------------
 
     fn finish_edit(&mut self) {
+        if self.tap.is_none() && self.doc != *self.history.current() {
+            // Up and Down go through the captions as they are spoken.
+            let order = |d: &Doc| d.captions.iter().map(|c| c.id).collect::<Vec<_>>();
+            let before = order(&self.doc);
+            self.doc.sort_by_time();
+            self.reveal |= order(&self.doc) != before;
+        }
         let look = self.history.current().style.clone();
         let people = self.history.current().speakers.clone();
         if !self.history.commit(&self.doc) {
@@ -1274,11 +1555,16 @@ impl App {
                 self.settings.remember_friend(&s.name, s.color);
             }
         }
-        if let (true, Some(i)) = (self.doc.style != look, &self.info) {
-            *self.settings.style(i.width, i.height) = Some(self.doc.style.clone());
-        }
+        self.remember_look(&look);
         self.keep_settings();
         self.save(true);
+    }
+
+    /// The next video of this shape starts with the same look, if it changed.
+    fn remember_look(&mut self, before: &Style) {
+        if let (true, Some(i)) = (self.doc.style != *before, &self.info) {
+            *self.settings.style(i.width, i.height) = Some(self.doc.style.clone());
+        }
     }
 
     /// Remembers everyone in this video for the next one.
@@ -1289,7 +1575,8 @@ impl App {
         self.keep_settings();
     }
 
-    /// Whether another CUE window saved something else for this video.
+    /// Whether another CUE window saved something else for this video. Fails
+    /// if that cannot be known, because the file cannot be read.
     fn changed_elsewhere(&mut self, beside: &Path) -> Result<bool, String> {
         let path = self.disk.as_ref().map_or(beside, |d| &d.0).to_path_buf();
         let now = model::stamp(&path);
@@ -1297,7 +1584,16 @@ impl App {
             return Ok(false);
         }
         // The date alone may change, for example when a folder is synchronised.
-        let same = model::load(&path)? == self.saved;
+        std::fs::File::open(&path).map_err(|e| e.to_string())?;
+        let Ok(there) = model::load(&path) else {
+            // Damaged, or from a newer CUE. This window has all the captions, so
+            // it goes on, but nothing is thrown away.
+            let copy = model::keep_copy(&path).map_err(|e| e.to_string())?;
+            let copy = copy.file_name().unwrap_or_default().to_string_lossy();
+            self.say(format!("Something else changed the saved captions. A copy was kept: {copy}"));
+            return Ok(false);
+        };
+        let same = there == self.saved;
         self.disk = now.filter(|_| same).map(|s| (path, s)).or(self.disk.take());
         Ok(!same)
     }
@@ -1306,8 +1602,41 @@ impl App {
     pub fn save_now(&mut self) {
         self.finish_edit();
         self.save(true);
+        self.secure();
         if self.unsaved.is_none() {
             self.say("Saved. CUE also saves by itself.");
+        }
+    }
+
+    /// Waits until what was saved is really on the drive.
+    fn secure(&self) {
+        if let Some((path, _)) = &self.disk {
+            model::flush(path);
+        }
+    }
+
+    /// Writes the project beside the video, or else in CUE's own folder.
+    /// Returns where, or None if a file is in the way that cannot be read.
+    fn write(&mut self, beside: &Path, spare: &Path) -> Result<Option<PathBuf>, String> {
+        let elsewhere = |doc: &Doc, e: String| {
+            std::fs::create_dir_all(spare.parent().unwrap()).map_err(|_| e.clone())?;
+            model::save(doc, spare).map_err(|_| e)
+        };
+        match self.changed_elsewhere(beside) {
+            Ok(false) => {}
+            Ok(true) => {
+                self.ask = Some(Ask::Changed);
+                return Err("Another CUE window changed these captions too.".into());
+            }
+            Err(e) => return elsewhere(&self.doc, e).map(|()| None),
+        }
+        match model::save(&self.doc, beside) {
+            Ok(()) => {
+                // An older one must not come back one day.
+                let _ = std::fs::remove_file(spare);
+                Ok(Some(beside.into()))
+            }
+            Err(e) => elsewhere(&self.doc, e).map(|()| Some(spare.into())),
         }
     }
 
@@ -1326,19 +1655,17 @@ impl App {
         if self.doc.captions.is_empty() && !beside.is_file() && !spare.is_file() {
             return;
         }
-        let result = self.changed_elsewhere(&beside).and_then(|changed| {
-            if changed {
-                self.ask = Some(Ask::Changed);
-                return Err("Another CUE window changed these captions too.".into());
-            }
-            model::save(&self.doc, &beside).map(|()| beside).or_else(|e| {
-                std::fs::create_dir_all(spare.parent().unwrap()).map_err(|_| e.clone())?;
-                model::save(&self.doc, &spare).map(|()| spare).map_err(|_| e)
-            })
-        });
-        match result {
+        match self.write(&beside, &spare) {
             Ok(path) => {
-                self.disk = model::stamp(&path).map(|s| (path, s));
+                if let Some(path) = path {
+                    // Elsewhere than on Windows this disturbs nobody.
+                    #[cfg(unix)]
+                    std::thread::spawn({
+                        let path = path.clone();
+                        move || model::flush(&path)
+                    });
+                    self.disk = model::stamp(&path).map(|s| (path, s));
+                }
                 self.saved = self.doc.clone();
                 self.unsaved = None;
             }
@@ -1351,11 +1678,14 @@ impl App {
 
     pub fn undo(&mut self, redo: bool) {
         self.finish_edit();
-        let old = self.doc.captions.clone();
+        let (old, look) = (self.doc.captions.clone(), self.doc.style.clone());
         let changed = if redo { self.history.redo(&mut self.doc) } else { self.history.undo(&mut self.doc) };
         if changed {
             self.tap = None;
             self.looping = None;
+            self.remember_look(&look);
+            self.keep_settings();
+            self.tap_who = self.tap_who.filter(|w| *w < self.doc.speakers.len());
             // Go to what changed, or to the neighbour of what is gone.
             let new = &self.doc.captions;
             let known: HashMap<u64, &Caption> = old.iter().map(|c| (c.id, c)).collect();
@@ -1364,11 +1694,13 @@ impl App {
                 new.get(i).or(new.last())
             });
             if let Some(id) = hit.map(|c| c.id) {
-                self.selected = Some(id);
-                self.group.clear();
+                self.select_only(Some(id));
                 self.reveal = true;
             }
             self.group.retain(|id| self.doc.captions.iter().any(|c| c.id == *id));
+            if self.selected.is_some_and(|id| self.caption(id).is_none()) {
+                self.select_only(None);
+            }
             self.save(true);
         }
     }
@@ -1376,6 +1708,7 @@ impl App {
     // ---- every frame -----------------------------------------------------------
 
     fn background(&mut self) {
+        self.go_on_opening();
         while let Ok(p) = self.picks.1.try_recv() {
             match p {
                 Picked::Video(p) => self.open_path(&p),
@@ -1446,17 +1779,20 @@ impl App {
             Some(Status::Timed(doc, o)) => {
                 self.listener = None;
                 self.doc.captions = doc.captions;
-                self.say(if o.unsure == 0 {
-                    format!("{} captions timed.", o.timed)
-                } else {
-                    format!("{} captions timed. {} were unclear and still need a time.", o.timed, o.unsure)
-                });
+                let mut text = format!("{} timed.", tools::count(o.timed, "caption"));
+                if o.unsure > 0 {
+                    text += &format!(" Unclear and still without a time: {}.", o.unsure);
+                }
+                if o.kept > 0 {
+                    text += &format!(" Unclear, so the old time was kept: {}.", o.kept);
+                }
+                self.say(text);
                 self.dialog = (o.unsure > 0).then_some(Dialog::Timing);
             }
             Some(Status::Failed(e)) => {
                 self.listener = None;
                 self.after_writing_stopped();
-                self.error = Some(e);
+                self.fail(e);
             }
             Some(Status::Cancelled) => {
                 self.listener = None;
@@ -1471,6 +1807,18 @@ impl App {
     }
 
     fn keys(&mut self) {
+        self.ctx.input(|i| {
+            for e in &i.events {
+                match e {
+                    egui::Event::Key { key: Key::Tab, pressed: true, .. } => self.tabbed = true,
+                    egui::Event::PointerButton { pressed: true, .. } => self.tabbed = false,
+                    _ => {}
+                }
+            }
+            self.nudged &= i.modifiers.alt;
+        });
+        // The control that was reached with Tab has these keys to itself.
+        let taken = self.tabbed && self.tap.is_none() && self.ctx.memory(|m| m.focused().is_some());
         let free = self.error.is_none() && self.ask.is_none() && self.tap.is_none() && self.listener.is_none() && !self.exporting();
         if free && self.ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F1)) {
             match self.dialog {
@@ -1488,8 +1836,9 @@ impl App {
             ctx.input_mut(|i| {
                 let mut hit = false;
                 i.events.retain(|e| match e {
-                    egui::Event::Key { key, pressed: true, repeat, modifiers: o, .. }
-                        if *key == k && (o.command, o.shift, o.alt) == (m.command, m.shift, m.alt) =>
+                    // The digits by their place, as some keyboards have other signs there.
+                    egui::Event::Key { key, physical_key, pressed: true, repeat, modifiers: o }
+                        if (*key == k || DIGITS.contains(&k) && *physical_key == Some(k)) && (o.command, o.shift, o.alt) == (m.command, m.shift, m.alt) =>
                     {
                         hit |= again || !repeat;
                         false
@@ -1518,6 +1867,10 @@ impl App {
             if export {
                 self.open_export();
             }
+            let (next, before) = (take(Modifiers::NONE, Key::F3, true), take(Modifiers::SHIFT, Key::F3, true));
+            if next || before {
+                self.find_next(before);
+            }
         }
         // Open menus use the keys themselves.
         if self.ctx.text_edit_focused() || egui::Popup::is_any_open(&self.ctx) {
@@ -1527,7 +1880,7 @@ impl App {
         let mut space = Vec::new();
         self.ctx.input_mut(|i| {
             i.events.retain(|e| match e {
-                egui::Event::Key { key: Key::Space, pressed, repeat, .. } => {
+                egui::Event::Key { key: Key::Space, pressed, repeat, .. } if !taken => {
                     if !repeat {
                         space.push(*pressed);
                     }
@@ -1540,7 +1893,7 @@ impl App {
             return;
         }
         let hit = |k| take(Modifiers::NONE, k, false);
-        let held = |k| take(Modifiers::NONE, k, true);
+        let arrow = |m, k| !taken && take(m, k, true);
         if self.tap.is_some() {
             let (esc, back, p, skip) = (hit(Key::Escape), hit(Key::Backspace), hit(Key::P), hit(Key::ArrowDown));
             for down in space {
@@ -1564,11 +1917,20 @@ impl App {
         let (add, home, end) = (hit(Key::N), hit(Key::Home), hit(Key::End));
         let (split, merge, again) = (hit(Key::S), hit(Key::M), hit(Key::L));
         let esc = hit(Key::Escape);
-        let enter = self.selected.filter(|_| hit(Key::Enter));
-        let shift = |k| take(Modifiers::SHIFT, k, true);
+        let enter = !taken && hit(Key::Enter);
+        let shift = |k| arrow(Modifiers::SHIFT, k);
         let (back, ahead, more_up, more_down) = (shift(Key::ArrowLeft), shift(Key::ArrowRight), shift(Key::ArrowUp), shift(Key::ArrowDown));
-        let (left, right) = (held(Key::ArrowLeft), held(Key::ArrowRight));
-        let (up, down) = (held(Key::ArrowUp), held(Key::ArrowDown));
+        let plain = |k| arrow(Modifiers::NONE, k);
+        let (left, right, up, down) = (plain(Key::ArrowLeft), plain(Key::ArrowRight), plain(Key::ArrowUp), plain(Key::ArrowDown));
+        let (fix_up, fix_down) = (take(Modifiers::COMMAND, Key::ArrowUp, true), take(Modifiers::COMMAND, Key::ArrowDown, true));
+        for (m, n) in [(Modifiers::ALT, 1.0), (Modifiers::ALT | Modifiers::SHIFT, 10.0)] {
+            for (k, by) in [(Key::ArrowLeft, -n), (Key::ArrowRight, n)] {
+                if take(m, k, true) {
+                    self.nudge(by);
+                }
+            }
+        }
+        let (to_start, to_end) = (take(Modifiers::SHIFT, Key::I, false), take(Modifiers::SHIFT, Key::O, false));
         let cmd = |k| take(Modifiers::COMMAND, k, true);
         let cmd_shift = |k| take(Modifiers::COMMAND | Modifiers::SHIFT, k, true);
         let redo = cmd_shift(Key::Z) | cmd(Key::Y);
@@ -1577,19 +1939,26 @@ impl App {
         // The plus key needs Shift on some keyboards.
         let zoom_in = cmd(Key::Plus) | cmd(Key::Equals) | cmd_shift(Key::Plus) | cmd_shift(Key::Equals);
         let (zoom_out, fit) = (cmd(Key::Minus), cmd(Key::Num0));
-        const DIGITS: [Key; 9] =
-            [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
-        if let Some(k) = DIGITS.into_iter().position(|k| hit(k) | take(Modifiers::SHIFT, k, false)) {
+        if let Some(k) = DIGITS.into_iter().skip(1).position(|k| hit(k) | take(Modifiers::SHIFT, k, false)) {
             self.assign(k);
         }
         if space.contains(&true) {
             self.toggle_play();
         }
-        if let Some(id) = enter {
+        if let Some(id) = enter.then(|| self.needed()).flatten() {
             self.edit(id);
         }
-        if del {
+        if del && self.needed().is_some() {
             self.delete_selected();
+        }
+        if fix_up || fix_down {
+            self.fix_next(fix_up);
+        }
+        if let Some(id) = (to_start || to_end).then(|| self.needed()).flatten() {
+            match self.caption(id).and_then(|c| c.span()) {
+                Some((a, b)) => self.seek(if to_start { a } else { b }),
+                None => self.say("This caption has no time yet."),
+            }
         }
         if i || o {
             self.set_edge(i);
@@ -1621,6 +1990,9 @@ impl App {
         }
         if more_up || more_down {
             self.extend(more_down);
+        }
+        if esc && ui::timeline::cancel(self) {
+            return;
         }
         if esc {
             if self.looping.is_some() {
@@ -1711,6 +2083,7 @@ impl App {
         }
         self.finish_edit();
         self.save(true);
+        self.secure();
         if self.locked() {
             self.ask = Some(Ask::Busy);
         } else if self.unsaved.is_some() {
@@ -1732,7 +2105,9 @@ impl App {
         self.offer_update();
         self.keys();
         ui::draw(self, root);
-        let busy = self.ctx.input(|i| i.pointer.any_down()) || self.ctx.text_edit_focused() || self.tap.as_ref().is_some_and(|t| t.pressed.is_some());
+        self.finish_naming();
+        // Keys held for tapping or moving captions are one step to undo.
+        let busy = self.tap.is_some() || self.nudged || self.ctx.input(|i| i.pointer.any_down()) || self.ctx.text_edit_focused();
         if !busy {
             self.finish_edit();
         }
@@ -1743,6 +2118,7 @@ impl App {
         self.player = None;
         self.finish_edit();
         self.save(true);
+        self.secure();
         if let (Some(Ask::Changed), Some(info)) = (&self.ask, &self.info) {
             // Closed without an answer: keep both.
             let _ = model::save(&self.doc, &model::backup_path(&model::project_path(&info.path)));
@@ -1770,6 +2146,61 @@ impl App {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
+}
+
+/// The digits, with 0 first.
+const DIGITS: [Key; 10] =
+    [Key::Num0, Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+
+/// The files that are still there. If a drive takes long to answer, all of
+/// them: a click tells soon enough.
+fn existing(files: Vec<PathBuf>) -> Vec<PathBuf> {
+    if files.is_empty() {
+        return files;
+    }
+    let (tx, rx) = channel();
+    let all = files.clone();
+    std::thread::spawn(move || tx.send(files.into_iter().filter(|p| p.is_file()).collect()));
+    rx.recv_timeout(PATIENCE).unwrap_or(all)
+}
+
+fn unfinished(c: &Caption) -> bool {
+    c.span().is_none() || c.check || c.text.trim().is_empty()
+}
+
+/// Letters and signs that are written without spaces.
+fn tight(c: char) -> bool {
+    timing::spaceless(c) || matches!(c as u32, 0x3000..=0x303F | 0xFF00..=0xFFEF)
+}
+
+/// Whether a line may be cut between these two letters.
+fn apart(a: char, b: char) -> bool {
+    let sign = |c: char| c.is_ascii_punctuation() || matches!(c, '\u{200d}' | '\u{fe0f}');
+    let opens = "「『（【〈《เแโใไ".contains(a);
+    let clings = "ー、。！？，：；…」』）】〉》ฯๆ々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ".contains(b);
+    (tight(a) || tight(b)) && !sign(a) && !sign(b) && !opens && !clings && !timing::attached(b) && !crate::font::mark(b)
+}
+
+/// Where to cut a text so that about this part of it, from 0 to 1, comes
+/// first: at a space, or between two letters that are written without one.
+fn cut(text: &str, part: f64) -> Option<usize> {
+    let letters: Vec<(usize, char)> = text.char_indices().collect();
+    let first = letters.iter().position(|l| !l.1.is_whitespace())?;
+    let last = letters.iter().rposition(|l| !l.1.is_whitespace())?;
+    let whole = (last + 1 - first) as f64;
+    let mut best: Option<(f64, usize)> = None;
+    for i in first + 1..=last {
+        let (a, b) = (letters[i - 1].1, letters[i].1);
+        let space = b.is_whitespace() && !a.is_whitespace();
+        if space || !a.is_whitespace() && !b.is_whitespace() && apart(a, b) {
+            // A space is the better place unless it is far off.
+            let off = ((i - first) as f64 / whole - part).abs() + if space { 0.0 } else { 0.1 };
+            if best.is_none_or(|b| off < b.0) {
+                best = Some((off, letters[i].0));
+            }
+        }
+    }
+    best.map(|b| b.1)
 }
 
 /// Replaces words whether or not their capitals match, and counts them.
@@ -1810,13 +2241,17 @@ fn decode(b: &[u8]) -> String {
     }
 }
 
-fn with_extension(p: PathBuf, ext: &str) -> PathBuf {
+/// The name that was chosen for a new file. If the ending was left out, the
+/// file window did not ask about replacing the one that has it.
+fn chosen_path(p: PathBuf, ext: &str) -> PathBuf {
     if p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
         return p;
     }
     let mut s = p.into_os_string();
     s.push(format!(".{ext}"));
-    s.into()
+    let p = PathBuf::from(s);
+    let free = p.exists().then(|| export::others(&p).next()).flatten();
+    free.unwrap_or(p)
 }
 
 impl eframe::App for App {
@@ -1838,6 +2273,33 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texts_are_cut_where_they_may_be() {
+        let halves = |s: &str, part: f64| cut(s, part).map(|n| (s[..n].trim().to_string(), s[n..].trim().to_string()));
+        let two = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+        assert_eq!(halves("one two\nthree four", 0.8), two("one two\nthree", "four"), "line breaks stay");
+        assert_eq!(halves("one two\nthree four", 0.4), two("one two", "three four"));
+        assert_eq!(halves("你好世界再见朋友", 0.5), two("你好世界", "再见朋友"));
+        // Not before a small letter, a long vowel or a full stop.
+        assert_eq!(halves("ちょコー。", 0.3), two("ちょ", "コー。"));
+        assert_eq!(halves("ちょコー。", 0.9), two("ちょ", "コー。"));
+        // Thai: a vowel sign stays with its letter, on either side.
+        assert_eq!(halves("เกิด", 0.2), two("เกิ", "ด"));
+        for one in ["hello", "  hello  ", "", " ", "好", "好!", "café"] {
+            assert_eq!(cut(one, 0.5), None, "{one}");
+        }
+    }
+
+    #[test]
+    fn a_file_is_never_replaced_unasked() {
+        let dir = tools::TempDir::new().unwrap();
+        let p = |n: &str| dir.path().join(n);
+        assert_eq!(chosen_path(p("a"), "mp4"), p("a.mp4"));
+        std::fs::write(p("a.mp4"), "x").unwrap();
+        assert_eq!(chosen_path(p("a"), "mp4"), p("a (2).mp4"));
+        assert_eq!(chosen_path(p("a.MP4"), "mp4"), p("a.MP4"), "the file window asked about this one");
+    }
 
     #[test]
     fn text_files_of_every_kind() {

@@ -2,20 +2,29 @@
 use super::*;
 use crate::app::{App, Scope, Tab};
 use crate::model::Style;
-use crate::transcript;
+use crate::{tools, transcript};
 use eframe::egui::{Align2, StrokeKind, Widget};
 
 pub fn captions(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.add_space(4.0);
         ui.label(bold("Captions", 15.0));
-        let n = app.doc.captions.len();
-        if n > 0 {
+        let (n, fix) = (app.doc.captions.len(), app.to_fix());
+        let wide = ui.available_width() > 150.0;
+        if n > 0 && (wide || fix == 0) {
             ui.label(RichText::new(n.to_string()).color(muted()));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if icon_button(ui, Icon::Plus, "Add a caption at the playhead").clicked() {
+            if icon_button(ui, Icon::Plus, "Add a caption at the playhead (N)").clicked() {
                 app.add_caption();
+            }
+            if fix > 0 {
+                ui.spacing_mut().button_padding.x = 10.0;
+                let long = format!("{fix} to fix");
+                let b = named(ui.add(soft(if wide { &long } else { long.split(' ').next().unwrap() })), &long);
+                if b.on_hover_text("Go to the next caption that has no time, has no words or says \"check\" (Ctrl+Down)").clicked() {
+                    app.fix_next(false);
+                }
             }
         });
     });
@@ -43,7 +52,7 @@ pub fn captions(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     ui.spacing_mut().item_spacing.y = 0.0;
-    let (mut click, mut edit) = (None, None);
+    let (mut click, mut edit, mut more) = (None, None, None);
     let chosen = app.chosen();
     app.rows.clear();
     let mut rows = Vec::new();
@@ -81,6 +90,9 @@ pub fn captions(app: &mut App, ui: &mut egui::Ui) {
             if resp.double_clicked() {
                 edit = Some(c.id);
             }
+            if resp.secondary_clicked() {
+                more = Some(c.id);
+            }
         }
     });
     ui.data_mut(|d| d.insert_temp(place, seen.state.clamped_offset().y));
@@ -93,6 +105,85 @@ pub fn captions(app: &mut App, ui: &mut egui::Ui) {
     if let Some(id) = edit {
         app.edit(id);
     }
+    if let Some(id) = more {
+        open_menu(app, ui, id);
+    }
+}
+
+fn menu_id() -> egui::Id {
+    egui::Id::unique("caption-menu")
+}
+
+/// Opens the menu of a caption that was right-clicked.
+pub fn open_menu(app: &mut App, ui: &egui::Ui, id: u64) {
+    if !app.chosen().contains(&id) {
+        app.select_only(Some(id));
+        app.reveal = true;
+    }
+    let at = ui.input(|i| i.pointer.interact_pos()).unwrap_or_default();
+    app.menu = Some((id, at));
+    egui::Popup::open_id(ui.ctx(), menu_id());
+}
+
+/// What can be done with a caption, and the keys that do the same.
+pub fn caption_menu(app: &mut App, root: &egui::Ui) {
+    let ctx = root.ctx().clone();
+    let Some((id, at)) = app.menu.filter(|m| egui::Popup::is_id_open(&ctx, menu_id()) && app.caption(m.0).is_some()) else {
+        app.menu = None;
+        return;
+    };
+    let many = app.chosen().len();
+    let popup = egui::Popup::new(menu_id(), ctx, at, root.layer_id()).kind(egui::PopupKind::Menu).open_memory(None);
+    popup.layout(egui::Layout::top_down_justified(egui::Align::Min)).gap(2.0).show(|ui| {
+        ui.set_width(230.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.add_space(2.0);
+        ui.label(RichText::new(if many > 1 { format!("Give {many} captions to") } else { "Give to".into() }).color(muted()).size(12.5));
+        let now = app.caption(id).map(|c| c.speaker).filter(|_| many < 2);
+        let mut to = None;
+        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+            for (k, s) in app.doc.speakers.iter().enumerate() {
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, now == Some(k), format!("Give to {}", s.name)));
+                if resp.hovered() || resp.has_focus() || now == Some(k) {
+                    ui.painter().rect_filled(r, 10.0, if now == Some(k) { picked() } else { raised() });
+                }
+                focus_ring(ui, &resp, r.shrink(2.0), 9.0);
+                ui.painter().circle(r.left_center() + vec2(20.0, 0.0), 6.0, rgb(s.color), edge());
+                short_line(ui.painter(), r.left_center() + vec2(42.0, 0.0), &s.name, FontId::proportional(13.5), super::text(), r.width() - 70.0);
+                if k < 9 {
+                    ui.painter().text(r.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, k + 1, FontId::proportional(12.0), muted());
+                }
+                if resp.clicked() {
+                    to = Some(k);
+                }
+            }
+        });
+        if let Some(k) = to {
+            app.give(k);
+        }
+        ui.add_space(4.0);
+        if many < 2 {
+            let timed = app.caption(id).is_some_and(|c| c.span().is_some());
+            if menu_item(ui, Icon::Play, "Play", "", timed) {
+                app.play_once(id);
+            }
+            if menu_item(ui, Icon::Edit, "Edit", "Enter", true) {
+                app.edit(id);
+            }
+            let here = app.split_point().is_some_and(|s| app.doc.captions[s.0].id == id);
+            if menu_item(ui, Icon::Split, "Split at the playhead", "S", here) {
+                app.split();
+            }
+            if menu_item(ui, Icon::Merge, "Join with the next", "M", app.merge_pair().is_some()) {
+                app.merge();
+            }
+        }
+        let label = if many > 1 { format!("Delete {many} captions") } else { "Delete".into() };
+        if menu_item(ui, Icon::Bin, &label, "Del", true) {
+            app.delete_selected();
+        }
+    });
 }
 
 fn find(app: &mut App, ui: &mut egui::Ui) {
@@ -107,27 +198,36 @@ fn find(app: &mut App, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let width = ui.available_width() - 40.0;
             let what = named(ui.add(edit(&mut f.what, "Find").desired_width(width)), "Find");
+            if what.changed() {
+                f.changed = None;
+            }
             if std::mem::take(&mut f.focus) {
                 what.request_focus();
             }
             if what.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                next = true;
+                (next, f.changed) = (true, None);
                 what.request_focus();
             }
             close = icon_button(ui, Icon::Close, "Close (Esc)").clicked();
         });
         ui.horizontal(|ui| {
             let width = ui.available_width() - 72.0;
-            named(ui.add(edit(&mut f.with, "Replace with").desired_width(width)), "Replace with");
+            if named(ui.add(edit(&mut f.with, "Replace with").desired_width(width)), "Replace with").changed() {
+                f.changed = None;
+            }
             all = ui.add_enabled(found > 0, plain("All")).on_hover_text("Replace all").clicked();
         });
         if !f.what.is_empty() {
-            note(ui, if found == 0 { "Not found".to_string() } else { format!("{found} found. Enter goes to the next.") });
+            note(ui, match (f.changed, found) {
+                (Some(n), _) => format!("{} made", tools::count(n, "change")),
+                (None, 0) => "Not found".into(),
+                _ => format!("{found} found. Enter or F3 goes to the next."),
+            });
         }
     });
     ui.add_space(4.0);
     if next {
-        app.find_next();
+        app.find_next(false);
     }
     if all {
         app.replace_all();
@@ -139,7 +239,7 @@ fn find(app: &mut App, ui: &mut egui::Ui) {
 
 /// Name and colour for every person. `wide` has room for the quick colours.
 pub fn speakers(app: &mut App, ui: &mut egui::Ui, wide: bool) {
-    let (mut remove, mut named_now) = (None, None);
+    let (mut remove, mut typing) = (None, None);
     let spare = |app: &App, i: usize| app.doc.speakers.len() > 1 && !app.doc.captions.iter().any(|c| c.speaker == i);
     // Every row leaves room for the bin if any row has one.
     let bins = (0..app.doc.speakers.len()).any(|i| spare(app, i));
@@ -154,8 +254,8 @@ pub fn speakers(app: &mut App, ui: &mut egui::Ui, wide: bool) {
                 let extra = if wide { 230.0 } else { 0.0 } + if bins { 40.0 } else { 0.0 };
                 let width = (ui.available_width() - extra).max(80.0);
                 let name = named(ui.add(egui::TextEdit::singleline(&mut s.name).desired_width(width).margin(vec2(10.0, 6.0))), "Name");
-                if name.lost_focus() {
-                    named_now = Some(i);
+                if name.has_focus() {
+                    typing = Some((i, name.id));
                 }
                 if wide {
                     swatches(ui, &mut s.color);
@@ -166,21 +266,13 @@ pub fn speakers(app: &mut App, ui: &mut egui::Ui, wide: bool) {
             });
         });
     }
-    if let Some(i) = named_now {
-        let old = app.history.current().speakers.get(i).map(|s| s.name.clone());
-        if let (true, Some(old)) = (app.doc.speakers[i].name.trim().is_empty(), &old) {
-            app.doc.speakers[i].name = old.clone();
-        }
-        let new = old.as_ref() != Some(&app.doc.speakers[i].name);
-        if new && !app.renamed(i) {
-            // A friend from an earlier video gets their colour back, unless
-            // somebody here has it.
-            let c = app.settings.colour_of(&app.doc.speakers[i].name);
-            if let Some(c) = c.filter(|c| app.doc.speakers.iter().all(|s| s.color != *c)) {
-                app.doc.speakers[i].color = c;
-            }
+    if typing.is_some() && typing != app.naming {
+        // From one box straight to another.
+        if let Some((i, _)) = std::mem::replace(&mut app.naming, typing) {
+            app.finish_name(i);
         }
     }
+    app.finish_naming();
     if let Some(k) = remove {
         app.remove_speaker(k);
     }
@@ -251,16 +343,17 @@ pub fn inspector(app: &mut App, ui: &mut egui::Ui) {
 fn several(app: &mut App, ui: &mut egui::Ui) {
     let ids = app.chosen();
     card(ui, |ui| {
-        small_heading(ui, &format!("{} captions", ids.len()));
+        small_heading(ui, &tools::count(ids.len(), "caption"));
         ui.horizontal(|ui| {
             let mut to = None;
-            egui::ComboBox::from_id_salt("who").selected_text("Give to").width(ui.available_width() - 40.0).show_ui(ui, |ui| {
+            let list = egui::ComboBox::from_id_salt("who").selected_text("Give to").width(ui.available_width() - 40.0).show_ui(ui, |ui| {
                 for (k, s) in app.doc.speakers.iter().enumerate() {
                     if ui.selectable_label(false, RichText::new(&s.name).color(name_colour(s.color))).clicked() {
                         to = Some(k);
                     }
                 }
             });
+            named(list.response, "Give these captions to");
             if let Some(k) = to {
                 app.assign(k);
             }
@@ -268,12 +361,13 @@ fn several(app: &mut App, ui: &mut egui::Ui) {
                 app.delete_selected();
             }
         });
-        note(ui, "Drag one of them on the timeline to move them all.");
+        note(ui, "Drag one of them on the timeline or on the video to move them all.");
     });
 }
 
 fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
     let id = app.doc.captions[i].id;
+    let mut next = false;
     ui.push_id(id, |ui| {
         card(ui, |ui| {
             // Enter is done, Shift+Enter starts a new line.
@@ -292,6 +386,7 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
             }
             if text.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift) {
                 text.surrender_focus();
+                next = ui.input(|i| i.modifiers.command);
             }
             let missing = {
                 let face = app.font.face();
@@ -303,10 +398,13 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
             if missing {
                 note(ui, "This font is missing some of these characters. The export will borrow them from another font, so they will look different from the preview.");
             }
+            if app.doc.captions[i].text.chars().any(crate::font::joins) {
+                note(ui, "CUE shows the letters of this language one by one. The exported video joins and orders them properly.");
+            }
             ui.horizontal(|ui| {
                 let doc = &mut app.doc;
                 let width = ui.available_width() - 40.0;
-                egui::ComboBox::from_id_salt("who")
+                let list = egui::ComboBox::from_id_salt("who")
                     .selected_text(doc.speakers[doc.captions[i].speaker].name.clone())
                     .width(width)
                     .show_ui(ui, |ui| {
@@ -315,6 +413,7 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
                             ui.selectable_value(&mut doc.captions[i].speaker, k, name);
                         }
                     });
+                named(list.response, "Who says it");
                 if icon_button(ui, Icon::Bin, "Delete (Del)").clicked() {
                     app.delete_selected();
                 }
@@ -326,21 +425,47 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
             let c = &mut app.doc.captions[i];
             if let (Some(a), Some(b)) = (&mut c.start, &mut c.end) {
                 ui.columns(2, |col| {
-                    let time = |ui: &mut egui::Ui, name: &str, v: &mut f64, lo: f64, hi: f64| {
+                    // Returns whether it was dragged rather than typed.
+                    let time = |ui: &mut egui::Ui, name: &str, v: &mut f64| {
                         ui.spacing_mut().interact_size.x = ui.available_width();
                         // A time outside the range stays until it is changed by hand.
                         let edit = egui::DragValue::new(v)
                             .speed(0.01)
-                            .range(lo..=hi.max(lo))
+                            .range(0.0..=max)
                             .clamp_existing_to_range(false)
+                            .update_while_editing(false)
                             .custom_formatter(|v, _| clock(v))
-                            .custom_parser(|s| transcript::parse_time(s).or_else(|| s.parse().ok()));
-                        named(edit.ui(ui), name).on_hover_text(name);
+                            .custom_parser(|s| transcript::parse_time(s).or_else(|| s.parse().ok()).filter(|v| v.is_finite()));
+                        named(edit.ui(ui), name).on_hover_text(name).dragged()
                     };
+                    const MIN: f64 = 0.05;
                     let (from, to) = (*a, *b);
-                    time(&mut col[0], "Start time", a, 0.0, to - 0.05);
-                    time(&mut col[1], "End time", b, from + 0.05, max);
+                    let pulled = time(&mut col[0], "Start time", a);
+                    if *a != from && *a > to - MIN {
+                        if pulled {
+                            *a = (to - MIN).max(0.0);
+                        } else {
+                            // A time typed after the end moves the whole caption.
+                            *a = a.min((max - (to - from)).max(0.0));
+                            *b = *a + (to - from);
+                        }
+                    }
+                    let end = *b;
+                    let pulled = time(&mut col[1], "End time", b);
+                    if *b != end && *b < *a + MIN {
+                        if !pulled {
+                            *a = (*b - (to - from)).max(0.0);
+                        }
+                        *b = b.max(*a + MIN);
+                    }
+                    c.check &= (*a, *b) == (from, to);
                 });
+                if c.check {
+                    ui.label(RichText::new("CUE was not sure about this time.").color(warn()).size(12.5));
+                    if ui.add(soft("Looks right")).clicked() {
+                        c.check = false;
+                    }
+                }
             } else {
                 ui.label(RichText::new("No time yet").color(warn()));
             }
@@ -360,7 +485,7 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
                     app.toggle_loop();
                 }
                 let split = ui.add_enabled_ui(app.split_point().is_some(), |ui| icon_button(ui, Icon::Split, "Split at the playhead (S)")).inner;
-                if split.on_disabled_hover_text("Put the playhead inside this caption to split it").clicked() {
+                if split.on_disabled_hover_text(app.why_no_split()).clicked() {
                     app.split();
                 }
                 let join = ui.add_enabled_ui(app.merge_pair().is_some(), |ui| icon_button(ui, Icon::Merge, "Join with this person's next caption (M)")).inner;
@@ -370,6 +495,9 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
             });
         });
     });
+    if next {
+        return app.edit_next(id);
+    }
     let Some(i) = app.doc.captions.iter().position(|c| c.id == id) else { return };
     card(ui, |ui| {
         small_heading(ui, "Move and resize");
@@ -518,6 +646,9 @@ pub fn tap(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
         ui.horizontal(|ui| {
+            if ui.available_width() < 420.0 {
+                ui.spacing_mut().button_padding.x = 10.0;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 end = ui.add(primary("Finish")).on_hover_text("Esc").clicked();
                 back = ui.add_enabled(done > 0, plain("Redo last")).on_hover_text("Backspace").clicked();

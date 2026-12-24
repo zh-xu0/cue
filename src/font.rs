@@ -114,6 +114,9 @@ pub struct Font {
     pub descent: f32,
     /// Height of a capital letter, which emoji are sized by.
     pub capital: f32,
+    /// How wide the first 128 characters are. Looking them up every time made
+    /// the size slider slow in long projects.
+    plain: Arc<[f32; 128]>,
 }
 
 /// Where an emoji goes: its square, measured from the caption's centre.
@@ -124,9 +127,37 @@ pub struct Spot {
     pub size: f32,
 }
 
+/// How far a character moves the next one along, in font units. `tall` is the
+/// height of a line.
+fn wide(face: &Face, c: char, tall: f32) -> f32 {
+    match face.glyph_index(c) {
+        Some(g) => face.glyph_hor_advance(g).unwrap_or(0) as f32,
+        // The export borrows such letters from another font. These are their
+        // usual widths, so that a line of them still fits.
+        None if mark(c) => 0.0,
+        None => tall * if c as u32 >= 0x2E80 { 0.72 } else { 0.5 },
+    }
+}
+
+/// Accents, vowel signs and tone marks that sit above or below another letter.
+pub fn mark(c: char) -> bool {
+    matches!(c as u32,
+        0x0300..=0x036F | 0x0591..=0x05BD | 0x05BF..=0x05C2 | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06DC
+        | 0x0900..=0x0902 | 0x093C | 0x0941..=0x0948 | 0x094D | 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E)
+}
+
+/// Letters that change with the ones beside them, or run from right to left.
+/// The export writes them properly, but the preview puts one after another.
+pub fn joins(c: char) -> bool {
+    matches!(c as u32, 0x0590..=0x08FF | 0x0900..=0x0DFF | 0x0E00..=0x0EFF | 0x0F00..=0x109F | 0x1780..=0x17FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+/// Larger than any font. A project from somebody else can name any file as its font.
+const LARGEST: u64 = 200 << 20;
+
 impl Font {
     pub fn from_bytes(data: Vec<u8>, path: Option<PathBuf>) -> Result<Font, String> {
-        let (family, bold, italic, weight, ascent, descent, capital) = {
+        let (family, bold, italic, weight, ascent, descent, capital, plain) = {
             let face = Face::parse(&data, 0).map_err(|e| format!("not a usable font: {e}"))?;
             let names = |id| {
                 face.names()
@@ -150,9 +181,10 @@ impl Font {
             }
             let tall = face.glyph_index('H').and_then(|g| face.glyph_bounding_box(g)).map(|b| b.y_max as f32);
             let capital = tall.filter(|t| (0.2..1.0).contains(&(t / (a + d)))).unwrap_or(0.6 * (a + d));
-            (family, face.is_bold(), face.is_italic(), face.weight().to_number().clamp(100, 900), a, d, capital)
+            let plain = std::array::from_fn(|i| wide(&face, i as u8 as char, a + d));
+            (family, face.is_bold(), face.is_italic(), face.weight().to_number().clamp(100, 900), a, d, capital, Arc::new(plain))
         };
-        Ok(Font { data: Arc::new(data), family, path, bold, italic, weight, ascent, descent, capital })
+        Ok(Font { data: Arc::new(data), family, path, bold, italic, weight, ascent, descent, capital, plain })
     }
 
     pub fn bundled() -> Font {
@@ -164,10 +196,15 @@ impl Font {
             return Font::from_bytes(data.to_vec(), Some(path.to_path_buf()));
         }
         let (file, index) = split_index(path);
-        let data = std::fs::read(file).map_err(|e| match e.kind() {
+        let why = |e: std::io::Error| match e.kind() {
             std::io::ErrorKind::NotFound => "it is not on this computer".to_string(),
             _ => e.to_string(),
-        })?;
+        };
+        let about = std::fs::metadata(&file).map_err(why)?;
+        if !about.is_file() || about.len() > LARGEST {
+            return Err("it is not a font".into());
+        }
+        let data = std::fs::read(file).map_err(why)?;
         Font::from_bytes(plain(data, index)?, Some(path.to_path_buf()))
     }
 
@@ -221,14 +258,7 @@ impl Font {
             .text
             .chars()
             .filter(|&c| !emoji::hidden(c))
-            .map(|c| {
-                match face.glyph_index(c) {
-                    Some(g) => face.glyph_hor_advance(g).unwrap_or(0) as f32,
-                    // The export borrows such letters from another font. These
-                    // are their usual widths, so that a line of them still fits.
-                    None => (self.ascent + self.descent) * if c as u32 >= 0x2E80 { 0.72 } else { 0.5 },
-                }
-            })
+            .map(|c| self.plain.get(c as usize).copied().unwrap_or_else(|| wide(face, c, self.ascent + self.descent)))
             .sum();
         units * self.scale(fs)
     }
@@ -279,4 +309,28 @@ fn impact() -> Option<Font> {
         }
     }
     paths.iter().find_map(|p| Font::open(p).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_ordinary_files_are_opened_as_fonts() {
+        let dir = crate::tools::TempDir::new().unwrap();
+        assert!(Font::open(dir.path()).is_err());
+        assert!(Font::open(Path::new("/dev/zero")).is_err());
+    }
+
+    #[test]
+    fn known_widths_are_the_real_ones() {
+        let f = Font::bundled();
+        let face = f.face();
+        for c in (0..128u8).map(char::from).filter(|c| face.glyph_index(*c).is_some()) {
+            let g = face.glyph_index(c).unwrap();
+            assert_eq!(f.plain[c as usize], face.glyph_hor_advance(g).unwrap_or(0) as f32, "{c:?}");
+        }
+        // A tone mark sits above its letter and takes no room.
+        assert_eq!(f.width(&face, "\u{E01}\u{E49}", 50.0), f.width(&face, "\u{E01}", 50.0));
+    }
 }

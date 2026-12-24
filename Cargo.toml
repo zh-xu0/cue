@@ -2,6 +2,7 @@
 name = "cue"
 version = "1.1.1"
 edition = "2021"
+rust-version = "1.96"
 license = "GPL-3.0-or-later"
 description = "Colour-coded, animated captions for videos"
 repository = "https://github.com/zh-xu0/CUE"
@@ -19,7 +20,8 @@ eframe = { version = "0.38", default-features = false, features = ["accesskit", 
 rfd = "0.18"
 cpal = "0.18"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Without the feature, a time may come back slightly different than it was saved.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 ttf-parser = "0.25"
 ureq = { version = "3", features = ["platform-verifier"] }
 sha2 = "0.10"
@@ -35,7 +37,8 @@ winresource = "0.1"
 
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = "fat"
+codegen-units = 1
 strip = true
 panic = "unwind"
 

@@ -93,6 +93,10 @@ pub fn accent() -> Color32 {
 pub fn accent_text() -> Color32 {
     colours().accent_text
 }
+/// For thin lines that must be seen: the accent, or a darker one on white.
+pub fn mark() -> Color32 {
+    if is_light() { accent_text() } else { accent() }
+}
 pub fn ink() -> Color32 {
     colours().ink
 }
@@ -266,7 +270,7 @@ fn splitter(root: &mut egui::Ui, name: &str, area: Rect, sideways: bool) -> (f32
         root.ctx().set_cursor_icon(if sideways { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical });
     }
     let grip = if sideways { vec2(4.0, 36.0) } else { vec2(48.0, 4.0) };
-    root.painter().rect_filled(Rect::from_center_size(area.center(), grip), 2.0, if hot { accent() } else { hover() });
+    root.painter().rect_filled(Rect::from_center_size(area.center(), grip), 2.0, if hot { mark() } else { hover() });
     let d = r.drag_delta();
     (if sideways { d.x } else { d.y }, r.double_clicked())
 }
@@ -353,6 +357,7 @@ pub fn draw(app: &mut App, root: &mut egui::Ui) {
         sheet(root, "tap", strip, panel(), 12.0, |ui| panels::tap(app, ui));
     }
     sheet(root, "stage", stage, ink(), 10.0, |ui| preview::show(app, ui, !locked));
+    panels::caption_menu(app, root);
     dialogs::show(app, root);
 }
 
@@ -382,15 +387,19 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
     ui.vertical_centered(|ui| {
         // A little above the middle, or higher if the recent videos need the room.
         let room = ui.available_height();
-        ui.add_space((room * 0.28).min(room - 335.0 - 38.0 * app.recent.len() as f32).max(10.0));
+        // In a low window there are fewer of those.
+        let recent = app.recent.len().min(((room - 345.0) / 38.0).max(1.0) as usize);
+        ui.add_space((room * 0.28).min(room - 335.0 - 38.0 * recent as f32).max(10.0));
         big_title(ui);
         ui.label(bold("Captioning Utility Engine", 16.0).color(muted()));
         ui.add_space(28.0);
-        if ui.add(primary("Open a video").min_size(vec2(190.0, 44.0))).clicked() {
+        if ui.add(primary("Open a video").min_size(vec2(190.0, 44.0))).on_hover_text("Ctrl+O").clicked() {
             app.pick_video();
         }
         ui.add_space(4.0);
-        if app.doc.captions.is_empty() {
+        if app.is_opening() {
+            note(ui, app.message());
+        } else if app.doc.captions.is_empty() {
             note(ui, "or drop one here");
         } else {
             ui.label(RichText::new("The transcript is ready. Now open its video.").color(accent_text()));
@@ -398,7 +407,7 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
         if !app.recent.is_empty() {
             ui.add_space(26.0);
             let mut open = None;
-            for p in &app.recent {
+            for p in app.recent.iter().take(recent) {
                 let name = p.file_name().unwrap_or_default().to_string_lossy();
                 let b = egui::Button::new(RichText::new(name).color(text())).frame(false).truncate();
                 let r = ui.scope(|ui| {
@@ -477,6 +486,7 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
             ui.spacing_mut().item_spacing.x = 10.0;
             let ready = free && app.doc.captions.iter().any(|c| c.span().is_some());
             let export = ui.add_enabled(ready, primary("Export").min_size(vec2(92.0, 34.0)));
+            let export = export.on_hover_text("Export the video, the captions or a transcript (Ctrl+E)");
             if export.on_disabled_hover_text("Needs at least one caption with a time").clicked() {
                 app.open_export();
             }
@@ -516,22 +526,22 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
     egui::Popup::menu(&button).gap(6.0).show(|ui| {
         ui.set_width(220.0);
         ui.spacing_mut().item_spacing.y = 2.0;
-        if menu_item(ui, Icon::Folder, "Open video", true) {
+        if menu_item(ui, Icon::Folder, "Open video", "Ctrl+O", true) {
             app.pick_video();
         }
-        if menu_item(ui, Icon::Find, "Find and replace", !app.doc.captions.is_empty()) {
+        if menu_item(ui, Icon::Find, "Find and replace", "Ctrl+F", !app.doc.captions.is_empty()) {
             app.find.get_or_insert_default().focus = true;
         }
         ui.add_space(6.0);
         let (icon, label) = theme_choice(app);
-        if menu_item(ui, icon, label, true) {
+        if menu_item(ui, icon, label, "", true) {
             app.set_light(!app.settings.light);
         }
-        if menu_item(ui, Icon::Update, "Updates", true) {
+        if menu_item(ui, Icon::Update, "Updates", "", true) {
             app.stop();
             app.dialog = Some(Dialog::Update);
         }
-        if menu_item(ui, Icon::Heart, "Credits", true) {
+        if menu_item(ui, Icon::Heart, "Credits", "", true) {
             app.stop();
             app.dialog = Some(Dialog::Credits);
         }

@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use cue::export::{self, run, Card, Format, Kind, State, Video};
 use cue::font::Font;
 use cue::layout::place;
-use cue::media::{probe, VideoInfo};
+use cue::media::{self, probe, VideoInfo};
 use cue::model::{Doc, Style};
 use cue::tools::TempDir;
 use cue::{raster, transcript};
@@ -490,4 +490,206 @@ fn a_failed_export_is_explained() {
     let d = doc("[00:00.00 - 00:00.30] Kai: hi", &info);
     let e = run(&d, &Font::bundled(), &info, Kind::Burned(Default::default()), &tmp.path().join("gone/o.mp4"), &AtomicBool::new(false), |_| {}).unwrap_err();
     assert!(e.starts_with("The video, or the folder to save in") && e.contains("\n\n"), "{e}");
+}
+
+/// Which number a clip from `counted` shows: every picture has its own shade.
+fn number(f: &media::Frame) -> usize {
+    let i = (f.h / 2 * f.w + f.w / 2) * 4;
+    ((f.rgba[i] as f32 - 20.0) / 8.0).round() as usize
+}
+
+/// A clip of 25 pictures, each a little brighter than the one before.
+fn counted(path: &Path, rate: &str, more: &[&str]) -> VideoInfo {
+    let shades = format!("color=black:s=320x180:r={rate},format=gbrp,geq=r='20+8*mod(N,25)':g='20+8*mod(N,25)':b='20+8*mod(N,25)'");
+    let first = ["-f", "lavfi", "-i", &shades, "-frames:v", "25", "-c:v", "libx264", "-qp", "4", "-pix_fmt", "yuv420p"];
+    make(path, &[&first[..], &["-bf", "2", "-colorspace", "bt709", "-vf", "scale=out_color_matrix=bt709"], more].concat())
+}
+
+#[test]
+fn the_paused_picture_is_the_right_one() {
+    let tmp = TempDir::new().unwrap();
+    for (rate, name) in [("30", "a.mp4"), ("30000/1001", "b.mp4"), ("24000/1001", "c.mkv"), ("25", "d.mov")] {
+        let info = counted(&tmp.path().join(name), rate, &[]);
+        for n in 0..25 {
+            // Just as the arrow keys and typed times ask for it.
+            for t in [n as f64 / info.fps, (n as f64 + 0.4) / info.fps] {
+                let f = media::grab(&info, t).unwrap_or_else(|| panic!("{name}: nothing at {n}"));
+                assert_eq!(number(&f), n, "{name} at {t}");
+            }
+        }
+        assert!(media::grab(&info, info.duration + 5.0).is_some(), "{name}: there is always a last picture");
+    }
+}
+
+#[test]
+fn camcorder_files_show_the_right_moment() {
+    let tmp = TempDir::new().unwrap();
+    let from = make(&tmp.path().join("a.mp4"), &["-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=14", "-c:v", "libx264", "-g", "50", "-qp", "8", "-pix_fmt", "yuv420p"]);
+    let ts = tmp.path().join("a.ts");
+    let info = make(&ts, &["-i", from.path.to_str().unwrap(), "-c", "copy"]);
+    assert!(info.blind && !from.blind);
+    for t in [0.0, 3.02, 11.5, 13.9] {
+        let (a, b) = (media::grab(&from, t).unwrap(), media::grab(&info, t).expect("a picture"));
+        let off = a.rgba.iter().zip(&b.rgba).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / a.rgba.len() as f64;
+        assert!(off < 1.0, "{off} at {t}");
+    }
+}
+
+#[test]
+fn a_picture_from_close_by_comes_first_while_dragging() {
+    let tmp = TempDir::new().unwrap();
+    let info = make(&tmp.path().join("a.mp4"), &["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=6", "-c:v", "libx264", "-g", "60", "-pix_fmt", "yuv420p"]);
+    let s = media::Scrubber::new(&info, || ());
+    let wait = std::time::Duration::from_secs(10);
+    s.drag(3.5);
+    let (near, exact) = (s.frames.recv_timeout(wait).unwrap(), s.frames.recv_timeout(wait).unwrap());
+    let same = |a: &media::Frame, t: f64| a.rgba == media::grab(&info, t).unwrap().rgba;
+    assert!(same(&near, 2.0) && same(&exact, 3.5));
+    s.request(1.0);
+    assert!(same(&s.frames.recv_timeout(wait).unwrap(), 1.0), "a single jump goes straight there");
+    assert!(s.frames.recv_timeout(std::time::Duration::from_millis(500)).is_err());
+}
+
+#[test]
+fn a_sound_track_that_nobody_can_read_is_left_out() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("iphone.mp4");
+    make(&path, &["-f", "lavfi", "-i", "testsrc2=s=320x180:d=1", "-f", "lavfi", "-i", "sine=300:d=1", "-map", "0", "-map", "1", "-map", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]);
+    // The second track becomes one like Apple's Spatial Audio.
+    let mut b = std::fs::read(&path).unwrap();
+    for (old, new) in [(b"mp4a", b"apac"), (b"esds", b"dapa")] {
+        let at = b.windows(4).rposition(|w| w == old).unwrap();
+        b[at..at + 4].copy_from_slice(new);
+    }
+    std::fs::write(&path, b).unwrap();
+    let info = probe(&path).unwrap();
+    assert_eq!((info.tracks.len(), info.sound, info.audio_codec.as_deref()), (2, 0, Some("aac")));
+    let d = doc("[00:00.10 - 00:00.90] Kai: hello", &info);
+    for format in [Format::H264, Format::ProRes] {
+        let kind = Kind::Burned(Video { format, ..Default::default() });
+        let out = render(&d, &info, kind, tmp.path().join(format!("out.{}", kind.extension())));
+        assert_eq!(probe(&out).unwrap().tracks.len(), 1);
+    }
+}
+
+#[test]
+fn files_without_a_length_can_be_opened() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("cut off.mkv");
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "matroska", "-"])
+        .output()
+        .unwrap();
+    std::fs::write(&path, out.stdout).unwrap();
+    let info = probe(&path).unwrap();
+    assert!((info.duration - 2.0).abs() < 0.05, "{}", info.duration);
+    assert!(media::grab(&info, 1.9).is_some());
+}
+
+#[test]
+fn colours_of_screen_recordings_are_kept() {
+    let tmp = TempDir::new().unwrap();
+    let args = ["-f", "lavfi", "-i", "color=0x20c040:s=320x180:d=1", "-c:v", "libx264rgb", "-qp", "0", "-pix_fmt", "rgb24"];
+    let info = make(&tmp.path().join("screen.mkv"), &args);
+    assert!(info.is_rgb());
+    // Without these flags ffmpeg is a little off when it reads 10 bits.
+    let exact = |p: &Path| {
+        let all = Command::new("ffmpeg")
+            .args(["-v", "error", "-ss", "0.7", "-i"])
+            .arg(p)
+            .args(["-frames:v", "1", "-vf", "scale=flags=accurate_rnd+full_chroma_int,format=rgb24", "-f", "rawvideo", "-"])
+            .output()
+            .unwrap();
+        all.stdout[..3].to_vec()
+    };
+    let before = exact(&info.path);
+    let d = doc("[00:00.10 - 00:00.20] Kai: hello", &info);
+    for format in [Format::H264, Format::H265, Format::ProRes] {
+        let kind = Kind::Burned(Video { format, ..Default::default() });
+        let out = render(&d, &info, kind, tmp.path().join(format!("{format:?}.{}", kind.extension())));
+        let seen = exact(&out);
+        for (a, b) in seen.iter().zip(&before) {
+            assert!(a.abs_diff(*b) <= 2, "{format:?}: {before:?} became {seen:?}");
+        }
+    }
+}
+
+#[test]
+fn captions_only_say_which_colours_they_use() {
+    let tmp = TempDir::new().unwrap();
+    let info = clip(tmp.path(), "a.mp4", 320, 180, 1.0, "black");
+    let out = render(&doc("[00:00.10 - 00:00.90] Kai: hello", &info), &info, Kind::Overlay, tmp.path().join("o.mov"));
+    let seen = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_space,color_transfer,color_primaries,pix_fmt", "-of", "csv=p=0"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    let seen = String::from_utf8(seen.stdout).unwrap();
+    assert!(seen.matches("bt709").count() == 3 && seen.contains("yuva444p"), "{seen}");
+}
+
+#[test]
+fn old_video_in_half_pictures_has_no_combs() {
+    let tmp = TempDir::new().unwrap();
+    let args = ["-f", "lavfi", "-i", "testsrc2=s=720x576:r=50:d=1,interlace", "-c:v", "libx264", "-flags", "+ilme+ildct", "-x264opts", "tff=1", "-pix_fmt", "yuv420p"];
+    let info = make(&tmp.path().join("dv.mkv"), &args);
+    assert!(info.woven, "ffprobe says it is woven");
+    let f = media::grab(&info, 0.5).unwrap();
+    // In a comb every other line differs from the two around it.
+    let grey = |x: usize, y: usize| f.rgba[(y * f.w + x) * 4..][..3].iter().map(|v| *v as i32).sum::<i32>() / 3;
+    let comb = |y: usize| (0..f.w).filter(|&x| (grey(x, y) - grey(x, y - 1)) * (grey(x, y) - grey(x, y + 1)) > 900).count();
+    let worst = (2..f.h - 2).map(comb).sum::<usize>() as f64 / (f.w * f.h) as f64;
+    let raw = media::grab(&VideoInfo { woven: false, ..info.clone() }, 0.5).unwrap();
+    assert!(raw.rgba != f.rgba, "it was changed");
+    assert!(worst < 0.01, "{worst}");
+}
+
+#[test]
+fn nearly_steady_video_gets_a_usual_rate() {
+    let tmp = TempDir::new().unwrap();
+    // One frame a second is left out.
+    let a = make(&tmp.path().join("a.mp4"), &["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-vf", "select='mod(n,30)'", "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+    assert_eq!((a.steady.as_str(), a.fps < 29.9), ("30/1", true));
+}
+
+#[test]
+fn sound_waits_for_the_picture() {
+    let tmp = TempDir::new().unwrap();
+    let info = clip(tmp.path(), "a.mp4", 640, 360, 3.0, "blue");
+    let mut p = media::Player::start(&info, 1.0, 1.0, 0.0).unwrap();
+    let begun = std::time::Instant::now();
+    let mut first = None;
+    while first.is_none() && begun.elapsed().as_secs() < 5 {
+        let t = p.time();
+        first = p.frame(t).map(|f| (f.t, t));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let (f, t) = first.expect("a picture");
+    assert!((f - t).abs() < 0.12, "the picture of {f} was shown at {t}");
+}
+
+/// Give it a heavy video in CUE_HEAVY and few processors, with `taskset`.
+#[test]
+#[ignore = "needs a video that this computer is too slow for"]
+fn a_slow_computer_keeps_up_with_the_sound() {
+    let info = probe(Path::new(&std::env::var("CUE_HEAVY").unwrap())).unwrap();
+    let mut p = media::Player::start(&info, 0.0, 1.0, 0.0).unwrap();
+    let begun = std::time::Instant::now();
+    let (mut shown, mut worst, mut n) = (0.0, 0.0f64, 0);
+    while begun.elapsed().as_secs() < 14 {
+        let t = p.time();
+        if let Some(f) = p.frame(t) {
+            (shown, n) = (f.t, n + 1);
+        }
+        let late = t - shown;
+        if begun.elapsed().as_secs() > 6 {
+            worst = worst.max(late);
+        }
+        if n % 20 == 0 {
+            println!("{t:.2}: {late:.2} late");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    println!("{n} pictures, {worst:.2} s late at worst");
+    assert!(worst < 3.0, "{worst}");
 }

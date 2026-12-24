@@ -81,11 +81,14 @@ pub fn read(url: &str) -> Result<String, String> {
 }
 
 enum Piece {
-    /// The size of the whole file, once connected.
-    Total(u64),
+    /// The size of the whole file, once connected, and where it goes on from.
+    /// Some servers can only start from the beginning.
+    Total(u64, u64),
     Bytes(Vec<u8>),
     End,
     Failed(String),
+    /// Asking again would give the same answer.
+    Refused(String),
 }
 
 /// Reads the file from byte `from` on a thread of its own, so that a silent
@@ -100,14 +103,17 @@ fn connect(url: &str, from: u64) -> std::sync::mpsc::Receiver<Piece> {
         }
         let mut res = match get.call() {
             Ok(r) => r,
+            // Too long, too many and too far may be different the next time.
+            Err(ureq::Error::StatusCode(n)) if (400..500).contains(&n) && ![408, 416, 429].contains(&n) => {
+                return drop(tx.send(Piece::Refused(format!("the server refused it (error {n})"))));
+            }
             Err(e) => return drop(tx.send(Piece::Failed(e.to_string()))),
         };
-        // A server that ignores the range starts again from the beginning.
         let start = if res.status() == 206 { from } else { 0 };
-        let Some(size) = res.body().content_length().filter(|_| start == from) else {
+        let Some(size) = res.body().content_length() else {
             return drop(tx.send(Piece::Failed("the server gave an unexpected answer".into())));
         };
-        if tx.send(Piece::Total(start + size)).is_err() {
+        if tx.send(Piece::Total(start + size, start)).is_err() {
             return;
         }
         let mut body = res.body_mut().as_reader();
@@ -150,6 +156,10 @@ pub fn download(
     })
 }
 
+fn hex(hash: Sha256) -> String {
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The error when somebody stopped the download.
 pub const CANCELLED: &str = "cancelled";
 
@@ -165,6 +175,10 @@ fn fetch(
     if part.is_file() || leftover(path).is_some_and(|old| std::fs::rename(old, &part).is_ok()) {
         let mut file = std::fs::File::open(&part).map_err(|e| e.to_string())?;
         got = std::io::copy(&mut file, &mut hash).map_err(|e| e.to_string())?;
+        if got > 0 && hex(hash.clone()) == sha {
+            // CUE was closed when all of it was there.
+            return std::fs::rename(&part, path).map_err(|e| e.to_string());
+        }
     }
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&part).map_err(|e| e.to_string())?;
     let (mut meter, mut shown) = (Speed::default(), Instant::now());
@@ -179,8 +193,16 @@ fn fetch(
                     return Err(CANCELLED.to_string());
                 }
                 match pieces.recv_timeout(Duration::from_millis(100)) {
-                    Ok(Piece::Total(n)) => {
+                    Ok(Piece::Total(n, from)) => {
+                        if from != got && n < got {
+                            break "the server gave an unexpected answer".into();
+                        }
                         total = n;
+                        if from != got {
+                            got = 0;
+                            hash = Sha256::new();
+                            file.set_len(0).map_err(|e| e.to_string())?;
+                        }
                         let at = Instant::now();
                         progress(Download { got, total, speed: meter.add(at, got), at });
                     }
@@ -197,6 +219,7 @@ fn fetch(
                     Ok(Piece::End) if got == total => return Ok(()),
                     Ok(Piece::End) | Err(RecvTimeoutError::Disconnected) => break "the connection was cut off".to_string(),
                     Ok(Piece::Failed(e)) => break e,
+                    Ok(Piece::Refused(e)) => return Err(e),
                     Err(RecvTimeoutError::Timeout) if heard.elapsed() > patience => break "the connection went silent".into(),
                     Err(RecvTimeoutError::Timeout) => continue,
                 }
@@ -232,7 +255,7 @@ fn fetch(
     if result.is_err() && got > 0 && !cancel.load(Ordering::Relaxed) {
         return result;
     }
-    let good = hash.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() == sha;
+    let good = hex(hash) == sha;
     let result = result.and_then(|()| match good {
         true => std::fs::rename(&part, path).map_err(|e| e.to_string()),
         false => Err("it arrived damaged. Please try again.".into()),
@@ -358,6 +381,46 @@ mod tests {
         go(&serve(data.clone(), 300_000, false)).unwrap();
         assert!(std::fs::read(&path).unwrap() == data);
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    /// Gives every connection the same answer, whatever it asks for.
+    fn answer(code: &'static str, body: Vec<u8>) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/m.bin", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let mut c = c.unwrap();
+                let _ = c.read(&mut [0; 4096]);
+                let _ = write!(c, "HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = c.write_all(&body);
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn a_kept_part_never_stands_in_the_way() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("m.bin");
+        let part = path.with_extension(format!("{}.part", std::process::id()));
+        let data: Vec<u8> = (0..500_000u32).map(|i| (i * 31 >> 3) as u8).collect();
+        let go = |url: &str| fetch(url, &path, &sha(&data), &AtomicBool::new(false), (Duration::from_millis(300), Duration::ZERO), |_| ());
+        // A server that can only start from the beginning.
+        std::fs::write(&part, &data[..200_000]).unwrap();
+        go(&answer("200 OK", data.clone())).unwrap();
+        assert!(std::fs::read(&path).unwrap() == data);
+        // All of it was there: nobody has to be asked.
+        std::fs::rename(&path, &part).unwrap();
+        go("http://127.0.0.1:9/m.bin").unwrap();
+        assert!(std::fs::read(&path).unwrap() == data && !part.exists());
+        // A page to log in on, or none, is not the file. What was kept stays.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&part, &data[..200_000]).unwrap();
+        assert!(go(&answer("200 OK", b"<html>log in</html>".to_vec())).is_err());
+        let clock = Instant::now();
+        assert!(go(&answer("404 Not Found", b"no".to_vec())).unwrap_err().contains("404"));
+        assert!(clock.elapsed() < Duration::from_secs(2));
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), 200_000);
     }
 
     #[test]

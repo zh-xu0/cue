@@ -14,6 +14,7 @@ fn run(c: std::process::Command, cancel: &AtomicBool, name: &str) -> Result<(), 
 
 fn run_into(mut c: std::process::Command, cancel: &AtomicBool, name: &str, output: Stdio) -> Result<(), String> {
     c.stdin(Stdio::null()).stdout(output).stderr(Stdio::piped());
+    tools::bind(&mut c);
     let mut child = c.spawn().map_err(|e| format!("Could not start {name}: {e}"))?;
     tools::tie(&child);
     let mut err = child.stderr.take().unwrap();
@@ -35,7 +36,8 @@ fn run_into(mut c: std::process::Command, cancel: &AtomicBool, name: &str, outpu
     if status.success() {
         Ok(())
     } else {
-        Err(format!("{name} stopped with an error.\n{}", tools::tail(&log)))
+        let what = if name == "ffmpeg" { "CUE could not read the sound of this video." } else { "CUE could not finish listening to this video. Try again, or tap along instead." };
+        Err(format!("{what}\n\n{name}: {status}\n{}", tools::tail(&log)))
     }
 }
 
@@ -47,7 +49,7 @@ pub fn check(program: &str) -> Result<(), String> {
     match out {
         Ok(o) if o.status.success() => Ok(()),
         Ok(o) => Err(format!(
-            "The listening program ({program}) does not work on this computer ({}).\n{}",
+            "Listening does not work on this computer. You can tap along instead.\n\n{program}: {}\n{}",
             o.status,
             tools::tail(&String::from_utf8_lossy(&o.stderr))
         )),
@@ -56,7 +58,7 @@ pub fn check(program: &str) -> Result<(), String> {
 }
 
 pub fn transcribe(
-    video: &Path, model: Model, language: &str, duration: f64, cancel: &AtomicBool, say: impl Fn(&str),
+    video: &Path, sound: usize, model: Model, language: &str, duration: f64, cancel: &AtomicBool, say: impl Fn(&str),
 ) -> Result<(Vec<Word>, String), String> {
     // These programs cannot open a path with letters foreign to this copy of
     // Windows, such as a user name. So it runs beside the models, and is
@@ -70,7 +72,7 @@ pub fn transcribe(
     c.current_dir(tmp.path())
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(tools::absolute(video))
-        .args(["-map", "0:a:0", "-af", &format!("{},{HISS}", crate::media::IN_STEP), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "audio.wav"]);
+        .args(["-map", &format!("0:a:{sound}"), "-af", &format!("{},{HISS}", crate::media::IN_STEP), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "audio.wav"]);
     run(c, cancel, "ffmpeg")?;
     say(&format!("Listening to {} of speech", crate::ui::clock(duration)));
     // One for each real core. Using the second half of every core as well makes
@@ -215,7 +217,7 @@ mod tests {
         for (model, language) in [(Model::Nano, "en"), (Model::Small, "auto")] {
             check(model.program()).unwrap();
             let clock = std::time::Instant::now();
-            let (words, found) = transcribe(Path::new(&video), model, language, 0.0, &AtomicBool::new(false), |_| ()).unwrap();
+            let (words, found) = transcribe(Path::new(&video), 0, model, language, 0.0, &AtomicBool::new(false), |_| ()).unwrap();
             println!("{model:?}: {} words in {:?}", words.len(), clock.elapsed());
             phrases(&words).iter().for_each(|(t, a, b)| println!("{a:.2} {b:.2} {t}"));
             assert!(!words.is_empty() && found == "en");

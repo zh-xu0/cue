@@ -109,7 +109,7 @@ fn find_and_replace() {
     assert!(h.ctx.text_edit_focused());
     h.event(egui::Event::Text("MONEY".into()));
     h.run_steps(3);
-    h.get_by_label("3 found. Enter goes to the next.");
+    h.get_by_label("3 found. Enter or F3 goes to the next.");
     let all = ids(&mut h);
     app(&mut h).selected = Some(all[0]);
     for want in [all[1], all[3], all[0]] {

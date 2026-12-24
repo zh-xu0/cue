@@ -12,7 +12,7 @@ pub use tap::{Tap, REACTION};
 
 use crate::download::Download;
 use crate::media::VideoInfo;
-use crate::model::Doc;
+use crate::model::{Caption, Doc};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -74,7 +74,7 @@ pub fn listen(info: &VideoInfo, model: Model, language: &'static str, task: Task
                 say("Connecting to download the speech model");
                 model.fetch(&cancel, |d| set(Status::Downloading(d)))?;
             }
-            let (words, language) = hear::transcribe(&info.path, model, language, info.duration, &cancel, say)?;
+            let (words, language) = hear::transcribe(&info.path, info.sound, model, language, info.duration, &cancel, say)?;
             Ok(match task {
                 Task::Write => Status::Heard(words, language),
                 Task::Time { mut doc, all } => {
@@ -104,12 +104,27 @@ pub const LANGUAGES: &[(&str, &str)] = &[
 ];
 
 /// Letters from scripts that do not put spaces between words.
-fn spaceless(c: char) -> bool {
+pub fn spaceless(c: char) -> bool {
     matches!(c as u32, 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF | 0x3040..=0x30FF | 0x3400..=0x9FFF | 0x20000..=0x3FFFF)
 }
 /// Vowel signs and tone marks that belong to the letter before them.
-fn attached(c: char) -> bool {
-    matches!(c as u32, 0x0E31 | 0x0E33..=0x0E3A | 0x0E47..=0x0E4E)
+pub fn attached(c: char) -> bool {
+    matches!(c as u32, 0x0E31 | 0x0E33..=0x0E3A | 0x0E47..=0x0E4E | 0x0EB1 | 0x0EB3..=0x0EBC | 0x0EC8..=0x0ECE | 0x102B..=0x103E | 0x17B4..=0x17D3)
+}
+
+/// Overlaps shorter than this come from reaction times, not from people who
+/// talk over themselves.
+const SLIP: f64 = 0.3;
+
+/// Ends the same person's caption before this one where this one begins, if
+/// they overlap a little. Otherwise this one would jump up a line. Returns the
+/// other one and the end it had.
+fn make_room(doc: &mut Doc, i: usize) -> Option<(u64, f64)> {
+    let (who, start) = (doc.captions[i].speaker, doc.captions[i].span()?.0);
+    let others = doc.captions.iter_mut().enumerate().filter(|(k, c)| *k != i && c.speaker == who).map(|x| x.1);
+    let late = |c: &&mut Caption| c.span().is_some_and(|(a, b)| a + 0.05 < start && start < b && b - start < SLIP);
+    let c = others.filter(late).max_by(|a, b| a.start.partial_cmp(&b.start).unwrap())?;
+    Some((c.id, c.end.replace(start)?))
 }
 
 #[cfg(test)]
