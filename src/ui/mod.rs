@@ -527,13 +527,14 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
     egui::Popup::menu(&button).gap(6.0).show(|ui| {
         ui.set_width(250.0);
         ui.spacing_mut().item_spacing.y = 2.0;
+        menu_heading(ui, "Video", true);
         if menu_item(ui, Icon::Folder, "Open video", "Ctrl+O", true) {
             app.pick_video();
         }
         if menu_item(ui, Icon::Find, "Find and replace", "Ctrl+F", !app.doc.captions.is_empty()) {
             app.find.get_or_insert_default().focus = true;
         }
-        ui.add_space(6.0);
+        menu_heading(ui, "Settings", false);
         let (icon, label) = theme_choice(app);
         if menu_item(ui, icon, label, "", true) {
             app.set_light(!app.settings.light);
@@ -551,6 +552,7 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
             app.stop();
             app.ask.get_or_insert(crate::app::Ask::Reset);
         }
+        menu_heading(ui, "About", false);
         if menu_item(ui, Icon::Update, "Updates", "", true) {
             app.stop();
             app.dialog = Some(Dialog::Update);

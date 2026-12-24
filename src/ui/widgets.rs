@@ -115,6 +115,18 @@ pub fn menu_item(ui: &mut egui::Ui, icon: Icon, label: &str, key: &str, on: bool
     .inner
 }
 
+/// The name of the lines below it in a menu, with a line above unless it is the first.
+pub fn menu_heading(ui: &mut egui::Ui, text: &str, first: bool) {
+    if !first {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 11.0), Sense::hover());
+        ui.painter().hline(r.shrink(10.0).x_range(), r.center().y, Stroke::new(1.0, line()));
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(11.0);
+        ui.label(RichText::new(text).color(muted()).size(12.5));
+    });
+}
+
 /// A rounded group of controls.
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()

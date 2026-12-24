@@ -506,6 +506,11 @@ fn panels_can_be_resized() {
     let (row, other) = (h.get_by_label("Play with graphics card").rect(), h.get_by_label("Credits").rect());
     assert!(row.width() == other.width() && row.width() >= 250.0);
     shot(&mut h, "27-menu-large-video");
+    h.set_size(vec2(960.0, 480.0));
+    h.run_steps(4);
+    shot(&mut h, "27-menu-small-window");
+    assert!(h.get_by_label_contains("Version ").rect().bottom() < 476.0, "all of it fits in the smallest window");
+    h.set_size(vec2(1360.0, 860.0));
     app(&mut h).info = small;
     h.run_steps(3);
     h.key_press(Key::Escape);

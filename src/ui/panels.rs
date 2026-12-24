@@ -537,7 +537,6 @@ fn style(app: &mut App, ui: &mut egui::Ui) {
         }
         let s = &mut app.doc.style;
         slider(ui, "Size", &mut s.size, 30.0, 300.0, 1000.0, "");
-        slider(ui, "Up / down", &mut s.pos[1], 5.0, 97.0, 100.0, "%");
         slider(ui, "Line width", &mut s.max_width, 30.0, 100.0, 100.0, "%");
     });
     let s = &mut app.doc.style;
