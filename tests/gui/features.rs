@@ -393,6 +393,29 @@ fn all_settings_can_be_reset() {
     assert!(!saved.light && saved.friends.len() == 3 && saved.sizes.left.is_none());
 }
 
+#[test]
+fn a_friend_can_be_forgotten() {
+    let (mut h, _d, _v) = ready(3, FOUR);
+    let a = app(&mut h);
+    for name in ["Mint", "Somebody with quite a long name that goes on and on", "Pip", "Juniper", "Max"] {
+        a.settings.remember_friend(name, [1, 2, 3]);
+    }
+    a.tab = cue::app::Tab::People;
+    let people = a.doc.speakers.clone();
+    settle(&mut h);
+    shot(&mut h, "46-friends");
+    click(&mut h, "Forget Pip");
+    settle(&mut h);
+    shot(&mut h, "47-friend-forgotten");
+    assert!(h.query_by_label("Pip").is_none() && h.query_by_label("Mint").is_some());
+    let a = app(&mut h);
+    assert_eq!(a.doc.speakers, people, "nobody in this video changes");
+    let saved = cue::settings::Settings::load(&a.settings_file);
+    assert!(saved.colour_of("Pip").is_none() && saved.colour_of("Mint").is_some());
+    click(&mut h, "Mint");
+    assert_eq!(app(&mut h).doc.speakers.last().unwrap().name, "Mint");
+}
+
 /// Two friends who had the same colour in different videos.
 #[test]
 fn a_friend_does_not_take_the_colour_of_another() {

@@ -139,6 +139,7 @@ impl Settings {
             Ok(serde_json::Value::Object(m)) => m,
             _ => Default::default(),
         };
+        let base_friends = &base.friends;
         let (mine, base, mut out) = (map(self), map(base), map(&other));
         for (name, value) in mine {
             if base.get(&name) != Some(&value) {
@@ -146,14 +147,16 @@ impl Settings {
             }
         }
         let Ok(mut out) = serde_json::from_value::<Settings>(out.into()) else { return self.clone() };
-        // Lists have something from both, the newest from here first.
-        out.friends = self.friends.clone();
+        // Lists have something from both, the newest from here first. A friend
+        // who was forgotten in one window does not come back from the other.
+        let has = |s: &Settings, f: &Friend| s.friends.iter().any(|x| x.name.to_lowercase() == f.name.to_lowercase());
+        out.friends = self.friends.iter().filter(|f| has(&other, f) || !base_friends.contains(f)).cloned().collect();
         out.places = self.places.clone();
         out.recent = self.recent.clone();
         out.fonts = self.fonts.clone();
-        for f in other.friends {
-            if !out.friends.iter().any(|x| x.name.to_lowercase() == f.name.to_lowercase()) {
-                out.friends.push(f);
+        for f in &other.friends {
+            if !has(&out, f) && (has(self, f) || !base_friends.contains(f)) {
+                out.friends.push(f.clone());
             }
         }
         for p in other.places {
@@ -270,6 +273,18 @@ mod tests {
         let both = Settings::load(&file);
         assert_eq!(both.friends.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Zach", "Kai"]);
         assert!(both.light && both.volume == Some(0.2));
+        // Forgotten in one window, while the other remembers somebody new.
+        let (mut a, mut b) = (both.clone(), both.clone());
+        a.friends.retain(|f| f.name != "Kai");
+        a.joined(&both, &file).save(&file);
+        b.remember_friend("Mint", [7, 8, 9]);
+        let b = b.joined(&both, &file);
+        assert_eq!(b.friends.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Mint", "Zach"]);
+        // And the other way round.
+        b.save(&file);
+        let mut a = Settings { volume: Some(0.9), ..both.clone() };
+        a.friends.retain(|f| f.name != "Zach");
+        assert_eq!(a.joined(&both, &file).friends.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Mint"]);
     }
 
     #[test]

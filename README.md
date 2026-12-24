@@ -13,7 +13,7 @@ The captions in the finished video:
 ## What it does
 
 - **Writes the captions for you**, or reads your transcript: plain text, SRT, VTT, or one copied from YouTube. Listening happens on your own computer, best in English and in 20 other languages too.
-- **Gives each person a colour**, and remembers them for the next video.
+- **Gives each person a colour**, and remembers them for the next video. Press the cross after a remembered name to forget it.
 - **Finds the times:** let CUE listen, or hold Space while each caption is spoken.
 - **Lets you change everything:** drag captions on the video or the timeline, double-click one to type in it right on the video, pull its corners to resize it, and use any font, emoji, an outline or a box behind the text.
 - **Exports** a finished MP4 or MOV, only the captions on a see-through video for DaVinci Resolve, or the words as SRT, VTT or text.

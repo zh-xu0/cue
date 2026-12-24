@@ -98,6 +98,32 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> Response {
     resp.on_hover_text(tip)
 }
 
+/// A name to press, with a cross after it that takes it away. Returns both.
+pub fn name_button(ui: &mut egui::Ui, name: &str, tip: &str, cross: &str) -> (Response, Response) {
+    const CROSS: f32 = 26.0;
+    let mut job = egui::text::LayoutJob::simple_singleline(name.into(), FontId::new(12.5, super::bold_family()), accent_text());
+    job.wrap = egui::text::TextWrapping::truncate_at_width((ui.max_rect().width() - CROSS - 12.0).clamp(20.0, 180.0));
+    let galley = ui.painter().layout_job(job);
+    // In one piece, so that the cross never goes to the next line by itself.
+    let size = vec2(12.0 + galley.size().x + CROSS, ui.spacing().interact_size.y.max(26.0));
+    let (r, whole) = ui.allocate_exact_size(size, Sense::hover());
+    let (left, right) = r.split_left_right_at_x(r.right() - CROSS);
+    let a = ui.interact(left, whole.id.with("name"), Sense::click());
+    let b = ui.interact(right, whole.id.with("cross"), Sense::click());
+    a.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
+    b.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), cross));
+    ui.painter().rect_filled(r, 18.0, if a.hovered() { hover() } else { picked() });
+    ui.painter().galley(egui::pos2(r.left() + 12.0, r.center().y - galley.size().y / 2.0), galley, accent_text());
+    let at = right.center() - vec2(2.0, 0.0);
+    if b.hovered() {
+        ui.painter().circle_filled(at, 10.0, hover());
+    }
+    icons::draw(ui.painter(), at, 13.0, Icon::Close, if b.hovered() { super::text() } else { accent_text() });
+    focus_ring(ui, &a, r, 18.0);
+    focus_ring(ui, &b, Rect::from_center_size(at, vec2(20.0, 20.0)), 10.0);
+    (a.on_hover_text(tip), b.on_hover_text(cross))
+}
+
 /// A line in a menu. `key` does the same and is shown at its end.
 pub fn menu_item(ui: &mut egui::Ui, icon: Icon, label: &str, key: &str, on: bool) -> bool {
     ui.add_enabled_ui(on, |ui| {

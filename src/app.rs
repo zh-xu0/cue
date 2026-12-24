@@ -1583,6 +1583,13 @@ impl App {
         }
     }
 
+    /// Deletes the name and colour of a friend from an earlier video.
+    pub fn forget_friend(&mut self, name: &str) {
+        self.settings.friends.retain(|f| f.name != name);
+        self.keep_settings();
+        self.say(format!("CUE forgot {name}."));
+    }
+
     /// Removes a person who has no captions.
     pub fn remove_speaker(&mut self, k: usize) {
         if self.doc.captions.iter().any(|c| c.speaker == k) {

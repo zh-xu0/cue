@@ -287,8 +287,12 @@ pub fn add_person(app: &mut App, ui: &mut egui::Ui) {
     if !friends.is_empty() {
         ui.horizontal_wrapped(|ui| {
             for f in &friends {
-                if ui.add(soft(&f.name)).on_hover_text("From an earlier video").clicked() {
+                let (name, cross) = name_button(ui, &f.name, "From an earlier video", &format!("Forget {}", f.name));
+                if name.clicked() {
                     app.add_friend(f);
+                }
+                if cross.clicked() {
+                    app.forget_friend(&f.name);
                 }
             }
         });
