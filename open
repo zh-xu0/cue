@@ -3,6 +3,9 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export CARGO_TARGET_DIR="$here/target"
+# Builds on all processor cores, and only what changed. The settings in Cargo.toml
+# make a smaller program, but take minutes on one core. Releases use those.
+export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_INCREMENTAL=true
 cargo build --release --manifest-path "$here/Cargo.toml"
 
 # Other languages than English need whisper-cli. Fetch a ready-made copy once if it is not installed.
