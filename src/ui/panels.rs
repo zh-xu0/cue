@@ -496,7 +496,7 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
         small_heading(ui, "Move and resize");
         let k = app.doc.captions[i].speaker;
         let who = app.doc.speakers[k].name.clone();
-        tabs(ui, &mut app.scope, &[(Scope::Caption, "This one"), (Scope::Speaker, &who), (Scope::All, "Everyone")]);
+        tabs(ui, &mut app.scope, &[(Scope::All, "Everyone"), (Scope::Speaker, &who), (Scope::Caption, "This one")]);
         size(app, ui, i);
         let (c, s) = (&app.doc.captions[i], &app.doc.speakers[k]);
         let moved = c.pos.is_some() || c.scale.is_some() || s.pos.is_some() || s.scale.is_some();
@@ -568,7 +568,7 @@ fn style(app: &mut App, ui: &mut egui::Ui) {
         let ms = (s.grow_ms + s.settle_ms) as f32;
         labelled(ui, "Length", |ui| {
             if let Some(ms) = whole(ui, "Length", ms, 40.0, 600.0, " ms") {
-                s.grow_ms = (ms * 67.0 / 117.0).round() as u32;
+                s.grow_ms = (ms * 7.0 / 12.0).round() as u32;
                 s.settle_ms = ms.round() as u32 - s.grow_ms;
             }
         });

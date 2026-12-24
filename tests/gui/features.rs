@@ -154,6 +154,7 @@ fn looks_friends_sizes_and_videos_are_remembered() {
     let (mut h, d, video) = ready(3, FOUR);
     app(&mut h).doc.speakers[0].color = [1, 2, 3];
     app(&mut h).doc.style.size = 0.15;
+    app(&mut h).doc.style.pos = [0.3, 0.6];
     app(&mut h).settings.sizes.left = Some(300.0);
     h.run_steps(3);
     app(&mut h).remember_people();
@@ -161,13 +162,14 @@ fn looks_friends_sizes_and_videos_are_remembered() {
     let file = app(&mut h).settings_file.clone();
 
     let mut again = App::with_settings(&egui::Context::default(), file);
+    again.patience = Duration::from_secs(20);
     assert_eq!((again.recent.as_slice(), again.settings.sizes.left), (&[video][..], Some(300.0)));
     let tall = clip(d.path(), "tall.mp4", "360x640", 1);
     let wide = clip(d.path(), "wide.mp4", "640x360", 1);
     again.open_video(&tall);
     assert_eq!(again.doc.style, cue::model::Style::for_frame(360, 640), "vertical videos have their own look");
     again.open_video(&wide);
-    assert_eq!(again.doc.style.size, 0.15);
+    assert_eq!((again.doc.style.size, again.doc.style.pos), (0.15, [0.5, 0.85]), "the look, but in the usual place");
     // Written by Whisper, everyone starts as "Speaker 1". One click names them.
     again.doc.speaker_index("Speaker 1");
     let friends = again.absent_friends();
@@ -199,7 +201,7 @@ fn the_phone_guide_shows_only_on_vertical_video() {
     app(&mut h).doc.style.outline = true;
     app(&mut h).seek(1.3);
     settle(&mut h);
-    let at = on_video(&mut h, 0.5, 0.68);
+    let at = on_video(&mut h, 0.5, 0.7);
     h.hover_at(at);
     h.step();
     h.drag_at(at);
@@ -243,6 +245,7 @@ fn continues_where_it_was_left() {
     let file = app(&mut h).settings_file.clone();
 
     let mut again = App::with_settings(&eframe::egui::Context::default(), file);
+    again.patience = Duration::from_secs(20);
     assert_eq!(again.volume, 0.3);
     again.open_video(&video);
     assert_eq!(again.t, 2.5);
@@ -347,4 +350,59 @@ fn people_talking_at_once_at_the_top_all_show() {
     let p = app(&mut h).layout().to_vec();
     assert!(p[1].y > p[0].y && p.iter().all(|p| p.y - p.height() / 2.0 >= 0.0));
     shot(&mut h, "40-top");
+}
+
+#[test]
+fn all_settings_can_be_reset() {
+    use cue::app::{Ask, ExportAs, Scope};
+    use cue::model::Style;
+    let (mut h, _d, _v) = ready(3, FOUR);
+    app(&mut h).remember_people();
+    let a = app(&mut h);
+    (a.doc.style.size, a.doc.style.back, a.doc.speakers[0].color) = (0.2, true, [9, 8, 7]);
+    (a.volume, a.speed, a.scope, a.export_as, a.language) = (0.1, 2.0, Scope::Caption, ExportAs::Transcript, "th");
+    (a.settings.sizes.left, a.settings.use_card, a.settings.export.small) = (Some(300.0), true, true);
+    a.settings.no_update_check = true;
+    a.set_light(true);
+    h.run_steps(3);
+    let before = app(&mut h).doc.clone();
+    menu(&mut h, "Reset all settings");
+    settle(&mut h);
+    shot(&mut h, "68-reset");
+    click(&mut h, "Go back");
+    assert!(app(&mut h).ask.is_none() && app(&mut h).settings.light && app(&mut h).doc == before);
+
+    menu(&mut h, "Reset all settings");
+    assert_eq!(app(&mut h).ask, Some(Ask::Reset));
+    click(&mut h, "Reset");
+    settle(&mut h);
+    shot(&mut h, "69-after-reset");
+    let file = app(&mut h).settings_file.clone();
+    let fresh = App::with_settings(&egui::Context::default(), file.with_file_name("none.json"));
+    let a = app(&mut h);
+    assert!(!cue::ui::is_light() && a.settings.sizes == fresh.settings.sizes && a.settings.export == fresh.settings.export);
+    assert!(!a.settings.light && !a.settings.use_card && !a.settings.no_update_check);
+    assert_eq!((a.volume, a.speed, a.scope, a.export_as, a.language), (fresh.volume, fresh.speed, fresh.scope, fresh.export_as, fresh.language));
+    // Work stays, and the look of this video can be brought back.
+    assert_eq!((&a.doc.captions, &a.doc.speakers), (&before.captions, &before.speakers));
+    assert!(a.settings.friends.len() == 3 && a.settings.recent.len() == 1);
+    assert_eq!(a.doc.style, Style::default());
+    a.undo(false);
+    assert_eq!(a.doc.style, before.style);
+    let saved = cue::settings::Settings::load(&file);
+    assert!(!saved.light && saved.friends.len() == 3 && saved.sizes.left.is_none());
+}
+
+/// Two friends who had the same colour in different videos.
+#[test]
+fn a_friend_does_not_take_the_colour_of_another() {
+    let (mut h, _d, _v) = ready(3, FOUR);
+    let a = app(&mut h);
+    let taken = a.doc.speakers[0].color;
+    a.add_friend(&cue::settings::Friend { name: "Mint".into(), color: taken });
+    let mut all: Vec<_> = a.doc.speakers.iter().map(|s| s.color).collect();
+    assert_eq!(a.doc.speakers.last().unwrap().name, "Mint");
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), a.doc.speakers.len());
 }

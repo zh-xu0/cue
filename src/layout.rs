@@ -343,7 +343,7 @@ mod tests {
         let who = ["A", "B", "C", "D", "E", "F"];
         for n in 2..=6 {
             let lines: Vec<_> = who[..n].iter().enumerate().map(|(i, w)| (*w, text, i as f64 * 0.1, 5.0)).collect();
-            for y in [0.865, 0.1] {
+            for y in [0.85, 0.1] {
                 let mut d = doc(&lines);
                 d.style.pos[1] = y;
                 let p = place(&d, &Font::bundled(), 1280, 720);
@@ -424,7 +424,7 @@ mod tests {
     fn pop_curve() {
         let s = Style::default();
         assert_eq!((pop_scale(&s, -0.1), pop_scale(&s, 0.0)), (0.0, POP_FROM));
-        assert!((pop_scale(&s, 0.067) - 1.2).abs() < 0.01);
+        assert!((pop_scale(&s, 0.07) - 1.2).abs() < 0.01);
         assert_eq!(pop_scale(&s, 0.2), 1.0);
     }
 }

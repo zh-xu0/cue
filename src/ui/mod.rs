@@ -547,6 +547,10 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
                 app.keep_settings();
             }
         }
+        if menu_item(ui, Icon::Reset, "Reset all settings", "", true) {
+            app.stop();
+            app.ask.get_or_insert(crate::app::Ask::Reset);
+        }
         if menu_item(ui, Icon::Update, "Updates", "", true) {
             app.stop();
             app.dialog = Some(Dialog::Update);

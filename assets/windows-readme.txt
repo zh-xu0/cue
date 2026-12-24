@@ -54,6 +54,10 @@ If the font does not have the letters of your language, CUE borrows another font
 from your computer. The exported video looks the same as in CUE. In the boxes
 where you type, Arabic and Hebrew words can still stand in the wrong order.
 
+Settings
+CUE remembers your last style for the next video. "Reset all settings" in the
+menu goes back to how CUE came. Your captions and people stay.
+
 Large videos
 The graphics card helps to play 4K and other large videos. If they look wrong or
 stutter, turn off "Play with graphics card" in the menu.

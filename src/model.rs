@@ -89,8 +89,8 @@ impl Default for Style {
     fn default() -> Self {
         Style {
             font: None,
-            size: 0.113,
-            pos: [0.5, 0.865],
+            size: 0.115,
+            pos: [0.5, 0.85],
             max_width: 0.9,
             stack_gap: 1.2,
             outline: false,
@@ -98,16 +98,16 @@ impl Default for Style {
             outline_width: 0.05,
             shadow: true,
             shadow_opacity: 0.85,
-            shadow_offset: 0.045,
+            shadow_offset: 0.05,
             shadow_blur: 0.04,
             back: false,
             back_color: [0, 0, 0],
             back_opacity: 0.6,
             back_pad: 0.2,
-            back_round: 0.0,
+            back_round: 0.25,
             pop: true,
             overshoot: 1.2,
-            grow_ms: 67,
+            grow_ms: 70,
             settle_ms: 50,
         }
     }
@@ -162,7 +162,7 @@ impl Style {
     pub fn for_frame(w: u32, h: u32) -> Self {
         if h > w {
             // Clear of the buttons and description that phone apps draw at the bottom.
-            Style { size: 0.105, pos: [0.5, 0.68], max_width: 0.82, ..Default::default() }
+            Style { size: 0.1, pos: [0.5, 0.7], max_width: 0.8, ..Default::default() }
         } else {
             Style::default()
         }

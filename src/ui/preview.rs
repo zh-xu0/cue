@@ -27,6 +27,7 @@ pub struct Masks {
 pub struct Drag {
     id: u64,
     grab: egui::Pos2,
+    scope: Scope,
     /// Position being changed, as it was when the drag began.
     from: [f32; 2],
     /// Other chosen captions, which move along, and where they were.
@@ -220,14 +221,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         if let Some((grab, p)) = hit {
             app.stop();
             let c = &app.doc.captions[p.index];
-            let from = match app.scope {
+            // Captions that were chosen together move together, and only those.
+            let several = chosen.len() > 1 && chosen.contains(&c.id);
+            let scope = if several { Scope::Caption } else { app.scope };
+            let from = match scope {
                 Scope::Caption => [p.x / vw, p.y / vh],
                 _ if c.pos.is_some() => [p.x / vw, (p.y + (p.height() - p.fs) / 2.0) / vh],
                 Scope::Speaker | Scope::All => app.doc.speakers[c.speaker].pos.unwrap_or(st.pos),
             };
             let id = c.id;
             let mut rest = Vec::new();
-            if app.scope == Scope::Caption && chosen.len() > 1 && chosen.contains(&id) {
+            if several {
                 let all = app.layout();
                 let others = all.iter().map(|p| (app.doc.captions[p.index].id, [p.x / vw, p.y / vh]));
                 rest = others.filter(|o| o.0 != id && chosen.contains(&o.0)).collect();
@@ -236,7 +240,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
             }
             app.selected = Some(id);
             app.reveal = true;
-            app.drag = Some(Drag { id, grab, from, rest });
+            app.drag = Some(Drag { id, grab, scope, from, rest });
         }
     }
     if let (Some(d), Some(m)) = (&app.drag, ui.input(|i| i.pointer.interact_pos())) {
@@ -251,7 +255,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         if vh > vw {
             phone_guide(&paint, view);
         }
-        let (id, scope) = (d.id, app.scope);
+        let (id, scope) = (d.id, d.scope);
         if by.length() > 0.0 {
             let (dx, dy) = (x - d.from[0], y - d.from[1]);
             let rest: Vec<_> = d.rest.iter().map(|&(id, [x, y])| (id, [(x + dx).clamp(0.0, 1.0), (y + dy).clamp(0.0, 1.0)])).collect();

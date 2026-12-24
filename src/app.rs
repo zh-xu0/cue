@@ -82,6 +82,8 @@ pub enum Ask {
     Changed,
     /// The transcript window is being closed with changes in it.
     Script,
+    /// All settings go back to default.
+    Reset,
 }
 
 /// A video that is still being looked at.
@@ -206,6 +208,7 @@ pub struct App {
 const JOIN: f64 = 2.0;
 /// How long a file may keep the window waiting.
 const PATIENCE: Duration = Duration::from_millis(400);
+const VOLUME: f32 = 0.8;
 /// How long a message stays in the top bar.
 const MESSAGE: Duration = Duration::from_secs(8);
 /// How often work in progress is saved, and a failed save is tried again.
@@ -244,14 +247,14 @@ impl App {
             picture: None,
             wave: None,
             speed: 1.0,
-            volume: settings.volume.unwrap_or(0.8).clamp(0.0, 1.0),
+            volume: settings.volume.unwrap_or(VOLUME).clamp(0.0, 1.0),
             selected: None,
             group: BTreeSet::new(),
             reveal: false,
             head: None,
             edit_text: false,
             typing: None,
-            scope: Scope::Caption,
+            scope: Scope::All,
             dialog: None,
             tab: Tab::Caption,
             recent: existing(settings.recent.clone()),
@@ -381,6 +384,36 @@ impl App {
         }
     }
 
+    /// Every choice goes back to how CUE came. What was made or done with CUE
+    /// stays: captions, people and the videos opened before.
+    pub fn reset_settings(&mut self) {
+        self.stop();
+        let old = std::mem::take(&mut self.settings);
+        self.settings = Settings {
+            friends: old.friends,
+            recent: old.recent,
+            places: old.places,
+            fonts: old.fonts,
+            update_shown: old.update_shown,
+            keep_file: old.keep_file,
+            ..Default::default()
+        };
+        self.volume = VOLUME;
+        self.speed = 1.0;
+        self.scope = Scope::All;
+        self.export_as = ExportAs::Video;
+        self.tap_who = None;
+        self.whisper_model = Model::Small;
+        self.retime_all = false;
+        self.language = "en";
+        self.timeline.fit();
+        if let Some(i) = &self.info {
+            self.doc.style = Style::for_frame(i.width, i.height);
+        }
+        self.keep_settings();
+        self.say("All settings are back to default.");
+    }
+
     /// Shows an error, after any that is still on the screen.
     pub fn fail(&mut self, text: impl Into<String>) {
         let text = text.into();
@@ -503,7 +536,13 @@ impl App {
     }
 
     fn show_video(&mut self, info: VideoInfo) {
-        let style = self.settings.style(info.width, info.height).clone().unwrap_or(Style::for_frame(info.width, info.height));
+        // The look used last, but in the usual place: where the captions went
+        // in another video depends on what was in that one.
+        let usual = Style::for_frame(info.width, info.height);
+        let style = match self.settings.style(info.width, info.height).clone() {
+            Some(s) => Style { pos: usual.pos, ..s },
+            None => usual,
+        };
         // The newer of the two places it may have been saved in.
         let project = [model::project_path(&info.path), model::spare_path(&info.path)]
             .into_iter()
@@ -607,6 +646,7 @@ impl App {
                 self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Ask::Changed => self.settle(yes),
+            Ask::Reset if yes => self.reset_settings(),
             _ => {}
         }
     }
@@ -1537,7 +1577,10 @@ impl App {
             None => self.doc.speaker_index(&f.name),
         };
         self.doc.speakers[i].name = f.name.clone();
-        self.doc.speakers[i].color = f.color;
+        // Two people never get the same colour.
+        if self.doc.speakers.iter().all(|s| s.color != f.color) {
+            self.doc.speakers[i].color = f.color;
+        }
     }
 
     /// Removes a person who has no captions.
@@ -1581,6 +1624,7 @@ impl App {
     }
 
     /// The next video of this shape starts with the same look, if it changed.
+    /// Only the place of the captions is not used again.
     fn remember_look(&mut self, before: &Style) {
         if let (true, Some(i)) = (self.doc.style != *before, &self.info) {
             *self.settings.style(i.width, i.height) = Some(self.doc.style.clone());

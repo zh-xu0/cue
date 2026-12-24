@@ -197,6 +197,7 @@ fn background_box_matches_preview() {
     d.speakers[0].color = [255, 255, 255];
     d.style.shadow = false;
     d.style.back = true;
+    d.style.back_round = 0.0;
     let p = place(&d, &Font::resolve(None).0, w as u32, h as u32).remove(0);
     let (bw, bh, _) = p.back(&d.style).unwrap();
     let want = (p.x - bw / 2.0, p.y - bh / 2.0, p.x + bw / 2.0, p.y + bh / 2.0);

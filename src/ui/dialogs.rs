@@ -77,6 +77,13 @@ fn question(app: &mut App, ctx: &egui::Context, ask: &Ask) {
             ("Keep mine", true),
             "Use the others",
         ),
+        Ask::Reset => (
+            "Reset all settings?",
+            "The style of the captions, the theme, the panel sizes and every other choice go back to how CUE came. \
+             Your captions, the people, their colours and your recent videos stay.".into(),
+            ("Go back", false),
+            "Reset",
+        ),
         Ask::Script => ("Throw away your changes?", "You changed the transcript, but did not use it yet.".into(), ("Go back", false), "Throw them away"),
     };
     let m = modal(Id::unique("ask")).show(ctx, |ui| {

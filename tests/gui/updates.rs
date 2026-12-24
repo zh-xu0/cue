@@ -5,9 +5,16 @@ use cue::app::Ask;
 use cue::update::{self, Home, State, Updater};
 use sha2::Digest;
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::Arc;
 
 /// Plays GitHub: answers with this version, whose zip arrives in small pieces.
 fn github(version: &str, zip: Vec<u8>) -> String {
+    github_waiting(version, zip, Arc::default())
+}
+
+/// The same, but the zip stops halfway for as long as `hold` is on.
+fn github_waiting(version: &str, zip: Vec<u8>, hold: Arc<AtomicBool>) -> String {
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let sha: String = sha2::Sha256::digest(&zip).iter().map(|b| format!("{b:02x}")).collect();
@@ -22,10 +29,14 @@ fn github(version: &str, zip: Vec<u8>) -> String {
             let mut c = c.unwrap();
             let mut ask = [0; 4096];
             let n = c.read(&mut ask).unwrap();
-            // The download takes a second, so that a busy computer sees it going on.
-            let (body, rest) = if ask[..n].starts_with(b"GET /zip") { (&zip[..], 160) } else { (answer.as_bytes(), 60) };
+            let fetch = ask[..n].starts_with(b"GET /zip");
+            // CUE shows how far it is four times a second, so the zip must take longer.
+            let (body, rest) = if fetch { (&zip[..], 160) } else { (answer.as_bytes(), 60) };
             let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
-            for part in body.chunks((body.len() / 6).max(400)) {
+            for (i, part) in body.chunks((body.len() / 6).max(400)).enumerate() {
+                while fetch && i == 3 && hold.load(Relaxed) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
                 let _ = c.write_all(part);
                 std::thread::sleep(Duration::from_millis(rest));
             }
@@ -148,7 +159,8 @@ fn an_update_is_fetched_and_installed_on_restart() {
     let (mut h, d, video) = ready(4, "[00:01.00 - 00:01.60] Kai: we need money\n");
     let home = old_copy(&d.path().join("My CUE"));
     let read = |name: &str| std::fs::read(home.folder.join(name)).unwrap_or_default();
-    app(&mut h).updates = Updater::new(&github("99.2.0", package()), Some(home.clone()));
+    let hold = Arc::new(AtomicBool::new(true));
+    app(&mut h).updates = Updater::new(&github_waiting("99.2.0", package(), hold.clone()), Some(home.clone()));
     found(&mut h);
     shot(&mut h, "update-found");
     click(&mut h, "Download (1 MB)");
@@ -159,6 +171,7 @@ fn an_update_is_fetched_and_installed_on_restart() {
     assert_eq!(app(&mut h).dialog, None);
     assert!(h.query_by_label_contains("Updating").is_some());
     shot(&mut h, "update-fetching-bar");
+    hold.store(false, Relaxed);
     wait(&mut h, "the download", |a| matches!(a.updates.state(), State::Ready(_) | State::Failed(..)));
     assert_eq!(app(&mut h).dialog, None, "it does not interrupt");
     click(&mut h, "Restart to update");

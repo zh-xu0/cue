@@ -380,12 +380,15 @@ fn a_group_moves_together_on_the_video() {
     app(&mut h).seek(1.5);
     settle(&mut h);
     let (a, b) = (on_video(&mut h, 0.4, 0.3), on_video(&mut h, 0.3, 0.4));
+    // Even if one caption alone would move everyone.
+    assert_eq!(app(&mut h).scope, cue::app::Scope::All);
+    let shared = app(&mut h).doc.style.pos;
     drag(&mut h, a, b);
     let pos = |h: &mut H, i: usize| app(h).doc.captions[i].pos.unwrap();
     let close = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.02 && (a[1] - b[1]).abs() < 0.02;
     let (one, two) = (pos(&mut h, 0), pos(&mut h, 1));
     assert!(close(one, [0.3, 0.4]) && close(two, [0.4, 0.8]), "{one:?} {two:?}");
-    assert_eq!(app(&mut h).doc.captions[2].pos, None);
+    assert_eq!((app(&mut h).doc.captions[2].pos, app(&mut h).doc.style.pos), (None, shared));
     assert_eq!(app(&mut h).chosen().len(), 2);
 }
 

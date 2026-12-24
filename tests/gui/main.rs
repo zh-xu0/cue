@@ -223,6 +223,8 @@ fn landscape_flow() {
     assert_eq!(app(&mut h).doc.style, cue::model::Style::default(), "looking must not edit");
 
     // Drag one caption, then undo.
+    assert_eq!(app(&mut h).scope, Scope::All, "everyone moves unless something else is chosen");
+    click(&mut h, "This one");
     let before = app(&mut h).doc.clone();
     let info = app(&mut h).info.clone().unwrap();
     let a = app(&mut h);
@@ -239,7 +241,7 @@ fn landscape_flow() {
     assert_eq!(app(&mut h).doc, before);
 
     // Moving everyone changes the shared position and leaves captions alone.
-    app(&mut h).scope = Scope::All;
+    click(&mut h, "Everyone");
     drag(&mut h, from, from - vec2(0.0, 60.0));
     let d = &app(&mut h).doc;
     assert!(d.captions.iter().all(|c| c.pos.is_none()) && d.style.pos[1] < before.style.pos[1]);
@@ -433,7 +435,7 @@ fn text_can_be_edited_from_anywhere() {
     app(&mut h).selected = None;
     app(&mut h).t = 1.4;
     settle(&mut h);
-    let at = on_video(&mut h, 0.5, 0.865);
+    let at = on_video(&mut h, 0.5, 0.85);
     double(&mut h, at);
     h.key_press(Key::End);
     h.step();

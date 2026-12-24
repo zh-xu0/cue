@@ -75,7 +75,7 @@ Press F1 in CUE to see every keyboard shortcut, or right-click a caption to see 
 
 ## Update
 
-CUE looks for a new version when it opens. Your version number is in the menu, and **Updates** there checks again. Your captions and settings stay when you update.
+CUE looks for a new version when it opens. Your version number is in the menu, and **Updates** there checks again. Your captions and settings stay when you update. To go back to how CUE came, press **Reset all settings** in the menu. Your captions and people stay.
 
 ### Windows
 
