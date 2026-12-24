@@ -47,7 +47,7 @@ git checkout $(git describe --tags --abbrev=0)    # the latest release
 ./open
 ```
 
-The first time takes a few minutes. After that, `./open` starts CUE.
+The first time takes a few minutes. After that, `./open` starts CUE. It also adds CUE to your application menu. Wayland and X11 both work.
 
 To build the Windows version yourself, see [scripts](scripts/README.md).
 
@@ -90,7 +90,7 @@ CUE keeps its own files here:
 - **Free some space:** close CUE and delete the `models` folder in there. CUE downloads a speech model again when it needs one. On Linux, `cargo clean` in the `cue` folder removes the built files, and the next `./open` builds them again.
 - **Start fresh:** close CUE and delete `settings.json` in there. This forgets your style, people and recent videos, but not your captions.
 - **Back up your captions:** they are next to each video, in a file ending `.cue.json`. If CUE could not write there, they are in the `projects` folder in there.
-- **Remove CUE:** delete the folder you extracted or cloned, and CUE's own folder above. Look in `projects` first, in case you still need those captions.
+- **Remove CUE:** delete the folder you extracted or cloned, and CUE's own folder above. On Linux, also delete `~/.local/share/applications/cue.desktop`. Look in `projects` first, in case you still need those captions.
 - **Something went wrong?** `crash.txt` in there says why CUE closed. Please [open an issue](https://github.com/zh-xu0/cue/issues) and paste what it says, without anything private.
 
 ## Transcripts

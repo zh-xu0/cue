@@ -30,4 +30,19 @@ if [ ! -x "$tools/transcribe-cli" ] && ! command -v transcribe-cli >/dev/null; t
         echo "Install cmake to let CUE listen to English. Everything else works without it." >&2
     fi
 fi
+# Desktops take the icon of a window from this file. It also puts CUE in the
+# application menu.
+entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/cue.desktop"
+exe="$(printf %s "$here/target/release/cue" | sed 's/[\\"`$]/\\\\&/g; s/%/%%/g')"
+new="[Desktop Entry]
+Type=Application
+Name=CUE
+Comment=Colour-coded, animated captions for videos
+Exec=\"$exe\" %F
+Icon=$here/assets/icon/icon.svg
+Categories=AudioVideo;Video;
+StartupWMClass=cue"
+if [ "$(cat "$entry" 2>/dev/null)" != "$new" ]; then
+    { mkdir -p "$(dirname "$entry")" && printf '%s\n' "$new" > "$entry"; } || echo "Could not add CUE to the application menu." >&2
+fi
 "$here/target/release/cue" "$@"
