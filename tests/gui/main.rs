@@ -1,5 +1,6 @@
 //! Drives the real interface headlessly. Set CUE_SHOTS to a folder to keep
 //! screenshots, and CUE_CLIP to use a particular landscape video.
+mod censor;
 mod copying;
 mod daily;
 mod features;

@@ -1,4 +1,5 @@
 //! Application state and the actions the interface can trigger.
+use crate::censor::{Censor, Filter, Found};
 use crate::export::{self, Job, State};
 use crate::font::Font;
 use crate::media::{self, Frame, Player, Scrubber, VideoInfo};
@@ -29,6 +30,7 @@ pub enum Dialog {
     Transcript,
     Colours,
     Timing,
+    Censor,
     Export,
     Credits,
     Shortcuts,
@@ -117,10 +119,10 @@ fn in_short(text: &str) -> String {
 }
 
 /// What a message calls these captions, and "it" or "them".
-fn these(all: &[&Caption]) -> (String, &'static str) {
+fn these(all: &[&Caption], filter: &Filter) -> (String, &'static str) {
     match all {
         [one] if one.text.trim().is_empty() => ("an empty caption".into(), "it"),
-        [one] => (format!("\"{}\"", in_short(&one.text)), "it"),
+        [one] => (format!("\"{}\"", in_short(&filter.hide(&one.text))), "it"),
         _ => (tools::count(all.len(), "caption"), "them"),
     }
 }
@@ -291,8 +293,13 @@ pub struct App {
     /// Tab was used last, not the mouse.
     tabbed: bool,
 
-    placed: (Doc, Arc<Vec<crate::layout::Placed>>),
+    /// Where the captions go, for this project and this caption being typed in.
+    placed: (Doc, Option<u64>, Arc<Vec<crate::layout::Placed>>),
     wraps: crate::layout::Wraps,
+    /// Finds the words that get stars.
+    filter: Arc<Filter>,
+    /// How often each of them is in this project.
+    censored: (Doc, Arc<Vec<Found>>),
     pub masks: HashMap<ui::preview::MaskKey, ui::preview::Masks>,
     pub drag: Option<ui::preview::Drag>,
     pub resize: Option<ui::preview::Resize>,
@@ -426,6 +433,8 @@ impl App {
             tabbed: false,
             placed: Default::default(),
             wraps: Default::default(),
+            filter: Default::default(),
+            censored: Default::default(),
             masks: HashMap::new(),
             drag: None,
             resize: None,
@@ -739,6 +748,7 @@ impl App {
             Some(s) => Style { pos: usual.pos, ..s },
             None => usual,
         };
+        let censor = self.settings.censor.clone();
         // The newer of the two places it may have been saved in.
         let project = [model::project_path(&info.path), model::spare_path(&info.path)]
             .into_iter()
@@ -802,8 +812,8 @@ impl App {
         let none = found.is_none() && damaged.is_none() && !carry && (self.parsed.lines.is_empty() || !first);
         self.doc = match found {
             Some(d) => d,
-            None if carry => Doc { style, ..std::mem::take(&mut self.doc) },
-            None => Doc { style, ..Default::default() },
+            None if carry => Doc { style, censor, ..std::mem::take(&mut self.doc) },
+            None => Doc { style, censor, ..Default::default() },
         };
         if let Some(e) = damaged {
             // The damaged file stays as it is until there is something to save.
@@ -1113,7 +1123,7 @@ impl App {
 
     pub fn export_words(&mut self, form: transcript::Form, path: &Path) {
         self.finish_edit();
-        let text = transcript::write(&self.doc, form, !self.settings.hide_names);
+        let text = transcript::write(&self.doc.shown(), form, !self.settings.hide_names);
         match std::fs::write(path, text) {
             Ok(()) => {
                 self.dialog = None;
@@ -1425,11 +1435,31 @@ impl App {
 
     /// Where every caption goes. Worked out again only when something changed.
     pub fn layout(&mut self) -> Arc<Vec<crate::layout::Placed>> {
-        if let Some(i) = self.info.as_ref().filter(|_| self.placed.0 != self.doc) {
-            let placed = crate::layout::place_with(&self.doc, &self.font, i.width, i.height, &mut self.wraps);
-            self.placed = (self.doc.clone(), Arc::new(placed));
+        let typed = self.typing.as_ref().map(|t| t.id);
+        if let Some(i) = self.info.as_ref().filter(|_| self.placed.0 != self.doc || self.placed.1 != typed) {
+            let placed = crate::layout::place_with(&self.doc, &self.font, i.width, i.height, typed, &mut self.wraps);
+            self.placed = (self.doc.clone(), typed, Arc::new(placed));
         }
-        self.placed.1.clone()
+        self.placed.2.clone()
+    }
+
+    /// Finds the words that get stars. Made again only when others were chosen,
+    /// as somebody may have a list of thousands.
+    pub fn filter(&mut self) -> Arc<Filter> {
+        if self.filter.censor != self.doc.censor {
+            self.filter = Arc::new(self.doc.censor.filter());
+        }
+        self.filter.clone()
+    }
+
+    /// Which words get stars, and how often. Counted again only when something
+    /// changed.
+    pub fn censored(&mut self) -> Arc<Vec<Found>> {
+        if self.censored.0 != self.doc {
+            let found = self.filter().found(self.doc.captions.iter().map(|c| c.text.as_str()));
+            self.censored = (self.doc.clone(), Arc::new(found));
+        }
+        self.censored.1.clone()
     }
 
     /// The selected caption. Says so if there is none, because a key was
@@ -1654,9 +1684,9 @@ impl App {
     }
 
     pub fn delete_selected(&mut self) {
-        let gone = self.chosen();
+        let (gone, filter) = (self.chosen(), self.filter());
         let Some(i) = self.doc.captions.iter().position(|c| gone.contains(&c.id)) else { return };
-        let (what, it) = these(&self.doc.captions.iter().filter(|c| gone.contains(&c.id)).collect::<Vec<_>>());
+        let (what, it) = these(&self.doc.captions.iter().filter(|c| gone.contains(&c.id)).collect::<Vec<_>>(), &filter);
         self.say(format!("Deleted {what}. Ctrl+Z brings {it} back."));
         self.doc.captions.retain(|c| !gone.contains(&c.id));
         self.select_only(self.doc.captions.get(i).or(self.doc.captions.last()).map(|c| c.id));
@@ -1665,13 +1695,14 @@ impl App {
     /// Copies the chosen captions, and takes them away if they are `cut`. Other
     /// programs get their words.
     pub fn copy(&mut self, cut: bool) {
+        let filter = self.filter();
         let (Some(_), Some(info)) = (self.needed(), &self.info) else { return };
         let chosen = self.chosen();
         let all: Vec<&Caption> = self.doc.captions.iter().filter(|c| chosen.contains(&c.id)).collect();
         let words = all.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("\n");
         // CUE only hears of Ctrl+V if there is something on the clipboard.
         self.ctx.copy_text(if words.is_empty() { " ".into() } else { words });
-        let (what, it) = these(&all);
+        let (what, it) = these(&all, &filter);
         let all = all.into_iter().map(|c| (c.clone(), self.doc.speakers[c.speaker].clone())).collect();
         self.copies = Some(Copies { video: info.path.clone(), all });
         if cut {
@@ -2388,7 +2419,7 @@ impl App {
             self.doc.sort_by_time();
             self.reveal |= order(&self.doc) != before;
         }
-        let look = self.history.current().style.clone();
+        let (look, censor) = (self.history.current().style.clone(), self.history.current().censor.clone());
         let people = self.history.current().speakers.clone();
         if !self.history.commit(&self.doc) {
             return;
@@ -2400,14 +2431,18 @@ impl App {
                 self.settings.remember_friend(&s.name, s.color);
             }
         }
-        self.remember_look(&look);
+        self.remember_look(&look, &censor);
         self.keep_settings();
         self.save(!model::busy());
     }
 
     /// The next video of this shape starts with the same look, if it changed.
-    /// Only the place of the captions is not used again.
-    fn remember_look(&mut self, before: &Style) {
+    /// Only the place of the captions is not used again. And the next one of any
+    /// shape hides the same words.
+    fn remember_look(&mut self, before: &Style, censor: &Censor) {
+        if self.doc.censor != *censor {
+            self.settings.censor = self.doc.censor.clone();
+        }
         if let (true, Some(i)) = (self.doc.style != *before, &self.info) {
             *self.settings.style(i.width, i.height) = Some(self.doc.style.clone());
         }
@@ -2543,12 +2578,12 @@ impl App {
 
     pub fn undo(&mut self, redo: bool) {
         self.finish_edit();
-        let (old, look) = (self.doc.captions.clone(), self.doc.style.clone());
+        let (old, look, censor) = (self.doc.captions.clone(), self.doc.style.clone(), self.doc.censor.clone());
         let changed = if redo { self.history.redo(&mut self.doc) } else { self.history.undo(&mut self.doc) };
         if changed {
             self.tap = None;
             self.looping = None;
-            self.remember_look(&look);
+            self.remember_look(&look, &censor);
             self.keep_settings();
             self.tap_who = self.tap_who.filter(|w| *w < self.doc.speakers.len());
             // Go to what changed, or to the neighbour of what is gone.

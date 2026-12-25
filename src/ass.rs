@@ -235,4 +235,17 @@ mod tests {
         d.style.shadow = false;
         assert_eq!(script(&d, &Font::bundled(), 1920, 1080, None, None).matches("Dialogue:").count(), 1);
     }
+
+    #[test]
+    fn swear_words_have_stars_in_the_video() {
+        let mut d = Doc::default();
+        let s = d.speaker_index("K");
+        d.captions.push(Caption {
+            id: 1, speaker: s, text: "oh shit".into(), start: Some(0.0), end: Some(1.0), pos: None, scale: None, check: false,
+        });
+        let all = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, None);
+        assert_eq!(all(&d).matches("oh shit").count(), 2);
+        d.censor.level = crate::censor::Level::Medium;
+        assert_eq!((all(&d).matches("oh s**t").count(), all(&d).matches("shit").count()), (2, 0));
+    }
 }

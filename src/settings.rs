@@ -1,4 +1,5 @@
 //! What CUE remembers between videos: friends, looks, panel sizes, the theme.
+use crate::censor::Censor;
 use crate::model::Style;
 use crate::tools;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ pub struct Settings {
     /// The look last used for landscape and for vertical videos.
     pub wide: Option<Style>,
     pub tall: Option<Style>,
+    /// The words that got stars in the last video.
+    pub censor: Censor,
     pub sizes: Sizes,
     pub volume: Option<f32>,
     /// Fonts used last, by name. Newest first.

@@ -1,6 +1,7 @@
 //! CUE (Captioning Utility Engine): colour-coded, animated captions for short videos.
 pub mod app;
 pub mod ass;
+pub mod censor;
 pub mod credits;
 pub mod download;
 pub mod emoji;

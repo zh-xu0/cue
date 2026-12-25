@@ -9,7 +9,7 @@ use eframe::egui::{accesskit::Role, Color32, Modifiers, Rect};
 const TWO: &str = "[00:01.00 - 00:02.00] Kai: we need money\n[00:03.00 - 00:04.00] Zach: no money\n";
 
 /// The colours of the pixels along a line.
-fn pixels(h: &mut H, from: Pos2, to: Pos2) -> Vec<Color32> {
+pub fn pixels(h: &mut H, from: Pos2, to: Pos2) -> Vec<Color32> {
     let (picture, dots) = (h.render().unwrap(), h.ctx.pixels_per_point());
     let (first, way) = ((from * dots).floor() + vec2(0.5, 0.5), (to - from).normalized());
     (0..((to - from).length() * dots) as usize)
@@ -171,15 +171,21 @@ fn every_message_can_be_read_to_its_end() {
     let all: Vec<String> = code.split("say(").skip(1).filter_map(|s| s.trim_start_matches("format!(").strip_prefix('"')).map(|s| s.replace("\\\"", "\u{1}")).map(|s| s[..s.find('"').unwrap()].replace('\u{1}', "\"")).collect();
     assert!(all.len() > 20, "{all:?}");
     let (mut h, _d, _v) = ready(3, TWO);
+    // The button of the censor is as wide as it gets.
+    app(&mut h).doc.censor.level = cue::censor::Level::Medium;
     for wide in [1360.0, 1120.0] {
         h.set_size(vec2(wide, 860.0));
         for text in &all {
             app(&mut h).say(text.clone());
             h.run_steps(2);
+            let has = h.get_by_label(text).rect();
+            assert!(has.left() > h.get_by_label("Censor: Medium").rect().right() && has.top() > 0.0 && has.bottom() < 56.0, "{text:?} is at {has:?}");
+            // In the room that it takes, two lines are enough for all of it.
             let font = egui::TextStyle::Body.resolve(&h.ctx.global_style());
-            let needs = h.ctx.fonts_mut(|f| f.layout_no_wrap(text.clone(), font, Color32::WHITE).size().x);
-            let has = h.get_by_label(text).rect().width();
-            assert!(has > needs - 1.0, "only {has:.0} of {needs:.0} points of {text:?} in a window of {wide}");
+            let mut job = egui::text::LayoutJob::simple(text.clone(), font, Color32::WHITE, has.width() + 0.5);
+            job.wrap.max_rows = 2;
+            let all = h.ctx.fonts_mut(|f| f.layout_job(job));
+            assert!(!all.elided && all.size().y < has.height() + 1.0, "{text:?} is cut off in a window of {wide}");
         }
     }
 }

@@ -5,6 +5,7 @@ use crate::font::Lacks;
 use crate::model::Style;
 use crate::{tools, transcript};
 use eframe::egui::{Align2, StrokeKind, Widget};
+use std::borrow::Cow;
 
 pub fn captions(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
@@ -56,6 +57,7 @@ pub fn captions(app: &mut App, ui: &mut egui::Ui) {
     let (mut click, mut edit, mut more) = (None, None, None);
     let chosen = app.chosen();
     app.rows.clear();
+    let filter = app.filter();
     let mut rows = Vec::new();
     let seen = area.show_rows(ui, H, app.doc.captions.len(), |ui, range| {
         for i in range {
@@ -83,9 +85,10 @@ pub fn captions(app: &mut App, ui: &mut egui::Ui) {
             let (left, small) = (r.left() + 22.0, FontId::proportional(11.0));
             short_text(&p, pos2(left, r.top() + 9.0), &s.name, small, muted(), time.left() - 8.0 - left);
             let big = FontId::new(13.5, FontFamily::Name("bold".into()));
-            let (text, col) = if c.text.trim().is_empty() { ("no text".into(), muted()) } else { (c.text.replace('\n', " "), super::text()) };
+            let said = filter.hide(&c.text);
+            let (text, col) = if said.trim().is_empty() { ("no text".into(), muted()) } else { (said.replace('\n', " "), super::text()) };
             short_text(&p, pos2(left, r.top() + 24.0), &text, big, col, r.right() - 10.0 - left);
-            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("{}: {}", s.name, c.text)));
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("{}: {said}", s.name)));
             if resp.clicked() {
                 click = Some(c.id);
             }
@@ -439,6 +442,7 @@ fn several(app: &mut App, ui: &mut egui::Ui) {
 
 fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
     let id = app.doc.captions[i].id;
+    let censored = matches!(app.filter().hide(&app.doc.captions[i].text), Cow::Owned(_));
     let mut next = false;
     ui.push_id(id, |ui| {
         card(ui, |ui| {
@@ -472,6 +476,9 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
                 Lacks::Nothing => {}
                 Lacks::Some => note(ui, "This font does not have some of these letters, so they come from another font."),
                 Lacks::All => note(ui, "No font on this computer was found for some of these characters. The exported video may look different from the preview."),
+            }
+            if censored {
+                note(ui, "The video shows stars in this one.");
             }
             ui.horizontal(|ui| {
                 let doc = &mut app.doc;
@@ -686,11 +693,12 @@ fn style(app: &mut App, ui: &mut egui::Ui) {
 pub const TAP: f32 = 172.0;
 
 pub fn tap(app: &mut App, ui: &mut egui::Ui) {
+    let filter = app.filter();
     let Some(tap) = &app.tap else { return };
     let line = |k: usize| {
         let c = tap.queue.get(k).and_then(|id| app.caption(*id))?;
         let s = &app.doc.speakers[c.speaker];
-        Some((s.name.clone(), c.text.clone(), s.color))
+        Some((s.name.clone(), filter.hide(&c.text).into_owned(), s.color))
     };
     let (now, next) = (line(tap.done), line(tap.done + 1));
     let (held, done, total) = (tap.pressed.is_some(), tap.done, tap.queue.len());

@@ -651,6 +651,7 @@ fn everything_can_be_reached_on_a_low_screen() {
         (Dialog::Transcript, vec!["Use this transcript", "Cancel"]),
         (Dialog::Colours, vec!["Continue"]),
         (Dialog::Timing, vec!["Start tapping", "Close"]),
+        (Dialog::Censor, vec!["Close"]),
         (Dialog::Export, vec!["Close"]),
         (Dialog::Shortcuts, vec!["Close"]),
         (Dialog::Credits, vec!["Close"]),

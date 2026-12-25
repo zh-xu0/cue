@@ -10,6 +10,7 @@
 | `src/app.rs` | what the app is doing, and everything a button or key can start |
 | `src/transcript.rs` | reads and writes transcripts, SRT and VTT |
 | `src/layout.rs` | the size, place, lines and animation of every caption, for both the preview and the export |
+| `src/censor.rs`, `assets/swear-words.txt` | put stars into swear words. The second one is the list of them, to which words can be added |
 | `src/raster.rs`, `src/ui/preview.rs` | draw the captions in the app |
 | `src/ass.rs`, `src/export.rs` | draw them in the exported video, through FFmpeg and libass |
 | `src/font.rs`, `src/fonts.rs`, `src/shape.rs`, `src/emoji.rs` | fonts, languages whose letters join, and emoji |

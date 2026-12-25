@@ -1,6 +1,7 @@
 //! Transcript, colours, timing, export and error windows.
-use super::{accent, card, clock, heading, muted, named, note, plain, primary, small_heading, switch_row, tabs, warn};
+use super::{accent, card, clock, heading, muted, named, note, plain, primary, small_heading, switch_row, tabs, tally, warn};
 use crate::app::{App, Ask, Dialog, ExportAs, Tab};
+use crate::censor::Level;
 use crate::credits::{CREDITS, LICENCES, SOURCE};
 use crate::export::{Format, Kind, State, Video};
 use crate::timing::{Model, Status, LANGUAGES};
@@ -172,6 +173,7 @@ pub fn show(app: &mut App, root: &mut egui::Ui) {
         Dialog::Transcript => script(app, ui),
         Dialog::Colours => colours(app, ui),
         Dialog::Timing => timing(app, ui),
+        Dialog::Censor => censor(app, ui),
         Dialog::Export => export(app, ui),
         Dialog::Credits => credits(app, ui),
         Dialog::Shortcuts => shortcuts(ui, app.drops),
@@ -223,28 +225,12 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
     // Everything else must still fit under it in a small window.
     let warned = if app.parsed.warnings.is_empty() { 0.0 } else { 98.0 };
     let tall = (ui.ctx().content_rect().height() - 440.0 - warned).clamp(80.0, 220.0);
-    let gap = std::mem::replace(&mut ui.spacing_mut().scroll.floating_allocated_width, 0.0);
-    // The box stands still, and only the words in it scroll.
-    let frame = egui::Frame::new().fill(super::ink()).corner_radius(10).show(ui, |ui| {
-        egui::ScrollArea::vertical().id_salt("draft").max_height(tall).show(ui, |ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut app.draft)
-                    .id(Id::unique("draft").with(app.drafts))
-                    .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 6)))
-                    .desired_rows((tall / 20.0) as usize)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("[00:13.50 - 00:14.40] Kai: guys we haven't-\nZach: no such thing"),
-            )
-        })
-    });
-    ui.spacing_mut().scroll.floating_allocated_width = gap;
-    let edit = frame.inner.inner;
-    let line = if edit.has_focus() { egui::Stroke::new(1.0, super::accent_text()) } else { egui::Stroke::new(1.0, super::line()) };
-    ui.painter().rect_stroke(frame.response.rect, 10.0, line, egui::StrokeKind::Inside);
-    if edit.changed() {
+    let edit = egui::TextEdit::multiline(&mut app.draft)
+        .id(Id::unique("draft").with(app.drafts))
+        .hint_text("[00:13.50 - 00:14.40] Kai: guys we haven't-\nZach: no such thing");
+    if long_box(ui, "Transcript", tall, edit).changed() {
         app.read_draft();
     }
-    named(edit, "Transcript");
     let p = &app.parsed;
     if !p.lines.is_empty() {
         let mut names: Vec<String> = p.lines.iter().map(|l| l.speaker.to_lowercase()).collect();
@@ -287,6 +273,27 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
         close = ui.add(plain("Cancel")).clicked();
     });
     close
+}
+
+/// A box for many words. It stands still, and only the words in it scroll.
+fn long_box(ui: &mut egui::Ui, name: &str, tall: f32, edit: egui::TextEdit) -> egui::Response {
+    let (usual, high) = (ui.spacing().scroll, tall - 6.0);
+    let bar = &mut ui.spacing_mut().scroll;
+    (bar.floating_allocated_width, bar.bar_outer_margin) = (0.0, 1.0);
+    // What scrolls keeps away from the edge: the shade where the words go on,
+    // and the scroll bar, would stick out of the round corners.
+    let frame = egui::Frame::new().fill(super::ink()).corner_radius(10).inner_margin(3).show(ui, |ui| {
+        let long = egui::Rect::from_min_size(ui.cursor().min + vec2(0.0, 5.0), vec2(0.0, high - 10.0));
+        egui::ScrollArea::vertical().id_salt(name).max_height(high).scroll_bar_rect(long).show(ui, |ui| {
+            let room = egui::Frame::NONE.inner_margin(egui::Margin { left: 7, right: 11, top: 3, bottom: 3 });
+            ui.add(edit.frame(room).desired_rows(1).min_size(vec2(0.0, high)).desired_width(f32::INFINITY))
+        })
+    });
+    ui.spacing_mut().scroll = usual;
+    let edit = frame.inner.inner;
+    let line = if edit.has_focus() { super::accent_text() } else { super::line() };
+    ui.painter().rect_stroke(frame.response.rect, 10.0, egui::Stroke::new(1.0, line), egui::StrokeKind::Inside);
+    named(edit, name)
 }
 
 /// CUE listens to the video and writes its captions.
@@ -480,6 +487,62 @@ fn ways(app: &mut App, ui: &mut egui::Ui, left: usize) -> bool {
     why_not(app, ui);
     });
     false
+}
+
+/// Which words get stars, and how many did.
+fn censor(app: &mut App, ui: &mut egui::Ui) -> bool {
+    ui.set_width(480.0);
+    heading(ui, "Censor words");
+    middle(ui, 130.0, |ui| {
+        note(ui, "Puts stars in them, as in f**k. Only the captions change, not the sound.");
+        let c = &mut app.doc.censor;
+        tabs(ui, &mut c.level, &[(Level::Off, "Off"), (Level::Own, "Own words"), (Level::Low, "Low"), (Level::Medium, "Medium"), (Level::High, "High")]);
+        note(ui, match c.level {
+            Level::Off => "Every word is shown as it is.",
+            Level::Own => "No swear words, only the ones you add below.",
+            Level::Low => "Also the worst swear words: f**k, c**t and slurs.",
+            Level::Medium => "Also s**t, b**ch, a**hole, d**k and the like.",
+            Level::High => "Also mild ones: d**n, h**l, c**p, a*s.",
+        });
+        ui.add_space(4.0);
+        small_heading(ui, "Your own words");
+        let before = c.words.len();
+        let edit = egui::TextEdit::multiline(&mut c.words)
+            .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
+            .hint_text("For example: poop, pineapple");
+        let edit = long_box(ui, "Words to censor", 70.0, edit);
+        if edit.gained_focus() {
+            super::forget_undo(ui.ctx(), edit.id);
+        }
+        // Whoever adds a word wants it to have stars.
+        if c.level == Level::Off && c.words.len() > before {
+            c.level = Level::Own;
+        }
+        // Enter is done, as in the text of a caption.
+        if edit.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift) {
+            edit.surrender_focus();
+        }
+        note(ui, "In any language, with commas between them. \"poop\" also finds \"poops\" and \"pooping\".");
+        if !c.on() || app.doc.captions.is_empty() {
+            return;
+        }
+        let found = app.censored();
+        let all = found.iter().map(|f| f.times).sum();
+        ui.add_space(4.0);
+        small_heading(ui, &format!("Censored in this video: {}", tools::count(all, "word")));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for f in found.iter() {
+                let r = tally(ui, &f.word, f.times);
+                // Such as "f**king" and "motherf**ker", which count as one word.
+                if f.forms.len() > 1 || f.forms[0].0 != f.word {
+                    r.on_hover_text(f.forms.iter().map(|(w, n)| format!("{w}: {n}")).collect::<Vec<_>>().join("\n"));
+                }
+            }
+        });
+    });
+    ui.add_space(2.0);
+    ui.add(plain("Close")).clicked()
 }
 
 fn export(app: &mut App, ui: &mut egui::Ui) -> bool {

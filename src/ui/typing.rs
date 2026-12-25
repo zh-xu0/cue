@@ -43,7 +43,7 @@ pub fn place(app: &mut App, id: u64) -> Option<Placed> {
     let beside = |c: &&Caption| c.span().is_some_and(|(a, b)| a < end && start < b);
     let mut captions: Vec<Caption> = app.doc.captions.iter().filter(beside).cloned().collect();
     captions.iter_mut().filter(|c| c.id == id).for_each(|c| c.text = "x".into());
-    let doc = Doc { captions, speakers: app.doc.speakers.clone(), style: app.doc.style.clone() };
+    let doc = Doc { captions, speakers: app.doc.speakers.clone(), style: app.doc.style.clone(), censor: app.doc.censor.clone() };
     let info = app.info.as_ref()?;
     let all = layout::place(&doc, &app.font, info.width, info.height);
     let p = all.into_iter().find(|p| doc.captions[p.index].id == id)?;
@@ -189,7 +189,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, view: Rect, k: f32, p: &Placed) ->
     }
 
     // The same words are wrapped as they will be once they are in the caption.
-    let mut alone = Doc { captions: vec![c.clone()], speakers: app.doc.speakers.clone(), style: app.doc.style.clone() };
+    let mut alone = Doc { captions: vec![c.clone()], speakers: app.doc.speakers.clone(), style: app.doc.style.clone(), ..Default::default() };
     let (w, h, old) = (info.width, info.height, text.clone());
     let mut layouter = |ui: &egui::Ui, text: &dyn TextBuffer, _: f32| {
         if text.as_str() == old {

@@ -269,6 +269,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     app.timeline.blocks.clear();
     let chosen = app.chosen();
+    let filter = app.filter();
     let spans: Vec<_> = app.doc.captions.iter().map(|c| c.span().map(|(a, b)| (c.speaker, a, b))).collect();
     for (c, (lane, of)) in app.doc.captions.iter().zip(lanes(&spans)) {
         let Some((a, b)) = c.span() else { continue };
@@ -292,7 +293,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let ink = on_colour(colour);
             let size = if of > 1 { (high * 0.7).min(row * 0.42).clamp(8.0, 13.0) } else { (row * 0.42).clamp(10.5, 15.0) };
             let font = FontId::proportional(size);
-            short_line(&clip, r.left_center() + vec2(8.0, 0.0), &c.text.replace('\n', " "), font, ink, r.width() - 12.0);
+            short_line(&clip, r.left_center() + vec2(8.0, 0.0), &filter.hide(&c.text).replace('\n', " "), font, ink, r.width() - 12.0);
         }
         // Beside a block is near enough, but not on another one.
         let near = |m: &egui::Pos2| r.contains(*m) || over.is_none() && r.expand2(vec2(3.0, 0.0)).contains(*m);

@@ -170,6 +170,20 @@ pub fn name_button(ui: &mut egui::Ui, name: &str, tip: &str, cross: &str) -> (Re
     (a.on_hover_text(tip), b.on_hover_text(cross))
 }
 
+/// A word and how many there are of it, in one piece.
+pub fn tally(ui: &mut egui::Ui, word: &str, n: usize) -> Response {
+    let mut job = egui::text::LayoutJob::default();
+    let font = FontId::new(12.5, super::bold_family());
+    job.append(word, 0.0, egui::TextFormat::simple(font.clone(), super::text()));
+    job.append(&n.to_string(), 8.0, egui::TextFormat::simple(font, accent_text()));
+    let galley = ui.painter().layout_job(job);
+    let (r, resp) = ui.allocate_exact_size(galley.size() + vec2(22.0, 10.0), Sense::hover());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{word}: {n}")));
+    ui.painter().rect_filled(r, 18.0, raised());
+    ui.painter().galley(r.center() - galley.size() / 2.0, galley, super::text());
+    resp
+}
+
 /// A line in a menu. `key` does the same and is shown at its end.
 pub fn menu_item(ui: &mut egui::Ui, icon: Icon, label: &str, key: &str, on: bool) -> bool {
     ui.add_enabled_ui(on, |ui| {

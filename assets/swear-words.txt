@@ -1,0 +1,102 @@
+# The swear words that the "Censor" button of CUE knows, in English.
+#
+# They are here for one reason: so that CUE can find them in captions and put
+# stars into them. Each level also hides the words of the levels before it.
+#
+# CUE finds the usual endings by itself, so "piss" is also "pisses", "pissed"
+# and "pissing". The words of one line are counted together, under the first of
+# them. A line that begins with a space goes on with the one before.
+#   *word       also at the end of a longer word
+#   word*       also at the start of one
+#   dumb|ass    the stars go into the part after the line: dumba*s
+#
+# To add one, put it here and run "cargo test censor". The words under [fine]
+# never get stars from these levels.
+
+# Only the worst ones: what gets a video into trouble almost everywhere.
+[low]
+*fuck*, *fuuck*, fuk, fuker, fukin, fuking, fukkin
+cunt, cunty, cuntier, cuntiest, cuntface
+cocksucker, cocksucking
+nigger
+nigga, niggah, niggaz
+faggot, faggotry, faggy
+fag
+retard
+tranny
+shemale
+chink
+spic
+kike
+gook
+coon
+jap
+paki
+wetback
+beaner
+raghead
+towelhead
+dyke
+
+# Strong ones, which many people say.
+[medium]
+*shit, *shiit, *shitter, *shitty, shittier, shittiest, shittin, shite, shitey,
+ shitass, shitbag, shitbird, shitbox, shitcan, shitcoin, shitface, shitfest,
+ shithead, shitheel, shithole, shithouse, shitless, shitlist, shitload,
+ shitlord, shitpost, shitposter, shitshow, shitstain, shitstorm, shitton
+*bitch*, biatch
+asshole*
+arsehole*
+asshat
+asswipe
+assclown
+assface
+bastard*
+dick, dickhead, dickbag, dickface, dickish, dickless, dickpic, dickwad
+cock, cockblock, cockblocker, cockhead
+prick
+pussy
+twat
+*whore*
+slut, slutty
+douche, douchebag, douchey
+wank, wanker
+bellend
+knobhead
+tits, titty, tittie
+cum, cumshot
+jizz
+blowjob
+handjob
+rimjob
+skank, skanky
+
+# Mild ones, which are fine for some people.
+[high]
+*damn, *damnit, *dammit, god|dam, god|damit, god|dammit
+hell, hellhole
+crap, crappy, crappier, crappiest, crapper, crapload, bull|crap
+ass, dumb|ass, jack|ass, smart|ass, bad|ass, fat|ass, lard|ass, hard|ass, kick|ass
+arse
+piss, pisser, pissin, pissy
+bollocks, bollock
+bugger
+tosser
+turd
+
+# Ordinary words, names and phrases with one of the words above in them.
+[fine]
+mishit
+damning
+cocked, cocking
+pricked, pricking
+craps, crappies
+chinks in, chink in the
+spic and span
+maine coon
+van dyke, moby dick, dick van, dick cheney, dick grayson, dick tracy
+cum laude
+bastard sword
+cock and bull, cock a doodle doo, cock eyed
+pussy cat, pussy willow, pussy riot
+hell's kitchen, hells angels, hell's angels

@@ -9,6 +9,7 @@ pub mod typing;
 pub mod widgets;
 
 use crate::app::{App, Dialog};
+use crate::censor::Level;
 use crate::update::{self, State};
 use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Id, Rect, RichText, Sense, Stroke, TextStyle};
 use icons::Icon;
@@ -522,6 +523,19 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
                 app.stop();
                 app.dialog = Some(Dialog::Timing);
             }
+            // Says so while it is on, as the text box still has the real words.
+            let wide = ui.ctx().content_rect().width() > 1100.0;
+            let censor = match app.doc.censor.level {
+                Level::Low if wide => "Censor: Low",
+                Level::Medium if wide => "Censor: Medium",
+                Level::High if wide => "Censor: High",
+                _ if app.doc.censor.on() => "Censor: On",
+                _ => "Censor",
+            };
+            if ui.add(plain(censor)).on_hover_text("Put stars in swear words, or in words of your own").clicked() {
+                app.stop();
+                app.dialog = Some(Dialog::Censor);
+            }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
@@ -542,7 +556,13 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
                 let warning = egui::Label::new(bold("Not saved", 12.5).color(warn())).sense(Sense::hover());
                 ui.add(warning).on_hover_text(format!("CUE keeps trying. Is the drive full or unplugged?\n{e}"));
             }
-            ui.add(egui::Label::new(RichText::new(app.message()).color(muted())).truncate());
+            // A long one takes two lines if there is little room. Without any
+            // it is left out.
+            if ui.available_width() > 40.0 {
+                let mut said = egui::text::LayoutJob::simple(app.message(), TextStyle::Body.resolve(ui.style()), muted(), 0.0);
+                said.wrap.max_rows = 2;
+                ui.add(egui::Label::new(said).wrap());
+            }
         });
     });
 }

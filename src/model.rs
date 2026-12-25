@@ -1,4 +1,5 @@
 //! The project document: everything that is saved, undone and exported.
+use crate::censor::Censor;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -174,6 +175,9 @@ pub struct Doc {
     pub speakers: Vec<Speaker>,
     pub captions: Vec<Caption>,
     pub style: Style,
+    /// Which words are shown and exported with stars in them.
+    #[serde(default)]
+    pub censor: Censor,
 }
 
 impl Doc {
@@ -183,6 +187,15 @@ impl Doc {
 
     pub fn untimed(&self) -> usize {
         self.captions.iter().filter(|c| c.span().is_none()).count()
+    }
+
+    /// The captions and names as others see them, with nothing left to hide.
+    pub fn shown(&self) -> Doc {
+        let (filter, mut doc) = (self.censor.filter(), Doc { censor: Censor::default(), ..self.clone() });
+        for text in doc.captions.iter_mut().map(|c| &mut c.text).chain(doc.speakers.iter_mut().map(|s| &mut s.name)) {
+            *text = filter.hide(text).into_owned();
+        }
+        doc
     }
 
     /// Puts the captions in the order in which they are spoken. Those without a

@@ -482,7 +482,7 @@ mod tests {
         for font in crate::font::INCLUDED {
             let (font, mut wraps) = (Font::open(std::path::Path::new(font.1)).unwrap(), Wraps::default());
             let clock = std::time::Instant::now();
-            place_with(&d, &font, 1080, 1920, &mut wraps);
+            place_with(&d, &font, 1080, 1920, None, &mut wraps);
             println!("{}: the first time {:?}", font.family, clock.elapsed());
             assert!(cfg!(debug_assertions) || clock.elapsed().as_millis() < 600);
         }
@@ -502,11 +502,11 @@ mod tests {
         stand_in("\u{E01}", Script::Thai).expect("a Thai font");
         println!("finding a font: {:?}", clock.elapsed());
         let clock = std::time::Instant::now();
-        place_with(&d, &font, 1080, 1920, &mut wraps);
+        place_with(&d, &font, 1080, 1920, None, &mut wraps);
         println!("the first time: {:?}", clock.elapsed());
         d.style.size *= 1.1;
         let clock = std::time::Instant::now();
-        let p = place_with(&d, &font, 1080, 1920, &mut wraps);
+        let p = place_with(&d, &font, 1080, 1920, None, &mut wraps);
         println!("another size: {:?}", clock.elapsed());
         assert!(p.iter().any(|p| p.lines.len() > 1) && p.iter().all(|p| p.width <= 1080.0));
         // A build without optimisation is many times slower.

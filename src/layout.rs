@@ -1,7 +1,9 @@
 //! The single place where caption size, wrapping, position and animation are
 //! worked out. Preview and export both use it.
+use crate::censor::Censor;
 use crate::font::Font;
 use crate::model::{Doc, Style};
+use std::cell::LazyCell;
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -133,23 +135,36 @@ fn wrap(text: &str, max: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
     out
 }
 
-/// Lines worked out before, by text, size and room. For one font only.
+/// What was worked out before, for one font only.
 #[derive(Default)]
-pub struct Wraps(HashMap<(String, u32, u32), (Vec<String>, f32)>);
+pub struct Wraps {
+    /// The lines of a text and their width, by size and room.
+    lines: HashMap<(String, u32, u32), (Vec<String>, f32)>,
+    /// Texts with the stars of this censor.
+    shown: HashMap<String, String>,
+    censor: Censor,
+}
 
 /// Lays out every timed caption. Order follows start time.
 pub fn place(doc: &Doc, font: &Font, w: u32, h: u32) -> Vec<Placed> {
-    place_with(doc, font, w, h, &mut Wraps::default())
+    place_with(doc, font, w, h, None, &mut Wraps::default())
 }
 
-pub fn place_with(doc: &Doc, font: &Font, w: u32, h: u32, wraps: &mut Wraps) -> Vec<Placed> {
+/// The caption that is being `typed` in shows its real words.
+pub fn place_with(doc: &Doc, font: &Font, w: u32, h: u32, typed: Option<u64>, wraps: &mut Wraps) -> Vec<Placed> {
     let (wf, hf) = (w as f32, h as f32);
     let face = font.face();
     let st = &doc.style;
-    // Dragging a slider makes new sizes all the time.
-    if wraps.0.len() > 1000 + 4 * doc.captions.len() {
-        wraps.0.clear();
+    // Dragging a slider makes new sizes all the time, and typing new texts.
+    let most = 1000 + 4 * doc.captions.len();
+    if wraps.lines.len() > most {
+        wraps.lines.clear();
     }
+    if wraps.shown.len() > most || wraps.censor != doc.censor {
+        (wraps.shown, wraps.censor) = (HashMap::new(), doc.censor.clone());
+    }
+    // Only needed for texts that are new.
+    let filter = LazyCell::new(|| doc.censor.filter());
     let mut order: Vec<usize> =
         (0..doc.captions.len()).filter(|&i| doc.captions[i].span().is_some()).collect();
     order.sort_by(|&a, &b| {
@@ -164,13 +179,18 @@ pub fn place_with(doc: &Doc, font: &Font, w: u32, h: u32, wraps: &mut Wraps) -> 
         let sp = &doc.speakers[c.speaker];
         let (start, end) = c.span().unwrap();
         let [px, py] = c.pos.or(sp.pos).unwrap_or(st.pos);
+        let text: &str = if typed == Some(c.id) || !doc.censor.on() {
+            &c.text
+        } else {
+            wraps.shown.entry(c.text.clone()).or_insert_with(|| filter.hide(&c.text).into_owned())
+        };
         let mut set = |fs: f32| -> Option<Placed> {
             // Beside an edge there is less room, but some must be left.
             let room = 2.0 * px.min(1.0 - px) * wf - 2.0 * side * fs;
             let max = (st.max_width * wf).min(room.max(0.3 * wf));
-            let key = (c.text.clone(), fs.to_bits(), max.to_bits());
-            let (lines, width) = wraps.0.entry(key).or_insert_with(|| {
-                let lines = wrap(&c.text, max, |s| font.width(&face, s, fs));
+            let key = (text.to_string(), fs.to_bits(), max.to_bits());
+            let (lines, width) = wraps.lines.entry(key).or_insert_with(|| {
+                let lines = wrap(text, max, |s| font.width(&face, s, fs));
                 let width = lines.iter().map(|l| font.width(&face, l, fs)).fold(0.0, f32::max);
                 (lines, width)
             }).clone();
@@ -375,16 +395,28 @@ mod tests {
         let lines: Vec<(&str, String, f64, f64)> = (0..3000).map(|i| ("A", format!("{text} {i}"), i as f64, i as f64 + 1.5)).collect();
         let lines: Vec<_> = lines.iter().map(|l| (l.0, l.1.as_str(), l.2, l.3)).collect();
         let (mut d, font, mut wraps) = (doc(&lines), Font::bundled(), Wraps::default());
-        let first = place_with(&d, &font, 1080, 1920, &mut wraps);
+        let first = place_with(&d, &font, 1080, 1920, None, &mut wraps);
         d.captions[5].start = Some(5.2);
         let clock = std::time::Instant::now();
-        let second = place_with(&d, &font, 1080, 1920, &mut wraps);
+        let second = place_with(&d, &font, 1080, 1920, None, &mut wraps);
         println!("one more time: {:?}", clock.elapsed());
         // A build without optimisation is many times slower.
         let limit = if cfg!(debug_assertions) { 10 } else { 1 } * 150;
         assert!(clock.elapsed().as_millis() < limit);
         assert_eq!((first.len(), &first[9]), (second.len(), &second[9]));
         assert_eq!(place(&d, &font, 1080, 1920), second);
+        // With other words to hide, only the captions that have one are wrapped
+        // again, as this happens with every key while they are typed.
+        d.captions[9].text = "what the fuck".into();
+        d.censor.level = crate::censor::Level::High;
+        let clock = std::time::Instant::now();
+        let third = place_with(&d, &font, 1080, 1920, None, &mut wraps);
+        println!("with stars: {:?}", clock.elapsed());
+        assert!(clock.elapsed().as_millis() < limit);
+        assert_eq!(third[9].lines.join(" "), "what the f**k");
+        assert_eq!(place(&d, &font, 1080, 1920), third);
+        let typed = place_with(&d, &font, 1080, 1920, Some(9), &mut wraps);
+        assert_eq!(typed[9].lines.join(" "), "what the fuck");
     }
 
     #[test]
