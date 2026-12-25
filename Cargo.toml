@@ -51,3 +51,7 @@ panic = "unwind"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["wgpu"] }
+
+# For the test that presses keys on real Windows.
+[target.'cfg(windows)'.dev-dependencies]
+egui-winit = { version = "0.38", default-features = false }
