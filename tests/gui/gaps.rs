@@ -154,6 +154,101 @@ fn of_two_that_overlap_the_later_one_is_followed() {
     wait(&mut h, "the inner caption", |a| a.selected == Some(second));
 }
 
+/// The mouse on the timeline above the captions.
+fn over(h: &mut H, t: f64) -> Pos2 {
+    let a = app(h);
+    let (first, last) = (a.doc.captions[0].clone(), a.doc.captions.iter().rfind(|c| c.span().is_some()).unwrap().clone());
+    let left = |id: u64| a.timeline.block(id).unwrap().left() as f64;
+    let ((x, from), (y, to)) = ((left(first.id), first.start.unwrap()), (left(last.id), last.start.unwrap()));
+    pos2((x + (t - from) * (y - x) / (to - from)) as f32, a.timeline.block_top() - 8.0)
+}
+
+#[test]
+fn the_selection_follows_the_mouse_on_the_timeline() {
+    let (mut h, _d, _v) = ready(8, "[00:01.00 - 00:05.00] Kai: long\n[00:02.00 - 00:03.00] Zach: inside\n[00:06.00 - 00:07.00] Zach: later\n");
+    let ids: Vec<u64> = (0..3).map(|i| app_id(&mut h, i)).collect();
+    app(&mut h).select_only(None);
+    h.run_steps(2);
+    let start = over(&mut h, 0.4);
+    h.hover_at(start);
+    h.step();
+    h.drag_at(start);
+    h.step();
+    let mut to = |t: f64| {
+        let at = over(&mut h, t);
+        h.hover_at(at);
+        h.run_steps(2);
+        let a = app(&mut h);
+        assert!((a.t - t).abs() < 0.03 && a.timeline.scrubbing(), "{} instead of {t}", a.t);
+        a.selected.map(|id| ids.iter().position(|i| *i == id).unwrap())
+    };
+    // Of two at the same moment it is the one that began last, both ways, and
+    // where nobody speaks the last one stays.
+    let seen = [0.6, 1.5, 2.5, 4.0, 5.5, 6.5, 5.5, 4.0, 2.5, 1.5, 0.6].map(&mut to);
+    assert_eq!(seen, [None, Some(0), Some(1), Some(0), Some(0), Some(2), Some(2), Some(0), Some(1), Some(0), Some(0)]);
+    to(2.5);
+    let end = over(&mut h, 2.5);
+    h.drop_at(end);
+    h.run_steps(3);
+    assert!(!app(&mut h).timeline.scrubbing());
+
+    // One that was clicked stays, although the other one began later.
+    app(&mut h).select_only(Some(ids[0]));
+    let (a, b) = (over(&mut h, 2.3), over(&mut h, 2.8));
+    drag(&mut h, a, b);
+    assert_eq!(app(&mut h).selected, Some(ids[0]));
+    // A click there selects as well.
+    let at = over(&mut h, 6.5);
+    h.hover_at(at);
+    h.step();
+    h.drag_at(at);
+    h.step();
+    h.drop_at(at);
+    h.run_steps(3);
+    assert_eq!(app(&mut h).selected, Some(ids[2]));
+    // A group stays together, and one without a time waits for it.
+    app(&mut h).choose_all();
+    let (a, b) = (over(&mut h, 1.5), over(&mut h, 2.5));
+    drag(&mut h, a, b);
+    assert_eq!(app(&mut h).chosen().len(), 3);
+    app(&mut h).group.clear();
+    (app(&mut h).doc.captions[2].start, app(&mut h).doc.captions[2].end) = (None, None);
+    app(&mut h).select_only(Some(ids[2]));
+    h.run_steps(2);
+    let (a, b) = (over(&mut h, 1.2), over(&mut h, 1.8));
+    drag(&mut h, a, b);
+    assert_eq!(app(&mut h).selected, Some(ids[2]));
+}
+
+/// The caption is selected on the way, but it still moves as in the video.
+#[test]
+fn effects_can_be_seen_while_the_mouse_looks_through_the_video() {
+    let (mut h, _d, _v) = ready(6, "[00:01.00 - 00:03.00] Kai: money\n[00:04.00 - 00:05.00] Kai: later\n");
+    app(&mut h).doc.style.effects = vec![cue::effect::Effect::new(cue::effect::Kind::FadeOut)];
+    app(&mut h).doc.style.effects[0].pace = 600.0;
+    app(&mut h).select_only(None);
+    h.run_steps(2);
+    let (a, b) = (over(&mut h, 2.0), over(&mut h, 2.97));
+    h.hover_at(a);
+    h.step();
+    h.drag_at(a);
+    h.step();
+    h.hover_at(b);
+    settle(&mut h);
+    let held = h.render().unwrap();
+    shot(&mut h, "105-scrub");
+    h.drop_at(b);
+    settle(&mut h);
+    let rests = h.render().unwrap();
+    let p = app(&mut h).layout()[0].clone();
+    let stage = app(&mut h).stage;
+    let k = stage.width() / 640.0;
+    let (x, y) = ((stage.left() + p.x * k) as u32, (stage.top() + p.y * k) as u32);
+    let white = |img: &dyn Fn(u32, u32) -> [u8; 4]| (x - 40..x + 40).filter(|x| img(*x, y)[..3].iter().all(|v| *v > 235)).count();
+    let (gone, there) = (white(&|x, y| held.get_pixel(x, y).0), white(&|x, y| rests.get_pixel(x, y).0));
+    assert!(app(&mut h).selected.is_some() && gone == 0 && there > 10, "{gone} {there}");
+}
+
 #[test]
 fn a_new_name_does_not_bring_a_colour_that_somebody_has() {
     let (mut h, _d, _v) = ready(3, TWO);

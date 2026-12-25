@@ -129,7 +129,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     }
     // The selected one is full size while the video stands still, or a new one
     // would be tiny: it begins right at the playhead.
-    let whole = app.selected.filter(|_| app.player.is_none());
+    // While the mouse looks through the video, it is as it is at that moment.
+    let whole = app.selected.filter(|_| app.player.is_none() && !app.timeline.scrubbing());
     let whole = |p: &Placed| typed.as_ref().is_some_and(|w| w.index == p.index) || whole == Some(app.doc.captions[p.index].id);
     let whole: Vec<bool> = now.iter().map(whole).collect();
     // How they move is shown once when it was changed, also while the video
@@ -239,7 +240,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         }
     }
 
-    let one = now.iter().find(|p| chosen == [id_of(p)] && app.player.is_none() && app.drag.is_none()).map(|p| {
+    let one = now.iter().find(|p| chosen == [id_of(p)] && app.player.is_none() && app.drag.is_none() && !app.timeline.scrubbing()).map(|p| {
         let c = &app.doc.captions[p.index];
         let size = st.size * c.scale.or(app.doc.speakers[c.speaker].scale).unwrap_or(1.0);
         // One with a place of its own grows around its middle, others up from their last line.

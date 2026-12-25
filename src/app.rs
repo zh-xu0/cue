@@ -1451,12 +1451,39 @@ impl App {
         late
     }
 
+    /// The caption at this moment. Of several, the one that began last.
+    fn spoken(&self, t: f64) -> Option<u64> {
+        let spans = self.doc.captions.iter().filter_map(|c| c.span().map(|s| (c.id, s)));
+        let now = spans.filter(|(_, (a, b))| *a <= t && t < *b);
+        now.max_by(|a, b| a.1 .0.total_cmp(&b.1 .0)).map(|n| n.0)
+    }
+
+    /// One without a time waits for it, and a group is there to be changed
+    /// together. Moving through the video does not take them away.
+    fn keeps_selection(&self) -> bool {
+        self.selected.and_then(|id| self.caption(id)).is_some_and(|c| c.span().is_none()) || self.chosen().len() > 1
+    }
+
+    /// The mouse moved the playhead here from another moment. As while it
+    /// plays, the caption that is reached is selected. One that was chosen by
+    /// hand stays until the next one begins, also where they overlap.
+    pub fn follow_scrub(&mut self, from: f64) {
+        if self.tap.is_some() || self.keeps_selection() {
+            return;
+        }
+        let here = self.selected.and_then(|id| self.caption(id)?.span()).is_some_and(|(a, b)| a <= self.t && self.t < b);
+        let Some(id) = self.spoken(self.t).filter(|id| !here || self.spoken(from) != Some(*id)) else { return };
+        if self.selected != Some(id) {
+            self.select_only(Some(id));
+            self.reveal = true;
+        }
+    }
+
     /// While the video plays, the caption that is being spoken is the selected
     /// one, so that every key changes what is on the screen.
     fn follow(&mut self) {
         let busy = self.tap.is_some() || self.looping.is_some() || self.once.is_some() || self.dialog.is_some();
-        let untimed = self.selected.and_then(|id| self.caption(id)).is_some_and(|c| c.span().is_none());
-        if self.player.is_none() || busy || untimed || self.chosen().len() > 1 {
+        if self.player.is_none() || busy || self.keeps_selection() {
             return;
         }
         // What an open menu does is for the caption that it was opened on.
@@ -1467,9 +1494,7 @@ impl App {
         if self.begun.is_some() {
             return;
         }
-        let spans = self.doc.captions.iter().filter_map(|c| c.span().map(|s| (c.id, s)));
-        let now = spans.filter(|(_, (a, b))| *a <= self.t && self.t < *b).max_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
-        if let Some((id, _)) = now.filter(|n| Some(n.0) != self.heard) {
+        if let Some(id) = self.spoken(self.t).filter(|id| Some(*id) != self.heard) {
             self.heard = Some(id);
             if self.selected != Some(id) {
                 self.select_only(Some(id));

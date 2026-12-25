@@ -45,6 +45,8 @@ pub struct Timeline {
     /// How far the rows are scrolled up, in points.
     down: f32,
     drag: Option<Drag>,
+    /// The mouse holds the playhead.
+    scrubbing: bool,
     /// Esc was pressed, so the mouse does nothing until it is let go.
     ignore: bool,
     /// Where each visible block was last drawn.
@@ -63,6 +65,9 @@ pub struct Timeline {
 impl Timeline {
     pub fn block(&self, id: u64) -> Option<Rect> {
         self.blocks.iter().find(|b| b.0 == id).map(|b| b.1)
+    }
+    pub fn scrubbing(&self) -> bool {
+        self.scrubbing
     }
     /// First and last second in view.
     pub fn view(&self) -> (f64, f64) {
@@ -87,7 +92,7 @@ impl Timeline {
 impl Default for Timeline {
     fn default() -> Self {
         Timeline {
-            zoom: 0.0, scroll: 0.0, down: 0.0, drag: None, ignore: false, blocks: Vec::new(), span: 0.0, width: 0.0,
+            zoom: 0.0, scroll: 0.0, down: 0.0, drag: None, scrubbing: false, ignore: false, blocks: Vec::new(), span: 0.0, width: 0.0,
             handle: Rect::ZERO, hold: None, top: 0.0, was: (0.0, false),
         }
     }
@@ -328,6 +333,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     }
 
+    if app.timeline.scrubbing && !ui.input(|i| i.pointer.any_down()) {
+        app.timeline.scrubbing = false;
+        ui.ctx().request_repaint();
+    }
     // The names have clicks of their own.
     let beside = ui.input(|i| i.pointer.press_origin()).is_some_and(|o| o.x < track.left());
     if app.tap.is_some() || beside {
@@ -404,7 +413,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     } else if (resp.dragged_by(PointerButton::Primary) || pressed) && at.is_some() {
-        let t = t_of(at.unwrap().x);
+        app.timeline.scrubbing = true;
+        let (t, from) = (t_of(at.unwrap().x), app.t);
         if (t - app.t).abs() > 1e-6 {
             if pressed {
                 app.stop();
@@ -412,6 +422,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             } else {
                 app.scrub(t);
             }
+            app.follow_scrub(from);
         }
     }
     if !ui.input(|i| i.pointer.any_down()) {
