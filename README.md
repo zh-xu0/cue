@@ -1,121 +1,116 @@
-# CUE (Captioning Utility Engine)
+<h1><img src="assets/icon/icon.svg" width="40" alt=""> CUE</h1>
 
-CUE adds colour-coded, animated captions to videos. Give it a video and say who said what, pick a colour for each person, and export. It works on Windows and Linux, with landscape and vertical videos.
+**Captions for videos of people talking over each other.** CUE (Captioning Utility Engine) gives every person a colour, makes each caption pop in when it is said, and stacks them when everybody talks at once. It can write the captions for you.
 
-Free and open source, and your videos never leave your computer. **[Download for Windows](https://github.com/zh-xu0/CUE/releases/latest/download/CUE-windows.zip)** (about 115 MB) or [build it on Linux](#linux).
+Free and open source, for Windows and Linux. Your videos never leave your computer.
 
-![CUE with a video of a campsite at sunset. Two people talk at once, one captioned in green and one in white, and every caption is on a timeline below.](.github/screenshot.png)
+**[Download for Windows](https://github.com/zh-xu0/CUE/releases/latest)** (about 110 MB, nothing to install) · [Linux](#linux)
 
-The captions in the finished video:
+![CUE in use. A caption is double-clicked on the video and a word is typed, a corner is pulled to make the captions larger, they are dragged higher, and a press on 2 turns one caption green for the second person. Then the video plays with all captions.](.github/demo.webp)
+
+And this is the finished video:
 
 ![Captions pop in one after another over a campsite at sunset, in a colour for each person. When two people talk at once, their captions stack.](.github/captions.webp)
 
+## Why CUE
+
+Captioning is the slowest part of making a video with friends. In most editors every line is a text box that you type, colour, place, animate and time by hand, and then do again for the next line. In CUE you do this instead:
+
+| By hand in an editor | In CUE |
+|---|---|
+| Type every line | CUE listens and writes them, or reads your transcript |
+| Colour every text box | Press 1, 2 or 3 to say who said it |
+| Drag every text box into place | Drag one caption, and all of them follow |
+| Find the start and end of every line | CUE finds them, or you hold Space while a line is spoken |
+| Move captions apart when people talk at once | They stack by themselves |
+
 ## What it does
 
-- **Writes the captions for you**, or reads your transcript: plain text, SRT, VTT, or one copied from YouTube. Listening happens on your own computer, best in English and in 20 other languages too.
-- **Gives each person a colour**, and remembers them for the next video. Press the cross after a remembered name to forget it.
+- **Writes the captions for you**, or reads your transcript: plain text, SRT, VTT, or one copied from YouTube. It hears English best, and 20 other languages too.
+- **Gives each person a colour**, and remembers them for the next video.
 - **Finds the times:** let CUE listen, or hold Space while each caption is spoken.
-- **Lets you change everything:** drag captions on the video or the timeline, double-click one to type in it right on the video, pull its corners to resize it, and use any font, emoji, an outline or a box behind the text.
+- **Lets you change everything on the video itself:** double-click a caption to type, drag it to move it, pull a corner to resize it. Use any font, emoji, an outline, or a box behind the text.
+- **Is quick from the keyboard:** hear a line again while you type, split it, join it, or make it bigger for shouting, with one key each.
+- **Knows phone videos:** it shows what TikTok, Reels and Shorts cover with their buttons, and can write short captions of about three words.
 - **Exports** a finished MP4 or MOV, only the captions on a see-through video for DaVinci Resolve, or the words as SRT, VTT or text.
 - **Saves as you go**, next to your video.
+- **Works in any language**, also Arabic, Hebrew, Hindi and Thai, with landscape and vertical videos.
 
-Captions can be in any language, also Arabic, Hebrew, Hindi and Thai, and look the same in CUE as in the exported video. For letters that a font does not have, CUE borrows another font from your computer. In the boxes where you type, Arabic and Hebrew words can still stand in the wrong order; on the video they are right. Those two are typed in the box at the side, not on the video.
-
-## What you need
-
-**Windows:** 64-bit Windows 10 or 11. There is nothing else to install: the video and speech programs are in the zip, and the Visual C++ Redistributable is not needed. If CUE cannot open its window, update the graphics driver: [NVIDIA](https://www.nvidia.com/en-us/drivers/), [AMD](https://www.amd.com/en/support/download/drivers.html) or [Intel](https://www.intel.com/content/www/us/en/download-center/home.html). The graphics card also helps to play 4K and other large videos. If they look wrong or stutter, turn off "Play with graphics card" in the menu.
-
-**Linux:** [Git](https://git-scm.com), [Rust](https://rustup.rs) 1.96 or newer, [CMake](https://cmake.org/download/), [FFmpeg](https://ffmpeg.org/download.html), a C and C++ compiler, and the ALSA development files. [The commands below](#linux) install them, except Rust on Debian and Ubuntu.
-
-**Space and internet:** the Windows app takes about 300 MB. Linux needs more, because it builds the app. The first time CUE listens to a video it downloads a speech model: 335 MB for English, up to 488 MB for other languages. After that it works without the internet.
+![The whole window of CUE: the list of captions, the video with two people talking at once, the text and size of the selected caption, and a timeline with a row for each person.](.github/screenshot.png)
 
 ## Install
 
 ### Windows 10 or 11
 
-1. [Download CUE-windows.zip](https://github.com/zh-xu0/CUE/releases/latest/download/CUE-windows.zip).
-2. Right-click it and choose **Extract All**.
+1. Open [the newest version](https://github.com/zh-xu0/CUE/releases/latest) and download the zip for Windows.
+2. Right-click it and choose **Extract All**. CUE does not work from inside the zip.
 3. In the new folder, open the `CUE` folder, then `CUE.exe`.
 
-Windows may warn that it does not know the app: choose **More info**, then **Run anyway**.
+Windows may warn that it does not know the app, because it is not signed: choose **More info**, then **Run anyway**. If the browser says that the zip is not commonly downloaded, choose to keep it.
+
+CUE needs an Intel or AMD processor, 64-bit Windows, and about 300 MB. There is nothing else to install.
 
 ### Linux
 
-CUE is built from its source. Install what it needs first:
+CUE is built from its source on your computer. You type a few commands, and after that CUE is in your application menu.
+
+**1. Install what it needs.** On Arch:
 
 ```
-# Arch
 sudo pacman -S --needed git rust base-devel cmake ffmpeg alsa-lib
-
-# Debian or Ubuntu, plus the latest Rust from https://rustup.rs
-sudo apt install git build-essential pkg-config cmake curl ffmpeg libasound2-dev
 ```
 
-Then download, build and open it:
+On Debian or Ubuntu:
+
+```
+sudo apt install git build-essential pkg-config cmake curl ffmpeg libasound2-dev
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+The second line installs [Rust](https://rustup.rs), because the one from `apt` is too old. Press Enter when it asks, then **open a new terminal**.
+
+Debian 13 and Ubuntu 26.04 or newer are fine. Ubuntu 24.04 works too, but its FFmpeg is older, and the colours of the captions in finished videos come out a little different there.
+
+On another system you need Git, Rust 1.96 or newer, CMake, FFmpeg 7 or newer, a C and C++ compiler, and the ALSA development files.
+
+**2. Download it and choose the latest release:**
 
 ```
 git clone https://github.com/zh-xu0/CUE.git
 cd CUE
-git checkout $(git describe --tags --abbrev=0)    # the latest release
+git checkout $(git describe --tags --abbrev=0)
+```
+
+Git answers with a long note about a "detached HEAD". That is fine.
+
+**3. Build and open it:**
+
+```
 ./open
 ```
 
-The first time takes a few minutes. After that, `./open` starts CUE. It also adds CUE to your application menu. Wayland and X11 both work.
-
-To build the Windows version yourself, see [scripts](scripts/README.md).
+The first time takes 5 to 10 minutes and about 2 GB of space (on Debian and Ubuntu 3.5 GB, with Rust). After that, open CUE from the application menu or with `./open`. Wayland and X11 both work.
 
 ## Your first video
 
-1. Open your video.
-2. Paste a transcript. Or press **Write captions from the video**, then press 1, 2 and 3 to say who said each line.
-3. If captions have no time yet, press **Auto-time**, or tap along with Space.
-4. Press **Export**. For DaVinci Resolve, choose **Captions only** and put the file on the track above your edit.
+1. **Open your video.** The window "Add captions" opens by itself.
+2. **Get the words in.** Press **Write captions from the video**. The first time, CUE downloads a speech model (335 MB for English, up to 488 MB for other languages). After that it works without the internet. Or paste a transcript that you already have, and press **Use this transcript**.
+3. **Say who is who.** Press **Add person** for everyone who speaks, pick their colours, and press **Continue**. If CUE wrote the captions, play the video and press 1, 2 or 3 to say who is speaking.
+4. **Fix the words.** Press Enter to type in a caption, Ctrl+Space to hear it again, and Ctrl+Enter to go on to the next.
+5. **Add missing times.** Only captions of a transcript can miss theirs. Press the button that says so at the top. Choose **Auto-time**, or **Start tapping** and hold Space while each caption is spoken.
+6. **Press Export.**
 
-Press F1 in CUE to see every keyboard shortcut, or right-click a caption to see what you can do with it.
-
-## Update
-
-CUE looks for a new version when it opens. Your version number is in the menu, and **Updates** there checks again. Your captions and settings stay when you update. To go back to how CUE came, press **Reset all settings** in the menu. Your captions and people stay.
-
-### Windows
-
-When there is a new version, CUE shows it once, and after that an **Update** button at the top. Press **Download** there, go on working, and press **Restart to update** when it suits you.
-
-To do it by hand:
-
-1. Close CUE and [download the newest zip](https://github.com/zh-xu0/CUE/releases/latest/download/CUE-windows.zip).
-2. Extract it to a new folder, and open `CUE.exe` in the `CUE` folder there.
-3. Delete the old CUE folder, unless you keep files of your own in it.
-
-### Linux
-
-Close CUE, then run this in the `CUE` folder:
-
-```
-git switch main
-git pull
-git checkout $(git describe --tags --abbrev=0)    # the latest release
-./open
-```
-
-Leave out the `git checkout` line to try changes that are not released yet. CUE then says "unreleased changes" after its version number.
-
-## Look after it
-
-CUE keeps its own files here:
-
-| | Folder |
+| Choose | For |
 |---|---|
-| Windows | `%LOCALAPPDATA%\CUE` (paste it into the address bar of File Explorer) |
-| Linux | `~/.local/share/CUE` |
+| Video, MP4 | sharing and uploading. Plays everywhere |
+| Video, MP4 (H.265) | HDR videos and the smallest files. Some apps cannot open it |
+| Video, MOV (ProRes) | more editing. Top quality, very large |
+| Captions only | DaVinci Resolve: put the file on the track above your edit. If the edges look wrong, right-click the clip, choose **Clip Attributes**, and set the alpha mode to **Straight** |
+| Transcript | subtitles for YouTube or another editor, as SRT, VTT or text |
 
-- **Free some space:** close CUE and delete the `models` folder in there. CUE downloads a speech model again when it needs one. On Linux, `cargo clean` in the `CUE` folder removes the built files, and the next `./open` builds them again.
-- **Start fresh:** close CUE and delete `settings.json` in there. This forgets your style, people and recent videos, but not your captions.
-- **Back up your captions:** they are next to each video, in a file ending `.cue.json`. If CUE could not write there, they are in the `projects` folder in there.
-- **Remove CUE:** delete the folder you extracted or cloned, and CUE's own folder above. On Linux, also delete `~/.local/share/applications/CUE.desktop`. Look in `projects` first, in case you still need those captions.
-- **Something went wrong?** `crash.txt` in there says why CUE closed. Please [open an issue](https://github.com/zh-xu0/CUE/issues) and paste what it says, without anything private.
+Press **F1** in CUE to see every keyboard shortcut, or right-click a caption to see what you can do with it.
 
-## Transcripts
+### Transcripts
 
 ```
 [00:13.50 - 00:14.40] Kai: guys we haven't-
@@ -123,7 +118,50 @@ CUE keeps its own files here:
 Zach: OH MY GOD!?
 ```
 
-Times are optional. If yours looks different, **Copy AI prompt** in the app gives you a text that has an AI chat tidy it up.
+Times are optional. If yours looks different, **Copy AI prompt** in the transcript window gives you a text that has an AI chat tidy it up.
+
+## Update
+
+CUE looks for a new version when it opens. You can turn that off under **Updates** in the menu, where you also see your version. Your captions and settings stay when you update.
+
+**Windows:** press **Update** at the top, then **Download**. Go on working, and press **Restart to update** when it suits you. To do it by hand, close CUE, download the newest zip, extract it to a new folder, and delete the old CUE folder unless you keep files of your own in it.
+
+**Linux:** close CUE, and run this in the `CUE` folder:
+
+```
+git switch main
+git pull
+git checkout $(git describe --tags --abbrev=0)
+./open
+```
+
+Leave out the `git checkout` line to try changes that are not released yet. CUE then says "unreleased changes" after its version number.
+
+## Look after it
+
+**Your captions** are next to each video. `trip.mp4` has its captions in `trip.mp4.cue.json`. If you rename, move or back up a video, do the same with that file.
+
+**CUE's own files** are in `%LOCALAPPDATA%\CUE` on Windows (paste it into the address bar of File Explorer) and in `~/.local/share/CUE` on Linux:
+
+| | What it is |
+|---|---|
+| `models` | the speech models, up to 1 GB. Delete the folder to free space. CUE downloads one again when it needs it |
+| `projects` | captions of videos in folders where CUE could not write. To use one, copy it next to its video and name it like the video, with `.cue.json` after it |
+| `settings.json` | your style, people and recent videos |
+| `crash.txt` | why CUE closed by itself, if it ever did |
+
+- **Start fresh:** press **Reset all settings** in the menu. Your captions, people and recent videos stay. To forget those people and videos too, close CUE and delete `settings.json`.
+- **Free space on Linux:** run `cargo clean` in the `CUE` folder. The next `./open` builds everything again.
+- **Remove CUE:** delete the folder you extracted or cloned, and CUE's own folder above. Look in `projects` first. On Linux, also delete `~/.local/share/applications/CUE.desktop`, and Rust with `rustup self uninstall` if you only installed it for CUE. The files next to your videos stay until you delete them.
+
+## If something goes wrong
+
+- **"Smart App Control blocked an app":** some computers with Windows 11 refuse every app that is not signed, and have no button to allow just one. The setting is in Windows Security, under **App & browser control**. Turning it off lets CUE run, but it protects you less from all other apps too.
+- **CUE cannot open its window:** update the graphics driver: [AMD](https://www.amd.com/en/support/download/drivers.html), [NVIDIA](https://www.nvidia.com/en-us/drivers/) or [Intel](https://www.intel.com/content/www/us/en/download-center/home.html).
+- **A large video looks wrong or stutters:** turn off **Play with graphics card** in the menu. It is there while a large video, such as 4K, is open.
+- **Arabic or Hebrew words stand in the wrong order while you type:** on the video they are right. Those two are typed in the box at the side, not on the video.
+- **A letter looks different:** if a font does not have it, CUE borrows another font from your computer. The export looks the same as CUE.
+- **Something else:** [tell me about it](https://github.com/zh-xu0/CUE/issues/new/choose). Paste what `crash.txt` says, without anything private. The Windows version was tested with Wine, and not yet on many real computers, so I am glad to hear how it goes there.
 
 ## Credits
 
@@ -136,6 +174,10 @@ Made by Zachary Xu, with the work of many others:
 - **Interface:** [egui](https://github.com/emilk/egui)
 
 [CREDITS.md](CREDITS.md) lists everyone and their licences.
+
+## To work on CUE
+
+[This page](scripts/README.md) shows how the code fits together, and how to test it and build the Windows version.
 
 ## Licence
 
