@@ -1237,10 +1237,13 @@ impl App {
                 places.push((self.start_at(a), moment));
             } else if self.player.is_none() {
                 let t = if self.t >= self.duration() - 0.05 { 0.0 } else { self.t };
-                places.push((self.start_at(t), moment));
-                // For a 4K video each of them needs half a gigabyte.
+                let here = self.start_at(t);
+                places.push((here, moment));
+                // For a 4K video each of them needs half a gigabyte. But a new
+                // one can do for both if the caption has only just begun.
                 let second = self.hears && info.width * info.height <= 2560 * 1440;
-                if let Some((a, _)) = selected.filter(|(a, b)| *a < t && t < *b && (second || t - a < LEAP)) {
+                let both = |a: f64| t - a < LEAP && !standby.waits(&here);
+                if let Some((a, _)) = selected.filter(|(a, b)| *a < t && t < *b && (second || both(*a))) {
                     places.push((self.start_at(a), Duration::from_secs(1)));
                 }
             }

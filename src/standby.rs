@@ -80,6 +80,11 @@ impl Standby {
         Some(g.ready.swap_remove(i).1)
     }
 
+    /// Whether one is ready for this place.
+    pub fn waits(&self, at: &Start) -> bool {
+        self.0 .0.lock().unwrap().ready.iter().any(|r| r.0.serves(at))
+    }
+
     /// Where players are ready now.
     pub fn places(&self) -> Vec<f64> {
         self.0 .0.lock().unwrap().ready.iter().map(|r| r.0.t).collect()

@@ -27,14 +27,14 @@ fn nothing_moves_any_more_once_the_video_has_stopped() {
         wait(&mut h, "the video plays", |a| a.t > past);
         press(&mut h, NONE, Key::Space);
         let (t, before) = (app(&mut h).t, stage(&mut h));
-        assert!(app(&mut h).player.is_none() && places(app(&mut h)) == [t]);
+        assert!(app(&mut h).player.is_none() && places(app(&mut h)) == [t], "{t}: {:?}", places(app(&mut h)));
         // The playhead is where this picture begins.
         assert!(((t * 30.0).round() / 30.0 - t).abs() < 1e-6, "{t}");
         for _ in 0..3 {
             settle(&mut h);
         }
         assert!(app(&mut h).t == t && stage(&mut h) == before, "the picture changed");
-        assert!(places(app(&mut h)).contains(&t));
+        assert_eq!(places(app(&mut h)), [t], "one is enough");
         // It goes on with the same player.
         press(&mut h, NONE, Key::Space);
         assert!(app(&mut h).player.is_some() && !places(app(&mut h)).contains(&t));
