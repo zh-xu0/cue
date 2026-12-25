@@ -571,9 +571,8 @@ fn a_project_damaged_meanwhile_does_not_stop_the_saving() {
     std::thread::sleep(Duration::from_millis(20));
     std::fs::write(&p, "{ half").unwrap();
     app(&mut h).doc.captions[0].text = "my work".into();
-    h.run_steps(3);
+    wait(&mut h, "the save", |_| model::load(&p).is_ok_and(|d| d.captions[0].text == "my work"));
     assert_eq!((app(&mut h).unsaved.clone(), app(&mut h).ask.is_none()), (None, true));
-    assert_eq!(model::load(&p).unwrap().captions[0].text, "my work");
     assert_eq!(std::fs::read_to_string(dir.path().join("v.mp4.cue.json.bak")).unwrap(), "{ half");
 }
 
@@ -603,12 +602,10 @@ fn old_captions_do_not_come_back() {
     let mode = |m| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(m)).unwrap();
     mode(0o555);
     app(&mut h).doc.captions[0].text = "older".into();
-    h.run_steps(3);
-    assert!(spare.is_file());
+    wait(&mut h, "the save", |_| spare.is_file());
     mode(0o755);
     app(&mut h).doc.captions[0].text = "newest".into();
-    h.run_steps(3);
-    assert!(!spare.exists());
+    wait(&mut h, "the save", |_| !spare.exists());
 }
 
 #[test]

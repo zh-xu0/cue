@@ -17,6 +17,11 @@ pub fn ready_in(mut h: H, secs: u32, script: &str) -> (H, TempDir, PathBuf) {
     app(&mut h).use_draft();
     app(&mut h).dialog = None;
     h.run_steps(4);
+    // Saving waits its turn while another test writes to a slow drive.
+    let project = model::project_path(&video);
+    if !app(&mut h).doc.captions.is_empty() && !project.is_file() {
+        wait(&mut h, "the first save", |_| project.is_file());
+    }
     (h, dir, video)
 }
 
@@ -132,7 +137,7 @@ fn a_line_held_until_the_video_ends_is_kept() {
     let (a, b) = app(&mut h).doc.captions[0].span().expect("timed");
     assert!(a > 1.2 && b > 2.8, "{a} {b}");
     assert!(app(&mut h).tap.is_none());
-    assert!(on_disk(&video).captions[0].span().is_some());
+    wait(&mut h, "the save", |_| on_disk(&video).captions[0].span().is_some());
 }
 
 #[test]
@@ -205,17 +210,15 @@ fn a_failed_save_is_kept_elsewhere_and_tried_again() {
     let (beside, spare) = (blocked(model::project_path(&video)), blocked(model::spare_path(&video)));
     std::fs::create_dir(&beside).unwrap();
     app(&mut h).doc.captions[0].text = "important".into();
-    h.run_steps(3);
+    wait(&mut h, "the save", |a| a.message().contains("cannot write beside this video"));
     assert_eq!(app(&mut h).unsaved, None);
-    assert!(app(&mut h).message().contains("cannot write beside this video"));
     app(&mut h).open_video(&video);
     assert_eq!(app(&mut h).doc.captions[0].text, "important", "found in CUE's own folder");
     app(&mut h).dialog = None;
 
     std::fs::create_dir(&spare).unwrap();
     app(&mut h).doc.captions[0].text = "more".into();
-    h.run_steps(3);
-    assert!(app(&mut h).unsaved.is_some());
+    wait(&mut h, "the save", |a| a.unsaved.is_some());
     h.get_by_label("Not saved");
     shot(&mut h, "40-not-saved");
     std::fs::remove_dir(&beside).unwrap();
