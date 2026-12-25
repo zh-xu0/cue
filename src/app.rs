@@ -4,6 +4,7 @@ use crate::font::Font;
 use crate::media::{self, Frame, Player, Scrubber, VideoInfo};
 use crate::model::{self, Caption, Doc, History, Style};
 use crate::settings::{self, Settings};
+use crate::standby::{Standby, Start, LEAP};
 use crate::timing::{self, Listener, Model, Status, Tap, Task};
 use crate::transcript::{self, Parsed};
 use crate::update::{self, Updater};
@@ -169,6 +170,15 @@ pub struct App {
     /// was made, used, or last could be seen.
     aimed: (Option<u64>, f64),
     scrubber: Option<Scrubber>,
+    pub standby: Option<Standby>,
+    /// When the video had to start from nothing. A key that is held asks for
+    /// that many times a second, so it stands still until `again`.
+    asked: Instant,
+    pub again: Option<Instant>,
+    /// Somebody listens to single captions, so their starts are kept ready.
+    hears: bool,
+    /// When a key or the mouse was last used, or the video last played.
+    pub touched: Instant,
     pub picture: Option<TextureHandle>,
     pub wave: Option<media::Wave>,
     pub speed: f64,
@@ -321,6 +331,11 @@ impl App {
             begun: None,
             aimed: (None, 0.0),
             scrubber: None,
+            standby: None,
+            asked: Instant::now(),
+            again: None,
+            hears: false,
+            touched: Instant::now(),
             picture: None,
             wave: None,
             speed: 1.0,
@@ -774,6 +789,7 @@ impl App {
         self.keep_settings();
         let ctx = self.ctx.clone();
         self.scrubber = Some(Scrubber::new(&info, move || ctx.request_repaint()));
+        self.standby = Some(Standby::new(&info));
         let ctx = self.ctx.clone();
         self.wave = media::Wave::start(&info, move || ctx.request_repaint());
         let place = self.settings.place(&info.path, info.duration);
@@ -1171,15 +1187,66 @@ impl App {
             }
             self.t = 0.0;
         }
-        self.player = None; // stop the old sound before starting the new
         self.heard = None;
         if let Some(s) = &self.scrubber {
             s.rest();
         }
-        match Player::start(info, self.t, self.speed, self.volume, !self.settings.no_card_playback) {
+        self.ctx.request_repaint();
+        let (start, was_due) = (self.start_at(self.t), self.again.take().is_some_and(|at| at <= Instant::now()));
+        let mut old = self.player.take();
+        let near = old.take_if(|p| p.near(start.t, start.speed));
+        if let Some(mut p) = near.or_else(|| self.standby.as_ref()?.take(&start)) {
+            p.go(start.t, self.volume);
+            self.player = Some(p);
+            return;
+        }
+        let held = std::mem::replace(&mut self.asked, Instant::now()).elapsed() < Duration::from_millis(250);
+        if let Some(p) = old.as_mut().filter(|_| held && !was_due) {
+            p.rest();
+            (self.player, self.again) = (old, Some(Instant::now() + Duration::from_millis(120)));
+            return;
+        }
+        drop(old); // its sound ends before the new one begins
+        match Player::start(info, start.t, start.speed, self.volume, start.card) {
             Ok(p) => self.player = Some(p),
             Err(e) => self.fail(e),
         }
+    }
+
+    fn start_at(&self, t: f64) -> Start {
+        Start { t, speed: self.speed, card: !self.settings.no_card_playback }
+    }
+
+    /// Keeps players ready for where the video may have to play next: from the
+    /// playhead, and from the start of the caption that somebody listens to.
+    /// Not for a window that nobody uses. They need memory, and on Windows a
+    /// video cannot be renamed or replaced as long as one has it open.
+    fn prepare(&mut self) {
+        const IDLE: Duration = Duration::from_secs(120);
+        let (Some(standby), Some(info)) = (&self.standby, &self.info) else { return };
+        let (in_front, used) = self.ctx.input(|i| (i.focused, !i.events.is_empty()));
+        let left = IDLE.saturating_sub(self.touched.elapsed());
+        if used || self.player.is_some() {
+            self.touched = Instant::now();
+        }
+        let mut places = Vec::new();
+        if in_front && !left.is_zero() && !self.hidden_away() && !self.locked() {
+            let moment = Duration::from_millis(120);
+            let selected = self.selected.and_then(|id| self.caption(id)?.span());
+            if let Some((a, _)) = selected.filter(|_| self.looping.is_some()) {
+                places.push((self.start_at(a), moment));
+            } else if self.player.is_none() {
+                let t = if self.t >= self.duration() - 0.05 { 0.0 } else { self.t };
+                places.push((self.start_at(t), moment));
+                // For a 4K video each of them needs half a gigabyte.
+                let second = self.hears && info.width * info.height <= 2560 * 1440;
+                if let Some((a, _)) = selected.filter(|(a, b)| *a < t && t < *b && (second || t - a < LEAP)) {
+                    places.push((self.start_at(a), Duration::from_secs(1)));
+                }
+            }
+            self.ctx.request_repaint_after(left);
+        }
+        standby.want(places);
     }
 
     /// Heard at once, also while the video plays.
@@ -1199,10 +1266,28 @@ impl App {
     pub fn stop(&mut self) {
         self.looping = None;
         self.once = None;
-        if self.player.take().is_some() {
-            if let Some(s) = &self.scrubber {
-                s.request(self.t);
-            }
+        let elsewhere = self.again.take().is_some();
+        match self.player.take() {
+            Some(p) if !elsewhere => self.rest(p),
+            Some(_) => self.seek(self.t),
+            None => {}
+        }
+    }
+
+    /// The video stands still, and can go on at once. The playhead goes to where
+    /// the picture on the screen belongs, so that this one can stay. Otherwise
+    /// the right one has to be looked for.
+    fn rest(&mut self, mut p: Player) {
+        let shown = |t: f64| self.doc.captions.iter().filter(move |c| c.span().is_some_and(|(a, b)| a <= t && t < b)).map(|c| c.id);
+        let seen = p.rest().filter(|t| shown(*t).eq(shown(self.t)));
+        self.t = seen.unwrap_or(self.t);
+        match &self.scrubber {
+            Some(s) if seen.is_some() => s.settle(self.t),
+            Some(s) => s.request(self.t),
+            None => {}
+        }
+        if let Some(s) = &self.standby {
+            s.keep(self.start_at(self.t), p);
         }
     }
 
@@ -1228,6 +1313,7 @@ impl App {
         self.t = start;
         self.play();
         self.looping = Some(id);
+        self.hears = true;
     }
 
     /// Plays a caption to its end, to hear who says it.
@@ -1240,6 +1326,7 @@ impl App {
         self.t = start;
         self.play();
         self.once = Some(id);
+        self.hears = true;
     }
 
     /// The same for the selected caption, also while it is being typed in.
@@ -1443,6 +1530,7 @@ impl App {
         if self.doc.speakers.is_empty() {
             self.doc.speaker_index("Person 1");
         }
+        self.stop(); // it begins with the picture on the screen
         let speaker = self.selected.and_then(|id| self.caption(id)).map_or(0, |c| c.speaker);
         let id = self.doc.next_id();
         let start = self.t.min((self.duration() - 0.3).max(0.0));
@@ -1458,7 +1546,6 @@ impl App {
             scale: None,
             check: false,
         });
-        self.stop();
         self.select_only(Some(id));
         self.reveal = true;
         self.edit_text = true;
@@ -2370,10 +2457,18 @@ impl App {
         }
         // Taken also while the video plays, or an old one would flash up when it stops.
         let still = self.scrubber.as_ref().and_then(|s| s.frames.try_iter().last());
-        if let Some(mut p) = self.player.take() {
+        if let Some(at) = self.again {
+            match at.saturating_duration_since(Instant::now()) {
+                Duration::ZERO => self.play(),
+                left => self.ctx.request_repaint_after(left),
+            }
+        }
+        if let Some(mut p) = self.player.take_if(|_| self.again.is_none()) {
             self.t = p.time();
-            let frame = p.frame(self.t);
             let end = self.looping.and_then(|id| self.caption(id)?.span());
+            let once = self.once.map(|id| self.caption(id).and_then(|c| c.span()).unwrap_or_default());
+            // The picture after the end of the caption would only flash up.
+            let frame = p.frame(end.or(once).map_or(self.t, |(_, b)| self.t.min(b - 0.006)));
             if self.looping.is_some() && end.is_none_or(|(_, b)| self.t >= b || p.finished()) {
                 // Once more from the start of the caption, wherever that is now.
                 let id = self.looping.take();
@@ -2383,12 +2478,11 @@ impl App {
                     self.play();
                     self.looping = id;
                 }
-            } else if let Some((a, b)) = self.once.map(|id| self.caption(id).and_then(|c| c.span()).unwrap_or_default()).filter(|s| self.t >= s.1 || p.finished()) {
+            } else if let Some((a, b)) = once.filter(|s| self.t >= s.1 || p.finished()) {
                 // Rest where the caption can still be seen.
-                drop(p);
                 self.once = None;
                 self.t = (b - 0.02).max(a);
-                self.seek(self.t);
+                self.rest(p);
             } else if !p.finished() {
                 self.player = Some(p);
                 self.ctx.request_repaint();
@@ -2397,7 +2491,7 @@ impl App {
             if let Some(f) = frame {
                 self.show_frame(f);
             }
-        } else if let Some(f) = still {
+        } else if let Some(f) = still.filter(|_| self.player.is_none()) {
             self.show_frame(f);
         }
         let status = self.listener.as_ref().map(|l| l.status.lock().unwrap().clone());
@@ -2783,6 +2877,7 @@ impl App {
     pub fn unseen(&mut self) {
         self.guard_close();
         self.tell_system();
+        self.prepare();
         self.save(false);
     }
 
@@ -2848,6 +2943,7 @@ impl App {
             self.aimed = (self.selected, self.t);
         }
         self.tell_system();
+        self.prepare();
         // Keys held for tapping or moving captions are one step to undo.
         let busy = self.tap.is_some() || self.nudged || self.ctx.input(|i| i.pointer.any_down()) || self.ctx.text_edit_focused();
         if !busy {

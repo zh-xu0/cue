@@ -8,6 +8,7 @@ mod habits;
 mod keys;
 mod looks;
 mod losses;
+mod playing;
 mod repairs;
 mod typing;
 mod updates;
@@ -63,6 +64,16 @@ fn clip(dir: &Path, name: &str, size: &str, secs: u32) -> PathBuf {
         .unwrap()
         .success());
     p
+}
+
+/// Renames or deletes a video. Windows does that only when the last ffmpeg that
+/// had it open is gone, which is a moment after its window.
+fn once_free(mut what: impl FnMut() -> std::io::Result<()>) {
+    let begun = Instant::now();
+    while let Err(e) = what() {
+        assert!(begun.elapsed().as_secs() < 10, "{e}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn start() -> H {

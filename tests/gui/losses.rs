@@ -380,6 +380,13 @@ fn a_menu_is_for_the_caption_it_was_opened_on() {
     assert_eq!(texts(&mut h), ["second"]);
 }
 
+/// Presses a key while the video plays, and tells where that was.
+fn press_by_ear(h: &mut H, key: Key) -> std::ops::Range<f64> {
+    let before = app(h).t;
+    press(h, Modifiers::NONE, key);
+    before..app(h).t + 0.01
+}
+
 #[test]
 fn start_and_end_by_ear_are_for_the_same_caption() {
     let (mut h, _d, _v) = ready(8, "Kai: a long line without a time yet\n[00:01.60 - 00:02.00] Zach: hey\n[00:06.00 - 00:07.00] Zach: later\n");
@@ -389,13 +396,13 @@ fn start_and_end_by_ear_are_for_the_same_caption() {
     h.run_steps(3);
     app(&mut h).play();
     wait(&mut h, "the start", |a| a.t > 1.0);
-    press(&mut h, Modifiers::NONE, Key::I);
+    let start = press_by_ear(&mut h, Key::I);
     wait(&mut h, "the end", |a| a.t > 1.8);
-    press(&mut h, Modifiers::NONE, Key::O);
+    let end = press_by_ear(&mut h, Key::O);
     let a = app(&mut h);
     let of = |a: &App, text: &str| a.doc.captions.iter().find(|c| c.text == text).unwrap().span().unwrap();
     let (s, e) = of(a, "a long line without a time yet");
-    assert!((0.95..1.4).contains(&s) && (1.75..2.4).contains(&e), "{s} {e}");
+    assert!(start.contains(&s) && end.contains(&e), "{s} of {start:?}, {e} of {end:?}");
     assert_eq!(of(a, "hey"), (1.6, 2.0));
     // From then on the list follows what is said again.
     wait(&mut h, "the last one", |a| a.t > 6.3);
@@ -412,11 +419,11 @@ fn a_corrected_start_does_not_hold_the_caption_when_it_is_over() {
     h.run_steps(3);
     app(&mut h).play();
     wait(&mut h, "the first", |a| a.t > 1.1);
-    press(&mut h, Modifiers::NONE, Key::I);
+    let there = press_by_ear(&mut h, Key::I);
     wait(&mut h, "the second", |a| a.t > 3.2);
     press(&mut h, Modifiers::NONE, Key::Delete);
     assert_eq!(texts(&mut h), ["first", "third"]);
-    assert!((1.05..1.6).contains(&spans(&mut h)[0].unwrap().0));
+    assert!(there.contains(&spans(&mut h)[0].unwrap().0), "{there:?}");
 }
 
 #[test]
@@ -642,7 +649,7 @@ fn a_renamed_video_finds_its_captions() {
     let (h, d, video) = ready(6, FOUR);
     drop(h);
     let better = d.path().join("better name.mp4");
-    std::fs::rename(&video, &better).unwrap();
+    once_free(|| std::fs::rename(&video, &better));
     let mut h = start();
     app(&mut h).open_path(&model::project_path(&video));
     h.run_steps(3);
@@ -665,7 +672,7 @@ fn a_renamed_video_finds_its_captions() {
     h.run_steps(3);
     assert_eq!(app(&mut h).ask, None);
     // Nor is a longer one, when the video is deleted and its captions stay.
-    std::fs::remove_file(&better).unwrap();
+    once_free(|| std::fs::remove_file(&better));
     let longer = clip(d.path(), "next month.mp4", "640x360", 8);
     app(&mut h).open_path(&longer);
     h.run_steps(3);
@@ -678,7 +685,7 @@ fn a_transcript_that_came_with_the_video_waits_for_the_question() {
         let (h, d, video) = ready(6, FOUR);
         drop(h);
         let better = d.path().join("better name.mp4");
-        std::fs::rename(&video, &better).unwrap();
+        once_free(|| std::fs::rename(&video, &better));
         let words = d.path().join("words.txt");
         std::fs::write(&words, "Mia: hi there").unwrap();
         let mut h = start();
@@ -698,7 +705,7 @@ fn a_copy_without_its_video_is_told_once() {
     let project = model::project_path(&video);
     let copy = PathBuf::from(format!("{}.bak", project.display()));
     std::fs::rename(&project, &copy).unwrap();
-    std::fs::remove_file(&video).unwrap();
+    once_free(|| std::fs::remove_file(&video));
     let mut h = start();
     app(&mut h).patience = Duration::ZERO; // the drive is slow
     app(&mut h).open_path(&copy);
