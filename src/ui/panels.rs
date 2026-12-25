@@ -138,12 +138,14 @@ pub fn caption_menu(app: &mut App, root: &egui::Ui) {
     let many = app.chosen().len();
     let popup = egui::Popup::new(menu_id(), ctx, at, root.layer_id()).kind(egui::PopupKind::Menu).open_memory(None);
     popup.layout(egui::Layout::top_down_justified(egui::Align::Min)).gap(2.0).show(|ui| {
-        ui.set_width(230.0);
+        ui.set_width(250.0);
         ui.spacing_mut().item_spacing.y = 2.0;
         menu_heading(ui, &if many > 1 { format!("Give {many} captions to") } else { "Give to".into() }, true);
         let now = app.caption(id).map(|c| c.speaker).filter(|_| many < 2);
         let mut to = None;
-        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+        // In a low window the lines below need the room.
+        let room = (ui.ctx().content_rect().height() - 330.0).clamp(90.0, 180.0);
+        egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
             for (k, s) in app.doc.speakers.iter().enumerate() {
                 let key = if k < 9 { (k + 1).to_string() } else { String::new() };
                 if person_item(ui, s, &key, now == Some(k), &format!("Give to {}", s.name)).clicked() {
@@ -175,6 +177,13 @@ pub fn caption_menu(app: &mut App, root: &egui::Ui) {
         }
         if menu_item(ui, Icon::Bigger, if app.shouted() { "Usual size" } else { "Bigger, for shouting" }, "H", true) {
             app.shout();
+        }
+        let label = if many > 1 { format!("Copy {many} captions") } else { "Copy".into() };
+        if menu_item(ui, Icon::Copy, &label, "Ctrl+C", true) {
+            app.copy();
+        }
+        if menu_item(ui, Icon::Paste, "Paste at the playhead", "Ctrl+V", app.copies.is_some()) {
+            app.paste();
         }
         let label = if many > 1 { format!("Delete {many} captions") } else { "Delete".into() };
         if menu_item(ui, Icon::Bin, &label, "Delete", true) {
@@ -590,15 +599,10 @@ fn time_box(app: &mut App, ui: &mut egui::Ui, id: u64, start: bool) {
         app.typed_time = Some(TypedTime { id, start, value: v, good: good.get() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) });
         app.finish_typed_time();
     } else if v != now && !r.lost_focus() {
-        // Dragged. The text that was in the box a moment ago is not news.
-        const MIN: f64 = 0.05;
-        let c = app.caption_mut(id).unwrap();
-        if start {
-            c.start = Some(v.min(b - MIN).max(0.0));
-        } else {
-            c.end = Some(v.max(a + MIN));
-        }
-        c.check = false;
+        // Dragged, like an end on the timeline. The text that was in the box a
+        // moment ago is not news.
+        let beside = app.touching(id, start).filter(|_| !ui.input(|i| i.modifiers.alt));
+        app.pull(id, start, v, beside);
     }
 }
 

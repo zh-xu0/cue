@@ -640,6 +640,7 @@ const SHORTCUTS: [Group; 8] = [
         (&["S"], "Split it at the playhead"),
         (&["M"], "Join it with their next one"),
         (&["H"], "Bigger, for shouting"),
+        (&["Ctrl", "+", "C", "V"], "Copy it, and paste it here"),
         (&["Delete"], "Delete (also Backspace)"),
     ]),
     ("Time", &[
@@ -660,6 +661,7 @@ const SHORTCUTS: [Group; 8] = [
         (&["Right-click"], "Everything you can do with it"),
         (&["Drag", "on the video"], "Move it. Its corners resize it"),
         (&["Drag", "on the timeline"], "Move it. Its ends resize it"),
+        (&["Drag", "where two touch"], "Change both (Alt: only one)"),
         (&["Shift", "Ctrl", "+", "Click"], "Choose more"),
         (&["Click", "a name"], "Choose all of that person"),
         (&["Scroll", "Middle-drag"], "Move along the timeline"),

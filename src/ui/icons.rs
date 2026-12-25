@@ -32,6 +32,8 @@ pub enum Icon {
     Update,
     Edit,
     Reset,
+    Copy,
+    Paste,
 }
 
 /// The app's own icon, the same as assets/icon/icon.svg.
@@ -202,6 +204,14 @@ pub fn draw(p: &Painter, centre: Pos2, size: f32, icon: Icon, col: Color32) {
         Icon::Reset => {
             arc(12.0, 12.5, 8.0, -PI * 0.75, PI);
             line(&[(6.3, 2.6), (6.3, 6.8), (10.5, 6.8)]);
+        }
+        Icon::Copy => {
+            frame(8.5, 8.5, 20.0, 20.0, 2.0);
+            line(&[(5.0, 15.5), (4.0, 15.5), (4.0, 4.0), (15.5, 4.0), (15.5, 5.0)]);
+        }
+        Icon::Paste => {
+            line(&[(8.5, 5.0), (5.0, 5.0), (5.0, 20.5), (19.0, 20.5), (19.0, 5.0), (15.5, 5.0)]);
+            frame(8.5, 3.0, 15.5, 7.0, 1.0);
         }
         Icon::Update => {
             arc(12.0, 12.0, 9.0, 0.0, TAU);

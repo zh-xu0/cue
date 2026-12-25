@@ -2,7 +2,7 @@
 use crate::export::{self, Job, State};
 use crate::font::Font;
 use crate::media::{self, Frame, Player, Scrubber, VideoInfo};
-use crate::model::{self, Caption, Doc, History, Style};
+use crate::model::{self, Caption, Doc, History, Speaker, Style};
 use crate::settings::{self, Settings};
 use crate::standby::{Standby, Start, LEAP};
 use crate::timing::{self, Listener, Model, Status, Tap, Task};
@@ -116,6 +116,23 @@ fn in_short(text: &str) -> String {
     if text.chars().count() <= 40 { text } else { text.chars().take(38).collect::<String>().trim_end().to_string() + "…" }
 }
 
+/// What a message calls these captions, and "it" or "them".
+fn these(all: &[&Caption]) -> (String, &'static str) {
+    match all {
+        [one] if one.text.trim().is_empty() => ("an empty caption".into(), "it"),
+        [one] => (format!("\"{}\"", in_short(&one.text)), "it"),
+        _ => (tools::count(all.len(), "caption"), "them"),
+    }
+}
+
+/// Captions that were copied, and who says each of them.
+#[derive(Clone)]
+pub struct Copies {
+    /// The video that they are from.
+    video: PathBuf,
+    all: Vec<(Caption, Speaker)>,
+}
+
 /// A box with a person's name, while it is typed in.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Naming {
@@ -192,6 +209,9 @@ pub struct App {
     pub reveal: bool,
     /// Where a selection made with Shift began, and its other end.
     head: Option<(u64, u64)>,
+    pub copies: Option<Copies>,
+    /// The keys that paste have not been let go yet.
+    pasting: bool,
     /// Put the cursor in the selected caption's text box on the next frame.
     pub edit_text: bool,
     /// The caption that is being typed in on the video itself.
@@ -289,6 +309,10 @@ pub struct App {
 
 /// Captions of one person that start this soon after each other can be joined.
 const JOIN: f64 = 2.0;
+/// With less than this between them they touch: no picture fits in there.
+const TOUCH: f64 = 0.02;
+/// No end of a caption can be moved closer to the other one than this.
+const SHORTEST: f64 = 0.05;
 /// How long a file may keep the window waiting.
 const PATIENCE: Duration = Duration::from_millis(400);
 const VOLUME: f32 = 0.8;
@@ -345,6 +369,8 @@ impl App {
             group: BTreeSet::new(),
             reveal: false,
             head: None,
+            copies: None,
+            pasting: false,
             edit_text: false,
             typing: None,
             text_box: None,
@@ -1529,6 +1555,11 @@ impl App {
         self.aim_here();
     }
 
+    /// The last moment at which a new caption can begin and still be seen.
+    fn latest(&self) -> f64 {
+        (self.duration() - 0.3).max(0.0)
+    }
+
     pub fn add_caption(&mut self) {
         if self.doc.speakers.is_empty() {
             self.doc.speaker_index("Person 1");
@@ -1536,7 +1567,7 @@ impl App {
         self.stop(); // it begins with the picture on the screen
         let speaker = self.selected.and_then(|id| self.caption(id)).map_or(0, |c| c.speaker);
         let id = self.doc.next_id();
-        let start = self.t.min((self.duration() - 0.3).max(0.0));
+        let start = self.t.min(self.latest());
         // Keep the list in time order where the neighbours have times.
         let at = self.doc.captions.iter().rposition(|c| c.start.is_some_and(|s| s <= start)).map_or(0, |i| i + 1);
         self.doc.captions.insert(at, Caption {
@@ -1623,14 +1654,81 @@ impl App {
     pub fn delete_selected(&mut self) {
         let gone = self.chosen();
         let Some(i) = self.doc.captions.iter().position(|c| gone.contains(&c.id)) else { return };
-        let words = in_short(&self.doc.captions[i].text);
-        self.say(match (gone.len(), words.is_empty()) {
-            (1, true) => "Deleted an empty caption. Ctrl+Z brings it back.".into(),
-            (1, false) => format!("Deleted \"{words}\". Ctrl+Z brings it back."),
-            (n, _) => format!("Deleted {n} captions. Ctrl+Z brings them back."),
-        });
+        let (what, it) = these(&self.doc.captions.iter().filter(|c| gone.contains(&c.id)).collect::<Vec<_>>());
+        self.say(format!("Deleted {what}. Ctrl+Z brings {it} back."));
         self.doc.captions.retain(|c| !gone.contains(&c.id));
         self.select_only(self.doc.captions.get(i).or(self.doc.captions.last()).map(|c| c.id));
+    }
+
+    /// Copies the chosen captions. Other programs get their words.
+    pub fn copy(&mut self) {
+        let (Some(_), Some(info)) = (self.needed(), &self.info) else { return };
+        let chosen = self.chosen();
+        let all: Vec<&Caption> = self.doc.captions.iter().filter(|c| chosen.contains(&c.id)).collect();
+        let words = all.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("\n");
+        // CUE only hears of Ctrl+V if there is something on the clipboard.
+        self.ctx.copy_text(if words.is_empty() { " ".into() } else { words });
+        let (what, it) = these(&all);
+        let all = all.into_iter().map(|c| (c.clone(), self.doc.speakers[c.speaker].clone())).collect();
+        self.copies = Some(Copies { video: info.path.clone(), all });
+        self.say(format!("Copied {what}. Ctrl+V puts {it} at the playhead."));
+    }
+
+    /// Puts what was copied at the playhead, as long as it was, and with the same
+    /// look. The first one begins there, and others follow as far behind it as
+    /// they did before.
+    pub fn paste(&mut self) {
+        let Some(Copies { video, all }) = self.copies.clone() else {
+            return self.say("Nothing is copied yet. Select a caption and press Ctrl+C.");
+        };
+        let same = self.info.as_ref().is_some_and(|i| i.path == video);
+        let first = all.iter().filter_map(|c| c.0.span()).map(|s| s.0).fold(f64::MAX, f64::min);
+        let mut end = 0.0;
+        let spans = all.iter().map(|(c, _)| {
+            // One that had no time yet comes right after the one before it.
+            let guess = (end, end + transcript::guess_duration(&c.text));
+            let s = c.span().map_or(guess, |(a, b)| (a - first, b - first));
+            end = s.1;
+            s
+        });
+        let spans: Vec<(f64, f64)> = spans.collect();
+        // All of them have to begin before the video is over.
+        let (latest, last) = (self.latest(), spans.iter().fold(0.0, |m, s| s.0.max(m)));
+        let at = self.t.min((latest - last).max(0.0));
+        if last > 0.0 && at < self.t {
+            self.say("They begin before the playhead, or they would not fit in the video.");
+        }
+        let mut new = BTreeSet::new();
+        for ((c, s), (a, b)) in all.into_iter().zip(spans) {
+            let speaker = self.who_said(&c, s, same);
+            let (id, start) = (self.doc.next_id(), (at + a).min(latest));
+            let end = (at + b).min(self.duration().max(start + 0.2));
+            self.doc.captions.push(Caption { id, speaker, start: Some(start), end: Some(end), check: false, ..c });
+            new.insert(id);
+        }
+        self.doc.sort_by_time();
+        self.select_only(new.first().copied());
+        self.group = new;
+        self.aim_here();
+        self.reveal = true;
+    }
+
+    /// The number of the person who said a copied caption. Somebody who is not in
+    /// this video comes along, with their look.
+    fn who_said(&mut self, c: &Caption, s: Speaker, same_video: bool) -> usize {
+        let key = |s: &Speaker| s.name.trim().to_lowercase();
+        let known = self.doc.speakers.iter().position(|o| key(o) == key(&s));
+        // They may have been given another name since.
+        let renamed = || self.caption(c.id).filter(|_| same_video).map(|c| c.speaker);
+        if let Some(k) = known.or_else(renamed) {
+            return k;
+        }
+        let k = self.doc.speaker_index(&s.name);
+        // Two people never get the same colour.
+        let taken = self.doc.speakers.iter().any(|o| o.color == s.color);
+        let color = if taken { self.doc.speakers[k].color } else { s.color };
+        self.doc.speakers[k] = Speaker { color, ..s };
+        k
     }
 
     /// The caption that the playhead is well inside of: the selected one, or
@@ -1904,11 +2002,60 @@ impl App {
         (self.nudged, self.reveal) = (true, true);
     }
 
+    /// The caption of the same person that ends where this one starts, or that
+    /// starts where this one ends, and its times.
+    pub fn touching(&self, id: u64, start: bool) -> Option<(u64, f64, f64)> {
+        let one = self.caption(id)?;
+        let (from, to) = one.span()?;
+        let others = self.doc.captions.iter().filter(|c| c.id != id && c.speaker == one.speaker);
+        let others = others.filter_map(|c| c.span().map(|(a, b)| (c.id, a, b)));
+        let gap = |o: &(u64, f64, f64)| if start { (from - o.2).abs() } else { (o.1 - to).abs() };
+        others.filter(|o| gap(o) < TOUCH).min_by(|x, y| gap(x).total_cmp(&gap(y)))
+    }
+
+    /// Moves the start or the end of a caption as far as the mouse pulls it. The
+    /// one `beside` it touches it there, and gets shorter or longer in return.
+    pub fn pull(&mut self, id: u64, start: bool, t: f64, beside: Option<(u64, f64, f64)>) {
+        let Some((a, b)) = self.caption(id).and_then(|c| c.start.zip(c.end)) else { return };
+        let total = self.duration();
+        let (least, most) = if start {
+            (beside.map_or(0.0, |o| o.1 + SHORTEST), (b - SHORTEST).max(0.0))
+        } else {
+            (a + SHORTEST, beside.map_or(total.max(a + SHORTEST), |o| o.2.min(total) - SHORTEST))
+        };
+        if least > most {
+            return; // both are too short already
+        }
+        let t = Some(t.clamp(least, most));
+        if let Some(c) = self.caption_mut(id) {
+            *(if start { &mut c.start } else { &mut c.end }) = t;
+            c.check = false;
+        }
+        if let Some(c) = beside.and_then(|o| self.caption_mut(o.0)) {
+            *(if start { &mut c.end } else { &mut c.start }) = t;
+            self.say("Both captions change, because they touch. Hold Alt to change only one.");
+        }
+    }
+
+    /// The same when a time was set by a key or typed: the caption that touched
+    /// this one makes room for it. But a pause between the two may stay, and it is
+    /// left alone if nothing would remain of it.
+    fn give_way(&mut self, beside: Option<(u64, f64, f64)>, start: bool, t: f64) {
+        let Some((id, a, b)) = beside else { return };
+        let Some(c) = self.caption_mut(id) else { return };
+        if start && a + SHORTEST < t && t < b {
+            c.end = Some(t);
+        } else if !start && a < t && t < b - SHORTEST {
+            c.start = Some(t);
+        }
+    }
+
     pub fn set_edge(&mut self, start: bool) {
         let (t, max) = (self.t, self.duration());
         let Some(id) = self.needed() else { return };
         let playing = self.player.is_some();
         self.begun = None;
+        let beside = self.touching(id, start);
         let Some(c) = self.caption_mut(id) else { return };
         c.check = false;
         let guess = transcript::guess_duration(&c.text);
@@ -1927,6 +2074,7 @@ impl App {
                 c.start = Some((t - guess).max(0.0));
             }
         }
+        self.give_way(beside, start, t);
     }
 
     /// Uses a time that was typed, once its box is left.
@@ -1939,8 +2087,8 @@ impl App {
     /// that looks the same changes nothing: the real time is finer than what
     /// the box shows, and the next caption may begin right there.
     pub fn set_time(&mut self, id: u64, start: bool, t: f64) {
-        const MIN: f64 = 0.05;
         let max = self.duration();
+        let beside = self.touching(id, start);
         let Some(c) = self.caption_mut(id) else { return };
         let (Some(a), Some(b)) = (c.start, c.end) else { return };
         if ui::clock(t) == ui::clock(if start { a } else { b }) {
@@ -1950,18 +2098,19 @@ impl App {
         // A start after the end moves the whole caption, and so does an end
         // before the start.
         let (a, b) = match start {
-            true if t > b - MIN => {
+            true if t > b - SHORTEST => {
                 let a = t.min((max - long).max(0.0));
                 (a, a + long)
             }
             true => (t, b),
-            false if t < a + MIN => {
+            false if t < a + SHORTEST => {
                 let a = (t - long).max(0.0);
-                (a, t.max(a + MIN))
+                (a, t.max(a + SHORTEST))
             }
             false => (a, t),
         };
         (c.start, c.end, c.check) = (Some(a), Some(b), false);
+        self.give_way(beside, start, t);
     }
 
     pub fn start_tap(&mut self, all: bool) {
@@ -2397,20 +2546,23 @@ impl App {
             self.tap_who = self.tap_who.filter(|w| *w < self.doc.speakers.len());
             // Go to what changed, or to the neighbour of what is gone.
             let new = &self.doc.captions;
-            let known: HashMap<u64, &Caption> = old.iter().map(|c| (c.id, c)).collect();
-            let hit = new.iter().find(|c| known.get(&c.id) != Some(c)).or_else(|| {
-                let i = old.iter().position(|c| !new.iter().any(|n| n.id == c.id))?;
-                new.get(i).or(new.last())
-            });
-            if let Some(id) = hit.map(|c| c.id) {
+            let before: HashMap<u64, &Caption> = old.iter().map(|c| (c.id, c)).collect();
+            let after: BTreeSet<u64> = new.iter().map(|c| c.id).collect();
+            let changed: Vec<&Caption> = new.iter().filter(|c| before.get(&c.id) != Some(c)).collect();
+            let gone = |c: &&Caption| !after.contains(&c.id);
+            let one = changed.iter().find(|c| Some(c.id) == self.selected).or(changed.first());
+            let hit = one.copied().or_else(|| new.get(old.iter().position(|c| gone(&c))?).or(new.last()));
+            let here = |c: &Caption| c.span().is_some_and(|(a, b)| a <= self.t && self.t < b);
+            let seen = changed.iter().copied().chain(old.iter().filter(gone)).chain(hit).any(here);
+            if let Some((id, timed)) = hit.map(|c| (c.id, c.span().is_some())) {
                 // Several that were chosen together stay so, to try again.
                 if self.chosen().len() < 2 || !self.group.contains(&id) {
                     self.select_only(Some(id));
                 }
                 self.reveal = true;
+                self.aim_here();
                 // Nothing may change where nobody can see it.
-                let span = self.caption(id).and_then(|c| c.span());
-                if span.is_some_and(|(a, b)| self.t < a || self.t >= b) && self.player.is_none() {
+                if timed && !seen && self.player.is_none() {
                     let one = self.selected;
                     self.select(id, true);
                     self.selected = one;
@@ -2534,9 +2686,15 @@ impl App {
     }
 
     fn keys(&mut self) {
+        let (mut copy, mut paste) = (false, false);
         self.ctx.input(|i| {
+            self.pasting &= i.focused;
             for e in &i.events {
                 match e {
+                    egui::Event::Copy => copy = true,
+                    // Comes again and again while the keys are held.
+                    egui::Event::Paste(_) | egui::Event::PasteImage(_) => paste |= !std::mem::replace(&mut self.pasting, true),
+                    egui::Event::Key { pressed: false, .. } => self.pasting = false,
                     egui::Event::Key { key: Key::Tab, pressed: true, .. } => self.tabbed = true,
                     egui::Event::PointerButton { pressed: true, .. } => self.tabbed = false,
                     _ => {}
@@ -2731,6 +2889,12 @@ impl App {
         }
         if all {
             self.choose_all();
+        }
+        if copy {
+            self.copy();
+        }
+        if paste {
+            self.paste();
         }
         if add {
             self.add_caption();

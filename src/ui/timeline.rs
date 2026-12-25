@@ -27,10 +27,14 @@ struct Drag {
     grip: Grip,
     from: (f64, f64),
     grab: f64,
-    /// Other captions that move along, and where they began.
+    /// Other captions that change as well, and where they were: the rest of a
+    /// group, or the one that touches this end.
     rest: Vec<(u64, f64, f64)>,
     /// Holding still is not dragging, however long it lasts.
     moved: bool,
+    /// Whether it may stick to the place where it was. After a split the playhead
+    /// stands there, and small changes would do nothing.
+    returns: bool,
     check: bool,
 }
 
@@ -123,15 +127,19 @@ fn lanes(spans: &[Option<(usize, f64, f64)>]) -> Vec<(usize, usize)> {
     place
 }
 
+fn put(app: &mut App, id: u64, a: f64, b: f64) {
+    if let Some(c) = app.caption_mut(id) {
+        (c.start, c.end) = (Some(a), Some(b));
+    }
+}
+
 /// Puts captions that are being dragged back. Returns false if none are.
 pub fn cancel(app: &mut App) -> bool {
     let Some(d) = app.timeline.drag.take() else { return false };
     app.timeline.ignore = true;
     if d.moved {
         for (id, a, b) in d.rest.into_iter().chain([(d.id, d.from.0, d.from.1)]) {
-            if let Some(c) = app.caption_mut(id) {
-                (c.start, c.end) = (Some(a), Some(b));
-            }
+            put(app, id, a, b);
         }
         if let Some(c) = app.caption_mut(d.id) {
             c.check = d.check;
@@ -286,7 +294,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let font = FontId::proportional(size);
             short_line(&clip, r.left_center() + vec2(8.0, 0.0), &c.text.replace('\n', " "), font, ink, r.width() - 12.0);
         }
-        if let Some(m) = mouse.filter(|m| blocks.contains(*m) && r.expand2(vec2(3.0, 0.0)).contains(*m)) {
+        // Beside a block is near enough, but not on another one.
+        let near = |m: &egui::Pos2| r.contains(*m) || over.is_none() && r.expand2(vec2(3.0, 0.0)).contains(*m);
+        if let Some(m) = mouse.filter(|m| blocks.contains(*m) && near(m)) {
             let edge = (r.width() / 4.0).min(7.0);
             let grip = if m.x < r.left() + edge {
                 Grip::Start
@@ -326,9 +336,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.timeline.ignore = ui.input(|i| i.pointer.any_down());
         return;
     }
-    let icon = app.timeline.drag.as_ref().map(|d| d.grip).or(over.map(|o| o.1));
+    // Captions that touch share an edge, unless Alt is held.
+    let alone = ui.input(|i| i.modifiers.alt);
+    let beside = |app: &App, id: u64, grip: Grip| app.touching(id, grip == Grip::Start).filter(|_| grip != Grip::Body);
+    let icon = app.timeline.drag.as_ref().map(|d| (d.id, d.grip)).or(over.map(|o| (o.0, o.1)));
     match icon {
-        Some(Grip::Body) => ui.ctx().set_cursor_icon(egui::CursorIcon::Grab),
+        Some((_, Grip::Body)) => ui.ctx().set_cursor_icon(egui::CursorIcon::Grab),
+        Some((id, grip)) if !alone && beside(app, id, grip).is_some() => ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn),
         Some(_) => ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal),
         None => {}
     }
@@ -356,13 +370,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             app.aim_here();
             if together || !app.choose(id, keys) {
                 app.selected = Some(id);
-                let rest = match grip {
-                    Grip::Body => app.chosen(),
-                    _ => Vec::new(),
-                };
-                let rest = rest.into_iter().filter(|r| *r != id).filter_map(|r| app.caption(r)?.span().map(|(a, b)| (r, a, b))).collect();
+                let group = app.chosen().into_iter().filter(|r| *r != id).filter_map(|r| app.caption(r)?.span().map(|(a, b)| (r, a, b)));
+                let rest = if grip == Grip::Body { group.collect() } else { beside(app, id, grip).into_iter().collect() };
                 let check = app.caption(id).is_some_and(|c| c.check);
-                app.timeline.drag = Some(Drag { id, grip, from, grab: t_of(m.x), rest, moved: false, check });
+                app.timeline.drag = Some(Drag { id, grip, from, grab: t_of(m.x), rest, moved: false, returns: grip == Grip::Body, check });
             }
         }
     }
@@ -384,9 +395,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if let (true, Some(m), Some(o)) = (resp.dragged_by(PointerButton::Primary), at, begun) {
             d.moved |= (m.x - o.x).abs() > 3.0;
             if d.moved {
-                let by = t_of(m.x) - d.grab;
+                let (by, reach) = (t_of(m.x) - d.grab, 7.0 / pps as f64);
+                d.returns |= by.abs() > 4.0 * reach;
                 let d = app.timeline.drag.take().unwrap();
-                drag_block(app, &d, by, 7.0 / pps as f64, total);
+                drag_block(app, &d, by, reach, total, alone);
                 app.timeline.drag = Some(d);
             }
         }
@@ -486,39 +498,36 @@ fn wave(app: &App, paint: &egui::Painter, scroll: f64, span: f64) {
     paint.add(mesh);
 }
 
-fn drag_block(app: &mut App, d: &Drag, by: f64, reach: f64, total: f64) {
-    let (id, from) = (d.id, d.from);
+/// `alone` leaves the caption that touches this end as it was.
+fn drag_block(app: &mut App, d: &Drag, by: f64, reach: f64, total: f64, alone: bool) {
+    let (id, (a, b)) = (d.id, d.from);
+    let mut rest = &d.rest[..];
+    if alone && d.grip != Grip::Body {
+        rest.iter().for_each(|&(id, a, b)| put(app, id, a, b));
+        rest = &[];
+    }
     // Edges stick to the playhead and to other captions' edges.
     let mut marks = vec![app.t, 0.0, total];
-    marks.extend(app.doc.captions.iter().filter(|c| c.id != id && !d.rest.iter().any(|r| r.0 == c.id)).filter_map(|c| c.span()).flat_map(|(a, b)| [a, b]));
-    let snap = |t: f64| {
-        marks
-            .iter()
-            .copied()
-            .filter(|m| (m - t).abs() < reach)
-            .min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()))
+    marks.extend(app.doc.captions.iter().filter(|c| c.id != id && !rest.iter().any(|r| r.0 == c.id)).filter_map(|c| c.span()).flat_map(|(a, b)| [a, b]));
+    let snap = |was: f64| {
+        let far = |m: f64| (m - was - by).abs();
+        let near = |m: &f64| far(*m) < reach && (d.returns || far(*m) < (m - was).abs());
+        marks.iter().copied().filter(near).min_by(|a, b| far(*a).total_cmp(&far(*b)))
     };
-    let (a, b) = from;
-    const MIN: f64 = 0.05;
-    let (na, nb) = match d.grip {
-        Grip::Start => (snap(a + by).unwrap_or(a + by).clamp(0.0, (b - MIN).max(0.0)), b),
-        Grip::End => (a, snap(b + by).unwrap_or(b + by).clamp(a + MIN, total.max(a + MIN))),
-        Grip::Body => {
-            let shift = snap(a + by).map(|s| s - a).or(snap(b + by).map(|s| s - b)).unwrap_or(by);
-            let first = d.rest.iter().fold(a, |m, r| m.min(r.1));
-            let last = d.rest.iter().fold(b, |m, r| m.max(r.2));
-            // One that ends after the video can be moved back, but not further.
-            let shift = shift.clamp(-first, (total - last).max(0.0));
-            for &(id, a, b) in &d.rest {
-                if let Some(c) = app.caption_mut(id) {
-                    (c.start, c.end) = (Some(a + shift), Some(b + shift));
-                }
-            }
-            (a + shift, b + shift)
-        }
-    };
+    if d.grip != Grip::Body {
+        let start = d.grip == Grip::Start;
+        let was = if start { a } else { b };
+        return app.pull(id, start, snap(was).unwrap_or(was + by), rest.first().copied());
+    }
+    let shift = snap(a).map(|s| s - a).or(snap(b).map(|s| s - b)).unwrap_or(by);
+    let first = rest.iter().fold(a, |m, r| m.min(r.1));
+    let last = rest.iter().fold(b, |m, r| m.max(r.2));
+    // One that ends after the video can be moved back, but not further.
+    let shift = shift.clamp(-first, (total - last).max(0.0));
+    for &(id, a, b) in rest.iter().chain(&[(id, a, b)]) {
+        put(app, id, a + shift, b + shift);
+    }
     if let Some(c) = app.caption_mut(id) {
-        (c.start, c.end) = (Some(na), Some(nb));
         c.check = false;
     }
 }
