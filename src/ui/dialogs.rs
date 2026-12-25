@@ -1,7 +1,7 @@
 //! Transcript, colours, timing, export and error windows.
 use super::{accent, card, clock, heading, muted, named, note, plain, primary, small_heading, switch_row, tabs, tally, warn};
 use crate::app::{App, Ask, Dialog, ExportAs, Tab};
-use crate::censor::Level;
+use crate::censor::{self, Level};
 use crate::credits::{CREDITS, LICENCES, SOURCE};
 use crate::export::{Format, Kind, State, Video};
 use crate::timing::{Model, Status, LANGUAGES};
@@ -493,10 +493,15 @@ fn ways(app: &mut App, ui: &mut egui::Ui, left: usize) -> bool {
 fn censor(app: &mut App, ui: &mut egui::Ui) -> bool {
     ui.set_width(480.0);
     heading(ui, "Censor words");
-    middle(ui, 130.0, |ui| {
+    let list = app.word_list.is_some();
+    // Each of the two pages scrolls by itself.
+    ui.push_id(list, |ui| middle(ui, 130.0, |ui| {
         note(ui, "Puts stars in them, as in f**k. Only the captions change, not the sound.");
         let c = &mut app.doc.censor;
         tabs(ui, &mut c.level, &[(Level::Off, "Off"), (Level::Own, "Own words"), (Level::Low, "Low"), (Level::Medium, "Medium"), (Level::High, "High")]);
+        if let Some(real) = &mut app.word_list {
+            return word_list(ui, c.level, real);
+        }
         note(ui, match c.level {
             Level::Off => "Every word is shown as it is.",
             Level::Own => "No swear words, only the ones you add below.",
@@ -540,9 +545,39 @@ fn censor(app: &mut App, ui: &mut egui::Ui) -> bool {
                 }
             }
         });
-    });
+    }));
     ui.add_space(2.0);
-    ui.add(plain("Close")).clicked()
+    ui.horizontal(|ui| {
+        if ui.add(plain(if list { "Back" } else { "See all swear words" })).clicked() {
+            app.word_list = (!list).then_some(false);
+        }
+        ui.add(plain("Close")).clicked()
+    })
+    .inner
+}
+
+/// All swear words that CUE knows. Those that get stars `now` stand out.
+fn word_list(ui: &mut egui::Ui, now: Level, real: &mut bool) {
+    ui.add_space(2.0);
+    switch_row(ui, real, "Show them without stars");
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    for (level, name) in [(Level::Low, "Low"), (Level::Medium, "Medium"), (Level::High, "High")] {
+        let (title, colour) = if now >= level { (name.into(), super::text()) } else { (format!("{name} (off)"), muted()) };
+        let mut words = egui::text::LayoutJob::default();
+        for k in censor::known().iter().filter(|k| k.level == level) {
+            let comma = if words.is_empty() { "" } else { ", " };
+            words.append(comma, 0.0, egui::TextFormat::simple(font.clone(), colour));
+            // "shit" stands out from "shitty" and the many others after it.
+            let family = if k.main { super::bold_family() } else { font.family.clone() };
+            let look = egui::TextFormat::simple(egui::FontId::new(font.size, family), colour);
+            words.append(if *real { &k.word } else { &k.shown }, 0.0, look);
+        }
+        ui.add_space(4.0);
+        ui.label(super::bold(title, 14.0).color(colour));
+        ui.add(egui::Label::new(words).wrap());
+    }
+    ui.add_space(4.0);
+    note(ui, "Other forms are found too, such as f**ked, f**king and f****k. Ordinary words and names stay as they are, such as cocktail and Moby Dick.");
 }
 
 fn export(app: &mut App, ui: &mut egui::Ui) -> bool {

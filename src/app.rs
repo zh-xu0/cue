@@ -282,6 +282,9 @@ pub struct App {
     /// Whether files can be dropped on the window.
     pub drops: bool,
     pub show_licences: bool,
+    /// The Censor window shows all swear words that CUE knows, and whether
+    /// without their stars.
+    pub word_list: Option<bool>,
     /// The person whose name is being typed.
     pub naming: Option<Naming>,
     /// A start or end time that is being typed.
@@ -426,6 +429,7 @@ impl App {
             patience: PATIENCE,
             drops: can_drop(),
             show_licences: false,
+            word_list: None,
             naming: None,
             typed_time: None,
             menu: None,

@@ -534,6 +534,7 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
             };
             if ui.add(plain(censor)).on_hover_text("Put stars in swear words, or in words of your own").clicked() {
                 app.stop();
+                app.word_list = None;
                 app.dialog = Some(Dialog::Censor);
             }
         });

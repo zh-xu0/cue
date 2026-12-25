@@ -278,22 +278,61 @@ impl Words {
 
 const LIST: &str = include_str!("../assets/swear-words.txt");
 
+/// The lines of the list with their level. What is `Off` only looks like a
+/// swear word.
+fn lines() -> Vec<(Level, String)> {
+    let (mut out, mut level) = (Vec::new(), Level::Off);
+    // A line that begins with a space goes on with the one before.
+    for line in LIST.replace("\n ", " ").lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        match line {
+            "[low]" => level = Level::Low,
+            "[medium]" => level = Level::Medium,
+            "[high]" => level = Level::High,
+            "[fine]" => level = Level::Off,
+            words => out.push((level, words.to_string())),
+        }
+    }
+    out
+}
+
 /// The words that CUE knows, and those that only look like one of them.
 static KNOWN: LazyLock<(Words, Words)> = LazyLock::new(|| {
-    let (mut rude, mut fine, mut level) = (Words::default(), Words::default(), None);
-    // A line that begins with a space goes on with the one before.
-    for line in LIST.replace("\n ", " ").lines().filter(|l| !l.starts_with('#')) {
-        match (line, level) {
-            ("[low]", _) => level = Some(Level::Low),
-            ("[medium]", _) => level = Some(Level::Medium),
-            ("[high]", _) => level = Some(Level::High),
-            ("[fine]", _) => level = None,
-            (words, Some(l)) => rude.add(words, l),
-            (words, None) => fine.add(words, Level::Own),
+    let (mut rude, mut fine) = (Words::default(), Words::default());
+    for (level, words) in lines() {
+        match level {
+            Level::Off => fine.add(&words, Level::Own),
+            _ => rude.add(&words, level),
         }
     }
     (rude, fine)
 });
+
+/// A swear word that CUE knows, for people who want to see them all.
+pub struct Known {
+    /// The first level that hides it.
+    pub level: Level,
+    /// The others of its line are counted as this one.
+    pub main: bool,
+    pub word: String,
+    /// The same with its stars.
+    pub shown: String,
+}
+
+/// All of them, as they are in the list.
+pub fn known() -> &'static [Known] {
+    static ALL: LazyLock<Vec<Known>> = LazyLock::new(|| {
+        let filter = Censor { level: Level::High, ..Default::default() }.filter();
+        let mut all = Vec::new();
+        for (level, words) in lines().into_iter().filter(|l| l.0 != Level::Off) {
+            for (i, word) in entries(&words).enumerate() {
+                let word = word.trim().replace(['*', '|'], "");
+                all.push(Known { level, main: i == 0, shown: filter.hide(&word).into(), word });
+            }
+        }
+        all
+    });
+    &ALL
+}
 
 /// A censor that is ready to look for its words.
 #[derive(Default)]
@@ -525,23 +564,22 @@ mod tests {
     /// The list is a file that people may add to.
     #[test]
     fn every_known_word_gets_stars_but_not_many() {
-        let f = at(Level::High, "");
-        // On Windows, Git may have given the lines another end.
-        let (rude, fine) = LIST.split_once("\n[fine]").unwrap();
-        let of = |part: &'static str| part.lines().filter(|l| !l.starts_with(['#', '['])).flat_map(entries).map(str::trim).filter(|w| !w.is_empty());
         let mut seen = std::collections::HashSet::new();
-        for w in of(rude) {
-            assert!(seen.insert(w), "{w} is there twice");
-            let real = w.replace(['*', '|'], "");
-            let shown = f.hide(&real);
+        for Known { level, word, shown, .. } in known() {
+            assert!(seen.insert(word), "{word} is there twice");
             let stars = shown.matches('*').count();
-            assert!((1..=2).contains(&stars) && shown.len() == real.len(), "{real}: {shown}");
-            assert_eq!(shown.chars().next(), real.chars().next(), "{shown}");
+            assert!((1..=2).contains(&stars) && shown.len() == word.len(), "{word}: {shown}");
+            assert_eq!(shown.chars().next(), word.chars().next(), "{shown}");
+            // It is in the level that hides it first.
+            let before = [Level::Low, Level::Medium, Level::High].into_iter().find(|l| at(*l, "").hide(word) != *word);
+            assert_eq!(before, Some(*level), "{word}");
         }
-        for w in of(fine) {
-            assert_eq!(f.hide(w), w);
+        assert!(seen.len() > 100 && !seen.contains(&String::new()), "{}", seen.len());
+        let fine: Vec<_> = lines().into_iter().filter(|l| l.0 == Level::Off).collect();
+        for w in fine.iter().flat_map(|l| entries(&l.1)) {
+            assert_eq!(at(Level::High, "").hide(w), w);
         }
-        assert!(seen.len() > 80);
+        assert!(fine.len() > 5);
     }
 
     #[test]

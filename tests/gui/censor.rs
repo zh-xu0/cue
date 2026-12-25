@@ -5,7 +5,7 @@ use super::losses::{press, replace, texts, write};
 use super::*;
 use cue::censor::{Censor, Level};
 use cue::{model, transcript};
-use eframe::egui::Modifiers;
+use eframe::egui::{accesskit::Role, Modifiers};
 
 const RUDE: &str = "[00:01.00 - 00:02.00] Kai: what the fuck is that\n[00:02.20 - 00:03.20] Zach: oh shit, a pineapple\n\
     [00:03.40 - 00:04.40] Kai: damn, you stepped in poop\n";
@@ -143,6 +143,39 @@ fn every_word_is_counted() {
 }
 
 #[test]
+fn all_swear_words_can_be_seen() {
+    let (mut h, _d, _v) = ready(5, RUDE);
+    click(&mut h, "Censor");
+    click(&mut h, "Medium");
+    click(&mut h, "See all swear words");
+    settle(&mut h);
+    shot(&mut h, "89-all-words");
+    // By level, with their stars, and it says which are not hidden now.
+    for (title, words) in [("Low", "f**k, "), ("Medium", "w**k, "), ("High (off)", "b**ger, ")] {
+        let title = h.get_by_role_and_label(Role::Label, title).rect();
+        assert!(title.bottom() < h.get_by_label_contains(words).rect().top());
+    }
+    h.get_by_role_and_label(Role::RadioButton, "High").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("High (off)").is_none() && app(&mut h).doc.censor.level == Level::High);
+    // Somebody who does not know a word can see it as it is.
+    click(&mut h, "Show them without stars");
+    settle(&mut h);
+    shot(&mut h, "90-all-words-without-stars");
+    for words in ["fuck, ", "wank, ", "bugger, "] {
+        h.get_by_label_contains(words);
+    }
+    // The next time they have their stars again.
+    click(&mut h, "Back");
+    h.get_by_label("Censored in this video: 3 words");
+    click(&mut h, "See all swear words");
+    assert!(h.query_by_label_contains("fuck, ").is_none());
+    click(&mut h, "Close");
+    click(&mut h, "Censor: High");
+    h.get_by_label("Your own words");
+}
+
+#[test]
 fn the_next_video_hides_the_same_words() {
     let (mut h, d, video) = ready(5, RUDE);
     click(&mut h, "Censor");
@@ -238,7 +271,7 @@ fn the_window_fits_when_cue_is_small() {
     // Neither the scroll bar of the box nor the shade where its words go on
     // sticks out of the round corners: the box begins lower at its sides than in
     // its middle, and ends higher.
-    let (left, above) = (close.left(), of(&mut h, "Your own words").bottom());
+    let (left, above) = (of(&mut h, "See all swear words").left(), of(&mut h, "Your own words").bottom());
     let below = h.get_by_label_contains("In any language").rect().top();
     let mut around = |x: f32| {
         let line = pixels(&mut h, pos2(x, above), pos2(x, below));
@@ -250,4 +283,10 @@ fn the_window_fits_when_cue_is_small() {
         let side = around(x);
         assert!(side.0 > middle.0 + 2 && side.1 > middle.1 + 2, "at {x}: {side:?}, in the middle: {middle:?}");
     }
+    // The list of all swear words scrolls, and the buttons stay in view.
+    click(&mut h, "See all swear words");
+    settle(&mut h);
+    shot(&mut h, "91-small-all-words");
+    let (top, back, close) = (of(&mut h, "Censor words").top(), of(&mut h, "Back"), of(&mut h, "Close"));
+    assert!(top >= 0.0 && back.right() < close.left() && close.bottom() <= 480.0, "{top} {back:?} {close:?}");
 }
