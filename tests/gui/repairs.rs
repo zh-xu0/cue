@@ -173,8 +173,7 @@ fn an_empty_click_clears_the_whole_selection() {
 #[test]
 fn a_short_caption_is_shown_when_it_is_chosen() {
     let (mut h, _d, _v) = ready(6, "[00:01.00 - 00:01.40] Kai: short\n");
-    app(&mut h).doc.style.grow_ms = 344;
-    app(&mut h).doc.style.settle_ms = 256;
+    app(&mut h).doc.style.effects[0].pace = 600.0;
     app(&mut h).select(1, true);
     assert!((1.0..1.4).contains(&app(&mut h).t));
 }

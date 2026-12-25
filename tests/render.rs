@@ -332,7 +332,7 @@ fn other_formats_keep_the_colours() {
         assert!(made.unwrap().success());
         let info = probe(&path).unwrap();
         let mut d = doc("[00:00.00 - 00:00.30] Kai: hello", &info);
-        d.style.pop = false;
+        d.style.effects.clear();
         d.style.back = true;
         d.style.back_opacity = 1.0;
         d.style.back_color = [250, 120, 30];
@@ -421,7 +421,7 @@ fn overlay_colours_are_right_in_an_editor() {
     let tmp = TempDir::new().unwrap();
     let info = clip(tmp.path(), "in.mp4", 1280, 720, 0.3, "gray");
     let mut d = doc("[00:00.00 - 00:00.30] Kai: MMMM", &info);
-    d.style = Style { shadow: false, pop: false, size: 0.4, ..d.style };
+    d.style = Style { shadow: false, effects: Vec::new(), size: 0.4, ..d.style };
     d.speakers[0].color = [0, 255, 0];
     let out = render(&d, &info, Kind::Overlay, tmp.path().join("o.mov"));
     let said = Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=color_space,color_range", "-of", "csv=p=0"]).arg(&out).output().unwrap();
@@ -473,7 +473,7 @@ fn captions_start_on_the_right_frame() {
         let src = format!("color=black:s=320x240:r={rate}:d=1");
         let info = make(&tmp.path().join("in.mp4"), &["-f", "lavfi", "-i", &src, "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
         let mut d = doc("[00:00.30 - 00:00.60] Kai: MMMM", &info);
-        d.style = Style { shadow: false, pop: false, size: 0.4, ..d.style };
+        d.style = Style { shadow: false, effects: Vec::new(), size: 0.4, ..d.style };
         for (kind, name) in [(Kind::Burned(Default::default()), "o.mp4"), (Kind::Overlay, "o.mov")] {
             for n in [7u32, 8, 13] {
                 d.captions[0].start = Some(n as f64 / info.fps);
@@ -720,10 +720,10 @@ fn other_languages_look_the_same_in_the_export() {
     let mut d = Doc { style: Style::for_frame(w, h), ..Default::default() };
     let who = d.speaker_index("Kai");
     d.speakers[who].color = [255; 3];
-    (d.style.shadow, d.style.pop) = (false, false);
+    (d.style.shadow, d.style.effects) = (false, Vec::new());
     for (i, (_, text)) in texts.iter().enumerate() {
         let (a, b) = (i as f64, i as f64 + 1.0);
-        d.captions.push(cue::model::Caption { id: i as u64, speaker: who, text: text.to_string(), start: Some(a), end: Some(b), pos: None, scale: None, check: false });
+        d.captions.push(cue::model::Caption { id: i as u64, speaker: who, text: text.to_string(), start: Some(a), end: Some(b), pos: None, scale: None, check: false, effects: Vec::new() });
     }
     for (kind, font) in [("borrowed", Font::bundled()), ("thick", Font::open(Path::new("cue:Noto Sans Bold")).unwrap())] {
         let out = tmp.path().join(format!("{kind}.mov"));
@@ -809,7 +809,7 @@ fn captions_are_seen_while_a_recording_stands_still() {
         assert!(info.gappy && (info.duration - 8.0).abs() < 0.1, "{name}: {}", info.duration);
         assert_eq!(info.steady, "30/1", "{name}");
         let mut d = doc(SAID, &info);
-        d.style = Style { shadow: false, pop: false, size: 0.4, ..d.style };
+        d.style = Style { shadow: false, effects: Vec::new(), size: 0.4, ..d.style };
         let all = [Kind::Burned(Default::default()), Kind::Burned(Video { format: Format::ProRes, ..Default::default() }), Kind::Overlay];
         for kind in all.into_iter().take(kinds) {
             let out = render(&d, &info, kind, tmp.path().join(format!("out.{}", kind.extension())));
@@ -983,7 +983,7 @@ fn uneven_phone_videos_keep_their_pictures() {
     // FFmpeg 7 takes the first of these for the second.
     assert!(["30/1", "30000/1001"].contains(&info.steady.as_str()), "{}", info.steady);
     let mut d = doc("[00:01.00 - 00:02.00] Kai: MMMM", &info);
-    d.style = Style { shadow: false, pop: false, size: 0.4, ..d.style };
+    d.style = Style { shadow: false, effects: Vec::new(), size: 0.4, ..d.style };
     let out = render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("o.mp4"));
     let (a, b) = (times(&info.path), times(&out));
     assert_eq!((a.len(), b.len()), (120, 120));
@@ -1015,7 +1015,7 @@ fn captions_alone_have_every_picture_where_the_halves_meet() {
     let path = tmp.path().join("it's long.mp4");
     let info = make(&path, &["-f", "lavfi", "-i", "color=gray:s=320x180:r=30000/1001:d=22"]);
     let mut d = doc("[00:01.00 - 00:02.00] Kai: hi\n[00:09.00 - 00:13.00] Kai: middle\n[00:20.00 - 00:21.00] Zach: end", &info);
-    (d.style.pop, d.style.shadow) = (false, false);
+    (d.style.effects, d.style.shadow) = (Vec::new(), false);
     let made = std::sync::Mutex::new(Vec::new());
     let out = tmp.path().join("it's done.mov");
     let done = run(&d, &Font::bundled(), &info, Kind::Overlay, &out, &AtomicBool::new(false), |f| made.lock().unwrap().push(f));
@@ -1155,4 +1155,95 @@ fn the_length_is_counted_from_the_start() {
         let is = make(name, offset, more);
         assert!((is - wanted).abs() < 0.1, "{name}: {is} instead of {wanted}");
     }
+}
+
+/// Captions that shake, sway, beat, fade or slide: the export has them where
+/// the preview draws them, in every picture.
+#[test]
+fn movements_look_the_same_in_the_export() {
+    use cue::effect::{Effect, Kind::*, PIVOT};
+    use cue::model::Caption;
+    // Those of all captions, and those of this one on top.
+    let all: [(&[_], &[_]); 8] = [
+        (&[Pop], &[]), (&[FadeIn, FadeOut], &[]), (&[SlideIn], &[]), (&[SwingIn], &[]), (&[Pop], &[Shake]), (&[SlideIn], &[Sway]), (&[FadeIn], &[Pulse]),
+        (&[Pop, SlideIn, FadeOut], &[SwingIn, Shake, Sway, Pulse]),
+    ];
+    let (w, h) = (1280u32, 720u32);
+    let tmp = TempDir::new().unwrap();
+    let info = clip(tmp.path(), "a.mp4", w, h, 1.5, "black");
+    let font = Font::bundled();
+    let jobs = all.into_iter().enumerate().map(|(i, (every, own))| {
+        let (dir, info, font) = (tmp.path(), &info, &font);
+        move || {
+            let mut d = Doc { style: Style::for_frame(w, h), ..Default::default() };
+            let who = d.speaker_index("Kai");
+            d.speakers[who].color = [255; 3];
+            let new = |all: &[_]| all.iter().map(|k| Effect::new(*k)).collect::<Vec<_>>();
+            (d.style.shadow, d.style.effects) = (false, new(every));
+            d.captions.push(Caption { id: 1, speaker: who, text: "WE DROVE FOUR HOURS".into(), start: Some(0.0), end: Some(1.5), pos: None, scale: None, check: false, effects: new(own) });
+            let out = dir.join(format!("{i}.mov"));
+            assert_eq!(run(&d, font, info, Kind::Burned(Default::default()), &out, &AtomicBool::new(false), |_| {}), Ok(Some(out.clone())));
+            let p = place(&d, font, w, h).remove(0);
+            let mask = raster::text(font, &p.lines, p.fs, 8.0);
+            for n in [0, 1, 3, 5, 8, 11, 19, 30, 52, 70, 86] {
+                // The first picture that begins after this moment is taken.
+                let (t, real) = (n as f64 / 60.0, frame(&out, (n as f64 - 0.5).max(0.0) / 60.0, w, h));
+                let look = p.motion(1.5).at(t);
+                let (sin, cos) = look.turn.to_radians().sin_cos();
+                let seen = |x: i32, y: i32| {
+                    // Back from this spot to where it is in the caption at rest.
+                    let (dx, dy) = (x as f32 + 0.5 - p.x, y as f32 + 0.5 - p.y - PIVOT * p.fs);
+                    let (ux, uy) = (dx * cos + dy * sin, dy * cos - dx * sin + PIVOT * p.fs - look.below);
+                    let (mx, my) = (ux / look.scale + mask.w as f32 / 2.0, uy / look.scale + mask.h as f32 / 2.0);
+                    let inside = mx >= 0.0 && my >= 0.0 && (mx as usize) < mask.w && (my as usize) < mask.h;
+                    if inside { mask.a[my as usize * mask.w + mx as usize] as f32 * look.opacity } else { 0.0 }
+                };
+                let got = |x: i32, y: i32| real[((y * w as i32 + x) * 4 + 1) as usize] as f32;
+                let (mut ink, mut wrong) = (0, 0);
+                for y in 2..h as i32 - 2 {
+                    for x in 2..w as i32 - 2 {
+                        let v = seen(x, y);
+                        ink += (v > 40.0) as u32;
+                        // Along the edges a letter may be a pixel to the side.
+                        let around = || (-2..=2).flat_map(|a| (-2..=2).map(move |b| (a, b)));
+                        let near = |f: &dyn Fn(i32, i32) -> f32, v: f32| around().any(|(a, b)| (f(x + a, y + b) - v).abs() < 40.0);
+                        let g = got(x, y);
+                        wrong += ((v - g).abs() > 40.0 && !near(&got, v) && !near(&seen, g)) as u32;
+                    }
+                }
+                assert!(look.opacity < 0.2 || ink > 200, "{every:?} {own:?} picture {n}: nothing to see");
+                assert!(wrong * 20 <= ink.max(200), "{every:?} {own:?} picture {n}: {wrong} of {ink} differ, {look:?}");
+            }
+        }
+    });
+    std::thread::scope(|s| jobs.map(|j| s.spawn(j)).collect::<Vec<_>>().into_iter().for_each(|t| t.join().unwrap()));
+}
+
+#[test]
+fn another_sound_track_can_be_chosen() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("game.mkv");
+    make(&path, &[
+        "-f", "lavfi", "-i", "testsrc2=s=320x180:d=2", "-f", "lavfi", "-i", "anullsrc=d=2", "-f", "lavfi", "-i", "sine=300:d=2",
+        "-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-metadata:s:a:1", "title=Mic",
+    ]);
+    let mut info = probe(&path).unwrap();
+    assert_eq!((info.sound, info.sound_name(0), info.sound_name(1)), (0, "Track 1".into(), "Track 2: Mic".into()));
+    let loud = |info: &media::VideoInfo| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let wave = media::Wave::start(info, move || {
+            let _ = tx.send(());
+        }).unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+        wave.shape(0.5, 1.5, 1)[0]
+    };
+    assert_eq!(loud(&info), 0.0);
+    assert!(info.choose_sound(Some(1)) && !info.choose_sound(Some(1)));
+    assert!(loud(&info) > 0.05);
+    // The finished video has both, whichever is chosen.
+    let d = doc("[00:00.10 - 00:00.90] Kai: hello", &info);
+    let out = render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("out.mp4"));
+    assert_eq!(probe(&out).unwrap().tracks.len(), 2);
+    // One that is not there is the first one.
+    assert!(info.choose_sound(Some(7)) && info.sound == 0);
 }

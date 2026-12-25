@@ -926,7 +926,7 @@ pub fn apply(parsed: &Parsed, doc: &mut Doc) {
             end: l.end,
             pos: None,
             scale: None,
-            check: false,
+            check: false, effects: Vec::new()
         });
     }
 }
@@ -1117,7 +1117,7 @@ mod tests {
             let speaker = d.speaker_index(n);
             let start = (i % 2 == 0).then_some(i as f64);
             d.captions.push(Caption {
-                id: i as u64 + 1, speaker, text: format!("**oh** no: {i}"), start, end: start.map(|s| s + 0.5), pos: None, scale: None, check: false,
+                id: i as u64 + 1, speaker, text: format!("**oh** no: {i}"), start, end: start.map(|s| s + 0.5), pos: None, scale: None, check: false, effects: Vec::new()
             });
         }
         for form in [Form::Text, Form::Srt] {

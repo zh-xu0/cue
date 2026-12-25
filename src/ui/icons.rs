@@ -29,6 +29,7 @@ pub enum Icon {
     Split,
     Merge,
     Bigger,
+    Effect,
     Update,
     Edit,
     Reset,
@@ -197,6 +198,10 @@ pub fn draw(p: &Painter, centre: Pos2, size: f32, icon: Icon, col: Color32) {
             line(&[(5.0, 14.5), (12.0, 14.5)]);
             line(&[(19.0, 14.0), (19.0, 5.0)]);
             line(&[(16.0, 8.0), (19.0, 5.0), (22.0, 8.0)]);
+        }
+        // A line that shakes.
+        Icon::Effect => {
+            line(&[(3.0, 12.0), (6.0, 6.0), (10.0, 18.0), (14.0, 6.0), (18.0, 18.0), (21.0, 12.0)]);
         }
         Icon::Edit => {
             line(&[(4.5, 19.5), (5.5, 15.0), (16.0, 4.5), (19.5, 8.0), (9.0, 18.5), (4.5, 19.5)]);

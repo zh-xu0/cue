@@ -5,7 +5,7 @@ use crate::timing::spaceless;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 use unicode_segmentation::UnicodeSegmentation;
@@ -32,6 +32,9 @@ pub struct Censor {
     /// Words of one's own, with commas between them. They stay here while it is
     /// off, for the next time.
     pub words: String,
+    /// Swear words of CUE's list that are fine in this video.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub allowed: BTreeSet<String>,
 }
 
 impl Censor {
@@ -46,6 +49,22 @@ impl Censor {
             entries(&self.words).for_each(|e| own.add(e, Level::Own));
         }
         Filter { censor: self.clone(), own }
+    }
+
+    /// Allows a word of the list, or hides it again. The first word of a group
+    /// takes the others with it, as nobody wants to click on each "shitty".
+    pub fn toggle(&mut self, word: &str) {
+        let allow = !self.allowed.contains(word);
+        let all = known();
+        let Some(i) = all.iter().position(|k| k.word == word) else { return };
+        let more = if all[i].main { all[i + 1..].iter().take_while(|k| !k.main).count() } else { 0 };
+        for k in &all[i..=i + more] {
+            if allow {
+                self.allowed.insert(k.word.clone());
+            } else {
+                self.allowed.remove(&k.word);
+            }
+        }
     }
 }
 
@@ -144,6 +163,8 @@ struct Word {
     level: Level,
     /// The word that it is counted as, with its stars.
     name: Arc<str>,
+    /// How it is written in the list.
+    entry: Arc<str>,
 }
 
 impl Word {
@@ -170,7 +191,7 @@ impl Word {
             stars.extend((0..have).filter(|o| self.letters[k + o.saturating_sub(have - want)].1).map(|o| i + o));
             (i, k) = (i + have, k + want);
         }
-        (self.after || !joined(text, i)).then_some(Hit { place: from..i, stars, name: &self.name })
+        (self.after || !joined(text, i)).then_some(Hit { place: from..i, stars, name: &self.name, entry: &self.entry })
     }
 }
 
@@ -184,6 +205,7 @@ struct Hit<'a> {
     place: Range<usize>,
     stars: Vec<usize>,
     name: &'a str,
+    entry: &'a str,
 }
 
 /// A word that gets stars, as others see it, and how often it is there.
@@ -226,6 +248,7 @@ impl Words {
         let (before, after) = (known && entry.starts_with('*'), known && entry.ends_with('*'));
         let skipped = entry.split_once('|').map_or(0, |(head, _)| letters(head).iter().filter(|l| l.counts()).count());
         let entry = entry.replace('|', "");
+        let written: Arc<str> = if known { entry.trim_matches('*').into() } else { "".into() };
         let mut all = letters(&entry);
         // Without quotes and other signs around it.
         while all.last().is_some_and(|l| !l.counts()) {
@@ -257,7 +280,7 @@ impl Words {
         for (gone, end) in ends {
             let mut letters = base[..base.len() - gone].to_vec();
             letters.extend(end.chars().map(|c| (c.to_string(), false)));
-            let word = Word { letters, before: before || tight, after: after || tight, level, name: name.clone() };
+            let word = Word { letters, before: before || tight, after: after || tight, level, name: name.clone(), entry: written.clone() };
             self.within |= word.before;
             self.all.entry(begin(word.letters.iter().map(|l| &*l.0))).or_default().push(word);
         }
@@ -351,6 +374,9 @@ impl Filter {
             fine = next(ordinary).map_or(0, |h| h.place.end).max(fine);
             // One's own words get stars wherever they are, also in "Moby Dick".
             match next(&self.own).or_else(|| next(rude).filter(|_| i >= fine)) {
+                // The longest one decides: with "ass" allowed, "dumbass" still
+                // gets its stars, unless that one is allowed too.
+                Some(h) if self.censor.allowed.contains(h.entry) => i = h.place.end,
                 Some(h) => {
                     i = h.place.end;
                     out.push(h);
@@ -414,7 +440,7 @@ mod tests {
     use super::*;
 
     fn at(level: Level, words: &str) -> Filter {
-        Censor { level, words: words.into() }.filter()
+        Censor { level, words: words.into(), ..Default::default() }.filter()
     }
     fn is(f: &Filter, all: &[(&str, &str)]) {
         for (real, shown) in all {
@@ -583,10 +609,45 @@ mod tests {
     }
 
     #[test]
+    fn single_words_can_be_allowed() {
+        let mut c = Censor { level: Level::High, ..Default::default() };
+        c.allowed.insert("ass".into());
+        is(&c.filter(), &[("Ass, asses, you dumbass", "Ass, asses, you dumba*s"), ("oh crap, asshole", "oh c**p, a**hole")]);
+        // Also the forms that are not in the list, and only those.
+        c.allowed = ["shit".to_string()].into();
+        is(&c.filter(), &[("shit, bullshit, shits, shitty, shiiit", "shit, bullshit, shits, s**tty, shiiit")]);
+        c.allowed = ["shitty".to_string()].into();
+        is(&c.filter(), &[("shit, shitty, bullshit", "s**t, shitty, bulls**t")]);
+        // Not counted either, and one's own words are not affected.
+        assert_eq!(c.filter().found(["shitty shit"].into_iter()).len(), 1);
+        c.words = "shitty".into();
+        assert_ne!(c.filter().hide("shitty"), "shitty");
+    }
+
+    #[test]
+    fn the_first_word_takes_its_group_along() {
+        let mut c = Censor { level: Level::High, ..Default::default() };
+        c.toggle("ass");
+        assert!(["ass", "dumbass", "badass"].iter().all(|w| c.allowed.contains(*w)) && !c.allowed.contains("arse"), "{:?}", c.allowed);
+        // One of them can be hidden again.
+        c.toggle("dumbass");
+        is(&c.filter(), &[("ass, badass, dumbass, damn", "ass, badass, dumba*s, d**n")]);
+        c.toggle("ass");
+        assert_eq!(c.allowed, BTreeSet::new());
+        // Every word of the list can be allowed by itself.
+        for k in known() {
+            let one = Censor { level: Level::High, allowed: [k.word.clone()].into(), ..Default::default() };
+            assert_eq!(one.filter().hide(&k.word), k.word);
+        }
+        c.toggle("no such word");
+        assert!(c.allowed.is_empty());
+    }
+
+    #[test]
     fn a_level_from_a_newer_cue_is_the_highest_one() {
         let read = |s: &str| serde_json::from_str::<Censor>(s).unwrap();
         assert_eq!(read(r#"{"level":"Extreme"}"#).level, Level::High);
-        assert_eq!(read(r#"{"level":"Low","words":"a"}"#), Censor { level: Level::Low, words: "a".into() });
+        assert_eq!(read(r#"{"level":"Low","words":"a"}"#), Censor { level: Level::Low, words: "a".into(), ..Default::default() });
         assert_eq!(read("{}"), Censor::default());
     }
 }

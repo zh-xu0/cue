@@ -1,5 +1,6 @@
 //! The project document: everything that is saved, undone and exported.
 use crate::censor::Censor;
+use crate::effect::{self, Effect};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -40,6 +41,9 @@ pub struct Caption {
     /// Automatic timing was unsure about this line.
     #[serde(default)]
     pub check: bool,
+    /// On top of those that all captions have.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
 }
 
 impl Caption {
@@ -80,10 +84,9 @@ pub struct Style {
     pub back_pad: f32,
     /// 0 = square corners, 1 = fully round ends on a one-line caption.
     pub back_round: f32,
-    pub pop: bool,
-    pub overshoot: f32,
-    pub grow_ms: u32,
-    pub settle_ms: u32,
+    /// How all captions move, one effect on top of the other.
+    #[serde(flatten, deserialize_with = "effect::read", serialize_with = "effect::write")]
+    pub effects: Vec<Effect>,
 }
 
 impl Default for Style {
@@ -106,10 +109,7 @@ impl Default for Style {
             back_opacity: 0.6,
             back_pad: 0.2,
             back_round: 0.25,
-            pop: true,
-            overshoot: 1.2,
-            grow_ms: 70,
-            settle_ms: 50,
+            effects: Effect::usual(),
         }
     }
 }
@@ -152,12 +152,10 @@ impl Style {
             (&mut self.back_opacity, 0.0, 1.0),
             (&mut self.back_pad, 0.0, 3.0),
             (&mut self.back_round, 0.0, 1.0),
-            (&mut self.overshoot, 0.1, 5.0),
         ] {
             *v = v.clamp(lo, hi);
         }
-        self.grow_ms = self.grow_ms.min(10_000);
-        self.settle_ms = self.settle_ms.min(10_000);
+        Effect::sanitize(&mut self.effects);
     }
 
     pub fn for_frame(w: u32, h: u32) -> Self {
@@ -178,6 +176,10 @@ pub struct Doc {
     /// Which words are shown and exported with stars in them.
     #[serde(default)]
     pub censor: Censor,
+    /// The sound track that is played and listened to, counted from 0. None is
+    /// the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<usize>,
 }
 
 impl Doc {
@@ -258,6 +260,7 @@ impl Doc {
             }
         }
         self.style.sanitize();
+        self.captions.iter_mut().for_each(|c| Effect::sanitize(&mut c.effects));
         let n = self.speakers.len();
         let mut seen = std::collections::HashSet::new();
         let mut next = self.next_id();
@@ -478,13 +481,14 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effect::Kind;
 
     fn sample() -> Doc {
         let mut d = Doc::default();
         let s = d.speaker_index("Kai");
         d.captions.push(Caption {
             id: 1, speaker: s, text: "héllo {x} \\N".into(), start: Some(1.0), end: Some(2.0),
-            pos: Some([0.2, 0.3]), scale: None, check: false,
+            pos: Some([0.2, 0.3]), scale: None, check: false, effects: Vec::new()
         });
         d
     }
@@ -515,6 +519,31 @@ mod tests {
         save(&Doc::default(), Some(60.0), &p).unwrap();
         assert!(!found(60.0));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn effects_of_older_and_newer_files_are_read() {
+        let read = |json: &str| {
+            let mut s: Style = serde_json::from_str(json).unwrap();
+            s.sanitize();
+            s.effects
+        };
+        let pop = |amount, pace| vec![Effect { kind: Kind::Pop, amount, pace }];
+        // CUE 1.5.0 only had the bounce.
+        assert_eq!(read(r#"{"size":0.1,"pop":true,"overshoot":1.35,"grow_ms":175,"settle_ms":125}"#), pop(135.0, 300.0));
+        assert_eq!(read(r#"{"pop":false,"overshoot":1.2,"grow_ms":70,"settle_ms":50}"#), []);
+        assert_eq!(read("{}"), Style::default().effects);
+        assert_eq!(read(r#"{"pop":true,"overshoot":9.0,"grow_ms":0,"settle_ms":0}"#), pop(160.0, 40.0));
+        // What a newer one adds is left out, and the rest stays.
+        assert_eq!(read(r#"{"effects":[{"kind":"Explode","amount":1,"size":3},{"kind":"Pop","amount":110,"pace":200}]}"#), pop(110.0, 200.0));
+        assert_eq!(read(r#"{"effects":[]}"#), []);
+        assert_eq!(read(&serde_json::to_string(&Style::default()).unwrap()), Style::default().effects);
+        let mut d = sample();
+        d.captions[0].effects = Kind::ALL.iter().flat_map(|g| g.1).map(|k| Effect::new(*k)).collect();
+        d.style.effects = d.captions[0].effects.clone();
+        let mut back: Doc = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        back.sanitize();
+        assert_eq!(back, d);
     }
 
     #[test]

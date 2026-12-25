@@ -3,6 +3,7 @@
 mod censor;
 mod copying;
 mod daily;
+mod effects;
 mod features;
 mod fixes;
 mod gaps;
@@ -689,7 +690,7 @@ fn background_can_be_switched_on() {
     click(&mut h, "Background");
     let st = &app(&mut h).doc.style;
     assert!(st.back && st.back_color == [0, 0, 0] && st.back_opacity == 0.6);
-    h.get_by_label("Pop-in");
+    h.get_by_label("Effects settings");
     shot(&mut h, "19-background");
     let st = &mut app(&mut h).doc.style;
     (st.back_color, st.back_round, st.back_opacity) = ([60, 20, 120], 0.6, 0.8);

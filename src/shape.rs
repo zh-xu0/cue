@@ -477,7 +477,7 @@ mod tests {
         // A build without optimisation is many times slower, so it does less.
         for i in 0..if cfg!(debug_assertions) { 100 } else { 2000 } {
             let text = format!("we did not find any of the {i} fish in office number {}", i * 7);
-            d.captions.push(crate::model::Caption { id: i, speaker: who, text, start: Some(i as f64), end: Some(i as f64 + 1.0), pos: None, scale: None, check: false });
+            d.captions.push(crate::model::Caption { id: i, speaker: who, text, start: Some(i as f64), end: Some(i as f64 + 1.0), pos: None, scale: None, check: false, effects: Vec::new() });
         }
         for font in crate::font::INCLUDED {
             let (font, mut wraps) = (Font::open(std::path::Path::new(font.1)).unwrap(), Wraps::default());
@@ -495,7 +495,7 @@ mod tests {
         let who = d.speaker_index("A");
         for i in 0..2000 {
             let text = format!("\u{E27}\u{E31}\u{E19}\u{E19}\u{E35}\u{E49}\u{E40}\u{E23}\u{E32}\u{E44}\u{E1B}\u{E17}\u{E30}\u{E40}\u{E25}\u{E01}\u{E31}\u{E1A}\u{E40}\u{E1E}\u{E37}\u{E48}\u{E2D}\u{E19} {i}");
-            d.captions.push(crate::model::Caption { id: i, speaker: who, text, start: Some(i as f64), end: Some(i as f64 + 1.0), pos: None, scale: None, check: false });
+            d.captions.push(crate::model::Caption { id: i, speaker: who, text, start: Some(i as f64), end: Some(i as f64 + 1.0), pos: None, scale: None, check: false, effects: Vec::new() });
         }
         let (font, mut wraps) = (Font::bundled(), Wraps::default());
         let clock = std::time::Instant::now();

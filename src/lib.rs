@@ -4,6 +4,7 @@ pub mod ass;
 pub mod censor;
 pub mod credits;
 pub mod download;
+pub mod effect;
 pub mod emoji;
 pub mod export;
 pub mod font;

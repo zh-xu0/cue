@@ -1,5 +1,6 @@
 //! Application state and the actions the interface can trigger.
 use crate::censor::{Censor, Filter, Found};
+use crate::effect::{self, Effect, Kind};
 use crate::export::{self, Job, State};
 use crate::font::Font;
 use crate::media::{self, Frame, Player, Scrubber, VideoInfo};
@@ -234,6 +235,8 @@ pub struct App {
     pub recent: Vec<PathBuf>,
     pub find: Option<Find>,
     pub fonts: ui::font_list::FontList,
+    /// The list of effects is open.
+    pub effect_list: Option<ui::effect_list::Picking>,
     /// Where each visible row of the caption list was last drawn.
     pub rows: Vec<(u64, egui::Rect)>,
     pub draft: String,
@@ -303,6 +306,8 @@ pub struct App {
     filter: Arc<Filter>,
     /// How often each of them is in this project.
     censored: (Doc, Arc<Vec<Found>>),
+    /// These captions show how they move, since this moment.
+    pub demo: Option<(Vec<u64>, Instant)>,
     pub masks: HashMap<ui::preview::MaskKey, ui::preview::Masks>,
     pub drag: Option<ui::preview::Drag>,
     pub resize: Option<ui::preview::Resize>,
@@ -396,6 +401,7 @@ impl App {
             settings_file,
             find: None,
             fonts: Default::default(),
+            effect_list: None,
             rows: Vec::new(),
             draft: String::new(),
             script: String::new(),
@@ -439,6 +445,7 @@ impl App {
             wraps: Default::default(),
             filter: Default::default(),
             censored: Default::default(),
+            demo: None,
             masks: HashMap::new(),
             drag: None,
             resize: None,
@@ -744,7 +751,7 @@ impl App {
         }
     }
 
-    fn show_video(&mut self, info: VideoInfo) {
+    fn show_video(&mut self, mut info: VideoInfo) {
         // The look used last, but in the usual place: where the captions went
         // in another video depends on what was in that one.
         let usual = Style::for_frame(info.width, info.height);
@@ -752,7 +759,7 @@ impl App {
             Some(s) => Style { pos: usual.pos, ..s },
             None => usual,
         };
-        let censor = self.settings.censor.clone();
+        let (censor, sound) = (self.settings.censor.clone(), self.settings.sound);
         // The newer of the two places it may have been saved in.
         let project = [model::project_path(&info.path), model::spare_path(&info.path)]
             .into_iter()
@@ -816,8 +823,8 @@ impl App {
         let none = found.is_none() && damaged.is_none() && !carry && (self.parsed.lines.is_empty() || !first);
         self.doc = match found {
             Some(d) => d,
-            None if carry => Doc { style, censor, ..std::mem::take(&mut self.doc) },
-            None => Doc { style, censor, ..Default::default() },
+            None if carry => Doc { style, censor, sound, ..std::mem::take(&mut self.doc) },
+            None => Doc { style, censor, sound, ..Default::default() },
         };
         if let Some(e) = damaged {
             // The damaged file stays as it is until there is something to save.
@@ -831,9 +838,8 @@ impl App {
         self.keep_settings();
         let ctx = self.ctx.clone();
         self.scrubber = Some(Scrubber::new(&info, move || ctx.request_repaint()));
-        self.standby = Some(Standby::new(&info));
-        let ctx = self.ctx.clone();
-        self.wave = media::Wave::start(&info, move || ctx.request_repaint());
+        info.choose_sound(self.doc.sound);
+        self.ready_sound(&info);
         let place = self.settings.place(&info.path, info.duration);
         self.timeline = Default::default();
         let title = format!("{}  {}×{}  {}", info.path.file_name().unwrap_or_default().to_string_lossy(), info.width, info.height, ui::clock(info.duration));
@@ -846,6 +852,50 @@ impl App {
         }
         if let Some(p) = self.info.as_ref().filter(|_| none).and_then(|i| model::left_behind(&i.path, i.duration)) {
             self.ask.get_or_insert(Ask::Renamed(p));
+        }
+    }
+
+    /// Gets the sound of this video ready to be played and drawn.
+    fn ready_sound(&mut self, info: &VideoInfo) {
+        self.standby = Some(Standby::new(info));
+        let ctx = self.ctx.clone();
+        self.wave = media::Wave::start(info, move || ctx.request_repaint());
+    }
+
+    /// Plays, shows and listens to another sound track of the video.
+    pub fn choose_sound(&mut self, n: usize) {
+        let Some(info) = &self.info else { return };
+        let first = info.sounds().next().map(|t| t.0);
+        let name = info.sound_name(n);
+        self.doc.sound = Some(n).filter(|n| Some(*n) != first);
+        // Whoever records the voices on a track of their own does it every time.
+        self.settings.sound = self.doc.sound;
+        self.keep_settings();
+        self.say(format!("You hear {name}. The exported video keeps every track."));
+    }
+
+    /// The next sound track, and after the last one the first again.
+    pub fn next_sound(&mut self) {
+        let Some(info) = &self.info else { return };
+        let all: Vec<usize> = info.sounds().map(|t| t.0).collect();
+        if let Some(n) = all.iter().find(|n| **n > info.sound).or(all.first()).copied() {
+            self.choose_sound(n);
+        }
+    }
+
+    /// Another sound track was chosen, or that was undone.
+    fn follow_sound(&mut self) {
+        let wanted = self.doc.sound;
+        if !self.info.as_mut().is_some_and(|i| i.choose_sound(wanted)) {
+            return;
+        }
+        let on = self.player.is_some() && self.tap.is_none();
+        self.stop();
+        if let Some(info) = self.info.clone() {
+            self.ready_sound(&info);
+        }
+        if on {
+            self.play();
         }
     }
 
@@ -1265,6 +1315,7 @@ impl App {
     /// video cannot be renamed or replaced as long as one has it open.
     fn prepare(&mut self) {
         const IDLE: Duration = Duration::from_secs(120);
+        self.follow_sound();
         let (Some(standby), Some(info)) = (&self.standby, &self.info) else { return };
         let (in_front, used) = self.ctx.input(|i| (i.focused, !i.events.is_empty()));
         let left = IDLE.saturating_sub(self.touched.elapsed());
@@ -1569,10 +1620,10 @@ impl App {
         }
     }
 
-    /// Where the playhead goes for a caption: after the pop-in, where it is
+    /// Where the playhead goes for a caption: after it has come in, where it is
     /// fully visible, but not after a short one.
     fn landing(&self, c: &Caption) -> f64 {
-        let settle = (self.doc.style.grow_ms + self.doc.style.settle_ms) as f64 / 1000.0 + 0.01;
+        let settle = effect::entrance(&self.doc.style.effects).max(effect::entrance(&c.effects)) as f64 / 1000.0 + 0.01;
         c.start.unwrap_or(0.0) + settle.min(c.span().map_or(f64::MAX, |(a, b)| b - a) / 2.0)
     }
 
@@ -1614,7 +1665,7 @@ impl App {
             end: Some((start + 1.0).min(self.duration().max(start + 0.2))),
             pos: None,
             scale: None,
-            check: false,
+            check: false, effects: Vec::new()
         });
         self.select_only(Some(id));
         self.reveal = true;
@@ -1886,6 +1937,55 @@ impl App {
         let big = |c: &Caption| c.scale.is_some_and(|s| s > usual(c) * 1.1);
         let all = self.chosen();
         !all.is_empty() && all.iter().filter_map(|id| self.caption(*id)).all(big)
+    }
+
+    /// The effects that the chosen captions have for themselves. None if they differ.
+    pub fn own_effects(&self) -> Option<Vec<Effect>> {
+        let mut all = self.chosen().into_iter().filter_map(|id| self.caption(id).map(|c| &c.effects));
+        let first = all.next()?;
+        all.all(|e| e == first).then(|| first.clone())
+    }
+
+    /// Changes effects and shows on the video what they do now, `anew` from the
+    /// beginning. While a slider moves, that goes on instead.
+    pub fn change_effects(&mut self, of: ui::effect_list::Of, anew: bool, change: impl Fn(&mut Vec<Effect>)) {
+        let ids = match of {
+            ui::effect_list::Of::All => {
+                change(&mut self.doc.style.effects);
+                self.doc.captions.iter().map(|c| c.id).collect()
+            }
+            ui::effect_list::Of::Chosen => {
+                let ids = self.chosen();
+                self.doc.captions.iter_mut().filter(|c| ids.contains(&c.id)).for_each(|c| change(&mut c.effects));
+                ids
+            }
+        };
+        self.doc.captions.iter_mut().for_each(|c| c.effects.truncate(effect::MOST));
+        if anew || self.demo.is_none() {
+            self.demo = Some((ids, Instant::now()));
+        }
+    }
+
+    /// Whether all the chosen captions shake by themselves.
+    pub fn shaking(&self) -> bool {
+        let all = self.chosen();
+        let shakes = |c: &Caption| c.effects.iter().any(|e| e.kind == Kind::Shake);
+        !all.is_empty() && all.iter().filter_map(|id| self.caption(*id)).all(shakes)
+    }
+
+    /// Lets the chosen captions shake, or stops it.
+    pub fn shake(&mut self) {
+        if self.needed().is_none() {
+            return;
+        }
+        let stop = self.shaking();
+        self.change_effects(ui::effect_list::Of::Chosen, true, |all| {
+            all.retain(|e| e.kind != Kind::Shake);
+            if !stop {
+                all.push(Effect::new(Kind::Shake));
+            }
+        });
+        self.say(if stop { "It does not shake any more." } else { "Shaking. Press E again to stop it." });
     }
 
     /// Shows what phone apps cover, or hides it again.
@@ -2238,7 +2338,7 @@ impl App {
                 end: Some(end.min(max).max(start + 0.05)),
                 pos: None,
                 scale: None,
-                check: false,
+                check: false, effects: Vec::new()
             })
             .collect();
         self.select_only(Some(1));
@@ -2866,7 +2966,7 @@ impl App {
         let (del, i, o) = (hit(Key::Delete) | hit(Key::Backspace), hit(Key::I), hit(Key::O));
         let (add, home, end) = (hit(Key::N), hit(Key::Home), hit(Key::End));
         let (split, merge, again) = (hit(Key::S), hit(Key::M), hit(Key::L));
-        let (hear, shout, guide, play) = (hit(Key::R), hit(Key::H), hit(Key::G), hit(Key::K));
+        let (hear, shout, guide, play, shake) = (hit(Key::R), hit(Key::H), hit(Key::G), hit(Key::K), hit(Key::E));
         let esc = hit(Key::Escape);
         let enter = !taken && hit(Key::Enter);
         let shift = |k| arrow(Modifiers::SHIFT, k);
@@ -2891,7 +2991,7 @@ impl App {
         let zoom_in = cmd(Key::Plus) | cmd(Key::Equals) | cmd_shift(Key::Plus) | cmd_shift(Key::Equals);
         let (zoom_out, fit) = (cmd(Key::Minus), cmd(Key::Num0));
         let person = DIGITS.into_iter().skip(1).position(|k| hit(k) | take(Modifiers::SHIFT, k, false));
-        if person.is_some() || enter || del || merge || shout {
+        if person.is_some() || enter || del || merge || shout || shake {
             self.aim();
         }
         if let Some(k) = person {
@@ -2905,6 +3005,9 @@ impl App {
         }
         if shout {
             self.shout();
+        }
+        if shake {
+            self.shake();
         }
         if guide {
             self.guide();
@@ -2968,6 +3071,8 @@ impl App {
             // One thing at a time.
             if self.looping.is_some() {
                 self.stop();
+            } else if self.effect_list.take().is_some() {
+                // Only the list of effects is closed.
             } else if self.find.is_some() || self.fonts.open {
                 self.find = None;
                 self.close_fonts();

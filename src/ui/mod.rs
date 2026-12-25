@@ -1,5 +1,6 @@
 //! The window.
 pub mod dialogs;
+pub mod effect_list;
 pub mod font_list;
 pub mod icons;
 pub mod panels;
@@ -591,6 +592,13 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
         menu_heading(ui, "Video", true);
         if menu_item(ui, Icon::Folder, "Open video", "Ctrl+O", true) {
             app.pick_video();
+        }
+        // Only for recordings with more than one, such as a game and a microphone.
+        if let Some((i, n)) = app.info.as_ref().map(|i| (i, i.sounds().count())).filter(|i| i.1 > 1) {
+            let at = i.sounds().position(|t| t.0 == i.sound).unwrap_or(0) + 1;
+            if menu_item(ui, Icon::Sound, "Next sound track", &format!("{at} of {n}"), true) {
+                app.next_sound();
+            }
         }
         menu_heading(ui, "Captions", false);
         if menu_item(ui, Icon::Find, "Find and replace", "Ctrl+F", !app.doc.captions.is_empty()) {

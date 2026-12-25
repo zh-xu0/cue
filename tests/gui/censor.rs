@@ -89,7 +89,7 @@ fn words_of_ones_own_can_be_added() {
     app(&mut h).undo(false);
     assert_eq!(app(&mut h).doc.censor, Censor::default());
     app(&mut h).undo(true);
-    assert_eq!(app(&mut h).doc.censor, Censor { level: Level::Own, words: "poop, Pineapple,".into() });
+    assert_eq!(app(&mut h).doc.censor, Censor { level: Level::Own, words: "poop, Pineapple,".into(), ..Default::default() });
     // Switched off, every word is back, and the list stays for the next time.
     click(&mut h, "Censor: On");
     click(&mut h, "Off");
@@ -101,7 +101,7 @@ fn words_of_ones_own_can_be_added() {
     click(&mut h, "Words to censor");
     press(&mut h, Modifiers::COMMAND, Key::End);
     press(&mut h, Modifiers::NONE, Key::Backspace);
-    assert_eq!(app(&mut h).doc.censor, Censor { level: Level::Off, words: "poop, Pineapple".into() });
+    assert_eq!(app(&mut h).doc.censor, Censor { level: Level::Off, words: "poop, Pineapple".into(), ..Default::default() });
     press(&mut h, Modifiers::NONE, Key::Enter);
     click(&mut h, "Close");
     h.get_by_label("Kai: damn, you stepped in poop");
@@ -151,9 +151,9 @@ fn all_swear_words_can_be_seen() {
     settle(&mut h);
     shot(&mut h, "89-all-words");
     // By level, as they are, and it says which are not hidden now.
-    for (title, words) in [("Low", "fuck, "), ("Medium", "wank, "), ("High (off)", "bugger, ")] {
+    for (title, words) in [("Low", "fuck"), ("Medium", "wank"), ("High (off)", "bugger")] {
         let title = h.get_by_role_and_label(Role::Label, title).rect();
-        assert!(title.bottom() < h.get_by_label_contains(words).rect().top());
+        assert!(title.bottom() < h.get_by_label(words).rect().top());
     }
     h.get_by_role_and_label(Role::RadioButton, "High").click();
     h.run_steps(4);
@@ -162,14 +162,14 @@ fn all_swear_words_can_be_seen() {
     click(&mut h, "Show them with stars");
     settle(&mut h);
     shot(&mut h, "90-all-words-with-stars");
-    for words in ["f**k, ", "w**k, ", "b**ger, "] {
-        h.get_by_label_contains(words);
+    for words in ["fuck", "wank", "bugger"] {
+        h.get_by_label(words);
     }
     // The next time they are shown as they are again.
     click(&mut h, "Back");
     h.get_by_label("Censored in this video: 3 words");
     click(&mut h, "See all swear words");
-    h.get_by_label_contains("fuck, ");
+    h.get_by_label("fuck");
     click(&mut h, "Close");
     click(&mut h, "Censor: High");
     h.get_by_label("Your own words");
@@ -183,7 +183,7 @@ fn the_next_video_hides_the_same_words() {
     own_words(&mut h, "poop");
     click(&mut h, "Close");
     app(&mut h).save_now();
-    let mine = Censor { level: Level::Low, words: "poop".into() };
+    let mine = Censor { level: Level::Low, words: "poop".into(), ..Default::default() };
     assert_eq!(model::load(&model::project_path(&video)).unwrap().censor, mine);
     let another = |name: &str| clip(d.path(), name, "320x180", 5);
     let (new, old) = (another("new.mp4"), another("old.mp4"));
@@ -203,7 +203,7 @@ fn the_next_video_hides_the_same_words() {
 #[test]
 fn exports_have_stars_and_the_transcript_window_has_the_words() {
     let (mut h, d, _v) = ready(5, &RUDE.replace("Zach", "Dickhead"));
-    app(&mut h).doc.censor = Censor { level: Level::Medium, words: String::new() };
+    app(&mut h).doc.censor = Censor { level: Level::Medium, ..Default::default() };
     h.run_steps(3);
     for form in [transcript::Form::Srt, transcript::Form::Vtt, transcript::Form::Text] {
         let out = d.path().join("out.txt");

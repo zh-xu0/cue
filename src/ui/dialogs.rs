@@ -1,7 +1,7 @@
 //! Transcript, colours, timing, export and error windows.
 use super::{accent, card, clock, heading, muted, named, note, plain, primary, small_heading, switch_row, tabs, tally, warn};
 use crate::app::{App, Ask, Dialog, ExportAs, Tab};
-use crate::censor::{self, Level};
+use crate::censor::{self, Censor, Level};
 use crate::credits::{CREDITS, LICENCES, SOURCE};
 use crate::export::{Format, Kind, State, Video};
 use crate::timing::{Model, Status, LANGUAGES};
@@ -322,6 +322,7 @@ fn write(app: &mut App, ui: &mut egui::Ui, title: &str) {
             });
             named(list.response, "Length of the captions").on_hover_text("Short ones have about 3 words, as on phones. Usual ones have about 6.");
         });
+        sound_track(app, ui);
         let m = app.speech_model();
         if !m.ready() {
             note(ui, format!("Downloads a speech model the first time ({} MB).", m.megabytes()));
@@ -351,6 +352,25 @@ fn reason(app: &App) -> Option<String> {
 fn why_not(app: &App, ui: &mut egui::Ui) {
     if let Some(why) = reason(app) {
         ui.add(egui::Label::new(RichText::new(why).color(if app.info.is_none() { muted() } else { warn() })).wrap());
+    }
+}
+
+/// Which sound track CUE listens to, if the video has more than one.
+fn sound_track(app: &mut App, ui: &mut egui::Ui) {
+    let Some(info) = app.info.as_ref().filter(|i| i.sounds().count() > 1) else { return };
+    let all: Vec<(usize, String)> = info.sounds().map(|t| (t.0, info.sound_name(t.0))).collect();
+    let (now, mut new) = (info.sound, info.sound);
+    ui.horizontal(|ui| {
+        ui.label("Listen to");
+        let list = egui::ComboBox::from_id_salt("sound").selected_text(info.sound_name(now)).show_ui(ui, |ui| {
+            for (n, name) in &all {
+                ui.selectable_value(&mut new, *n, name);
+            }
+        });
+        named(list.response, "Sound track").on_hover_text("This video has more than one sound track. Choose the one with the voices. You hear it too, and the exported video keeps all of them.");
+    });
+    if new != now {
+        app.choose_sound(new);
     }
 }
 
@@ -484,6 +504,7 @@ fn ways(app: &mut App, ui: &mut egui::Ui, left: usize) -> bool {
         }
         language(app, ui);
     });
+    sound_track(app, ui);
     why_not(app, ui);
     });
     false
@@ -500,7 +521,7 @@ fn censor(app: &mut App, ui: &mut egui::Ui) -> bool {
         let c = &mut app.doc.censor;
         tabs(ui, &mut c.level, &[(Level::Off, "Off"), (Level::Own, "Own words"), (Level::Low, "Low"), (Level::Medium, "Medium"), (Level::High, "High")]);
         if let Some(stars) = &mut app.word_list {
-            return word_list(ui, c.level, stars);
+            return word_list(ui, c, stars);
         }
         note(ui, match c.level {
             Level::Off => "Every word is shown as it is.",
@@ -509,6 +530,9 @@ fn censor(app: &mut App, ui: &mut egui::Ui) -> bool {
             Level::Medium => "Also s**t, b**ch, a**hole, d**k and the like.",
             Level::High => "Also mild ones: d**n, h**l, c**p, a*s.",
         });
+        if c.level > Level::Own && !c.allowed.is_empty() {
+            note(ui, format!("You allowed {} of CUE's list.", tools::count(c.allowed.len(), "word")));
+        }
         ui.add_space(4.0);
         small_heading(ui, "Your own words");
         let before = c.words.len();
@@ -556,25 +580,46 @@ fn censor(app: &mut App, ui: &mut egui::Ui) -> bool {
     .inner
 }
 
-/// All swear words that CUE knows. Those that get stars `now` stand out.
-fn word_list(ui: &mut egui::Ui, now: Level, stars: &mut bool) {
+/// All swear words that CUE knows. Those that get stars now stand out, and a
+/// click allows one of them, or hides it again.
+fn word_list(ui: &mut egui::Ui, c: &mut Censor, stars: &mut bool) {
     ui.add_space(2.0);
-    switch_row(ui, stars, "Show them with stars");
+    ui.horizontal(|ui| {
+        switch_row(ui, stars, "Show them with stars");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if !c.allowed.is_empty() && ui.add(plain("Allow none")).on_hover_text("Every word of the list gets its stars again").clicked() {
+                c.allowed.clear();
+            }
+        });
+    });
+    note(ui, "Click a word to allow it, and once more to hide it again. A word in bold takes the ones after it along.");
     let font = egui::TextStyle::Body.resolve(ui.style());
+    let mut hit = None;
     for (level, name) in [(Level::Low, "Low"), (Level::Medium, "Medium"), (Level::High, "High")] {
-        let (title, colour) = if now >= level { (name.into(), super::text()) } else { (format!("{name} (off)"), muted()) };
-        let mut words = egui::text::LayoutJob::default();
-        for k in censor::known().iter().filter(|k| k.level == level) {
-            let comma = if words.is_empty() { "" } else { ", " };
-            words.append(comma, 0.0, egui::TextFormat::simple(font.clone(), colour));
-            // "shit" stands out from "shitty" and the many others after it.
-            let family = if k.main { super::bold_family() } else { font.family.clone() };
-            let look = egui::TextFormat::simple(egui::FontId::new(font.size, family), colour);
-            words.append(if *stars { &k.shown } else { &k.word }, 0.0, look);
-        }
+        let (title, colour) = if c.level >= level { (name.into(), super::text()) } else { (format!("{name} (off)"), muted()) };
         ui.add_space(4.0);
         ui.label(super::bold(title, 14.0).color(colour));
-        ui.add(egui::Label::new(words).wrap());
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(5.0, 1.0);
+            for k in censor::known().iter().filter(|k| k.level == level) {
+                let allowed = c.allowed.contains(&k.word);
+                // "shit" stands out from "shitty" and the many others after it.
+                let family = if k.main { super::bold_family() } else { font.family.clone() };
+                let word = RichText::new(if *stars { &k.shown } else { &k.word }).font(egui::FontId::new(font.size, family));
+                let word = if allowed { word.color(muted()).strikethrough() } else { word.color(colour) };
+                let r = ui.add(egui::Label::new(word).selectable(false).sense(egui::Sense::click()).extend());
+                r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, !allowed, &k.word));
+                if r.hovered() || r.has_focus() {
+                    ui.painter().rect_stroke(r.rect.expand2(vec2(2.0, 0.0)), 4.0, egui::Stroke::new(1.0, super::accent_text()), egui::StrokeKind::Inside);
+                }
+                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    hit = Some(&k.word);
+                }
+            }
+        });
+    }
+    if let Some(word) = hit {
+        c.toggle(word);
     }
     ui.add_space(4.0);
     note(ui, "Other forms are found too, such as f**ked, f**king and f****k. Ordinary words and names stay as they are, such as cocktail and Moby Dick.");
@@ -738,6 +783,7 @@ const SHORTCUTS: [Group; 8] = [
         (&["S"], "Split it at the playhead"),
         (&["M"], "Join it with their next one"),
         (&["H"], "Bigger, for shouting"),
+        (&["E"], "Shake, or stop shaking"),
         (&["Ctrl", "+", "X", "C", "V"], "Cut, copy, and paste it here"),
         (&["Delete"], "Delete (also Backspace)"),
     ]),

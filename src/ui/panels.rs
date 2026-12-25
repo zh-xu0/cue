@@ -2,6 +2,7 @@
 use super::*;
 use crate::app::{App, Naming, Scope, Tab, TypedTime};
 use crate::font::Lacks;
+use super::effect_list::{self, Of};
 use crate::model::Style;
 use crate::{tools, transcript};
 use eframe::egui::{Align2, StrokeKind, Widget};
@@ -147,7 +148,7 @@ pub fn caption_menu(app: &mut App, root: &egui::Ui) {
         let now = app.caption(id).map(|c| c.speaker).filter(|_| many < 2);
         let mut to = None;
         // In a low window the lines below need the room.
-        let room = (ui.ctx().content_rect().height() - 364.0).clamp(90.0, 180.0);
+        let room = (ui.ctx().content_rect().height() - 398.0).clamp(70.0, 180.0);
         egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
             for (k, s) in app.doc.speakers.iter().enumerate() {
                 let key = if k < 9 { (k + 1).to_string() } else { String::new() };
@@ -180,6 +181,9 @@ pub fn caption_menu(app: &mut App, root: &egui::Ui) {
         }
         if menu_item(ui, Icon::Bigger, if app.shouted() { "Usual size" } else { "Bigger, for shouting" }, "H", true) {
             app.shout();
+        }
+        if menu_item(ui, Icon::Effect, if app.shaking() { "Stop shaking" } else { "Shake" }, "E", true) {
+            app.shake();
         }
         let all = |what: &str| if many > 1 { format!("{what} {many} captions") } else { what.to_string() };
         if menu_item(ui, Icon::Cut, &all("Cut"), "Ctrl+X", true) {
@@ -361,6 +365,10 @@ pub fn inspector(app: &mut App, ui: &mut egui::Ui) {
     if app.tab == Tab::Style && app.fonts.open {
         return super::font_list::show(app, ui);
     }
+    if app.effect_list.as_ref().is_some_and(|p| p.fits(app)) {
+        return effect_list::show(app, ui);
+    }
+    app.effect_list = None;
     // The scroll bar goes in the margin, so that nothing moves when it appears.
     let mut room = ui.available_rect_before_wrap();
     let width = room.width();
@@ -437,6 +445,15 @@ fn several(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         note(ui, "Drag one of them on the timeline or on the video to move them all.");
+    });
+    effects(app, ui);
+}
+
+/// How the chosen captions move.
+fn effects(app: &mut App, ui: &mut egui::Ui) {
+    card(ui, |ui| {
+        small_heading(ui, if app.chosen().len() > 1 { "Effects of these" } else { "Effects of this one" });
+        effect_list::cards(app, ui, Of::Chosen);
     });
 }
 
@@ -577,6 +594,7 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
             app.scope = app.scope_of(id);
         }
     });
+    effects(app, ui);
 }
 
 /// The start or the end of a caption, to drag or to type.
@@ -664,18 +682,7 @@ fn style(app: &mut App, ui: &mut egui::Ui) {
         slider(ui, "Corners", &mut s.back_round, 0.0, 100.0, 100.0, "%");
     });
     s.back = on;
-    let mut on = s.pop;
-    section(ui, "Pop-in", Some(&mut on), |ui| {
-        slider(ui, "Bounce", &mut s.overshoot, 100.0, 160.0, 100.0, "%");
-        let ms = (s.grow_ms + s.settle_ms) as f32;
-        labelled(ui, "Length", |ui| {
-            if let Some(ms) = whole(ui, "Length", ms, 40.0, 600.0, " ms") {
-                s.grow_ms = (ms * 7.0 / 12.0).round() as u32;
-                s.settle_ms = ms.round() as u32 - s.grow_ms;
-            }
-        });
-    });
-    s.pop = on;
+    section(ui, "Effects", None, |ui| effect_list::cards(app, ui, Of::All));
     if app.info.as_ref().is_some_and(|i| i.height > i.width) {
         card(ui, |ui| {
             switch_row(ui, &mut app.settings.guide, "Show what phone apps cover").on_hover_text("G. It is never in the exported video.");

@@ -32,6 +32,8 @@ pub struct Settings {
     pub tall: Option<Style>,
     /// The words that got stars in the last video.
     pub censor: Censor,
+    /// The sound track that was chosen last. None is the first one.
+    pub sound: Option<usize>,
     pub sizes: Sizes,
     pub volume: Option<f32>,
     /// Fonts used last, by name. Newest first.

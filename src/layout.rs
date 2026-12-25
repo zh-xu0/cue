@@ -1,6 +1,7 @@
 //! The single place where caption size, wrapping, position and animation are
 //! worked out. Preview and export both use it.
 use crate::censor::Censor;
+use crate::effect::{self, Effect, Motion};
 use crate::font::Font;
 use crate::model::{Doc, Style};
 use std::cell::LazyCell;
@@ -19,9 +20,15 @@ pub struct Placed {
     pub color: [u8; 3],
     pub start: f64,
     pub end: f64,
+    /// Those of all captions, and then its own.
+    pub effects: Vec<Effect>,
 }
 
 impl Placed {
+    /// How it moves if it is seen for so many seconds.
+    pub fn motion(&self, secs: f64) -> Motion {
+        effect::motion(&self.effects, self.width, self.fs, secs)
+    }
     pub fn height(&self) -> f32 {
         self.fs * self.lines.len() as f32
     }
@@ -198,7 +205,7 @@ pub fn place_with(doc: &Doc, font: &Font, w: u32, h: u32, typed: Option<u64>, wr
                 return None;
             }
             let half = (width / 2.0 + side * fs).min(wf / 2.0);
-            Some(Placed { index: i, lines, x: (px * wf).clamp(half, wf - half), y: py * hf, fs, width, color: sp.color, start, end })
+            Some(Placed { index: i, lines, x: (px * wf).clamp(half, wf - half), y: py * hf, fs, width, color: sp.color, start, end, effects: [&st.effects[..], &c.effects].concat() })
         };
         let size = (st.size * wf.min(hf) * c.scale.or(sp.scale).unwrap_or(1.0)).max(4.0);
         let Some(mut p) = set(size) else { continue };
@@ -266,28 +273,6 @@ pub fn place_with(doc: &Doc, font: &Font, w: u32, h: u32, typed: Option<u64>, wr
     out
 }
 
-/// How large a caption is when it begins to pop in. From nothing at all, its
-/// first frame would be empty.
-pub const POP_FROM: f32 = 0.3;
-
-/// Pop-in scale `t` seconds after a caption appears.
-pub fn pop_scale(st: &Style, t: f64) -> f32 {
-    if !st.pop {
-        return 1.0;
-    }
-    let ms = (t * 1000.0) as f32;
-    let (g, s) = (st.grow_ms as f32, st.settle_ms as f32);
-    if ms < 0.0 {
-        0.0
-    } else if ms < g {
-        POP_FROM + (st.overshoot - POP_FROM) * ms / g
-    } else if ms < g + s {
-        st.overshoot + (1.0 - st.overshoot) * (ms - g) / s
-    } else {
-        1.0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,7 +284,7 @@ mod tests {
             let speaker = d.speaker_index(who);
             d.captions.push(Caption {
                 id: i as u64, speaker, text: text.to_string(), start: Some(*a), end: Some(*b),
-                pos: None, scale: None, check: false,
+                pos: None, scale: None, check: false, effects: Vec::new()
             });
         }
         d
@@ -462,13 +447,5 @@ mod tests {
         let p = place(&d, &Font::bundled(), 1000, 500);
         assert_eq!(p.len(), 1);
         assert_eq!((p[0].x, p[0].y), (250.0, 250.0));
-    }
-
-    #[test]
-    fn pop_curve() {
-        let s = Style::default();
-        assert_eq!((pop_scale(&s, -0.1), pop_scale(&s, 0.0)), (0.0, POP_FROM));
-        assert!((pop_scale(&s, 0.07) - 1.2).abs() < 0.01);
-        assert_eq!(pop_scale(&s, 0.2), 1.0);
     }
 }

@@ -26,7 +26,10 @@ pub struct VideoInfo {
     pub audio_codec: Option<String>,
     /// The kind of every sound track.
     pub tracks: Vec<String>,
-    /// Which of them is played and listened to: the first that can be read.
+    /// What the recorder calls them, such as "Mic", if it says so.
+    pub track_names: Vec<String>,
+    /// Which of them is played and listened to: the first that can be read, or
+    /// the one that somebody chose.
     pub sound: usize,
     /// The file has no list of its pictures, so ffmpeg jumps too far ahead.
     pub blind: bool,
@@ -144,6 +147,8 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
     let duration = whole.unwrap_or(duration);
     let tracks: Vec<String> =
         streams.iter().filter(|s| s["codec_type"] == "audio").map(|s| s["codec_name"].as_str().unwrap_or("").to_string()).collect();
+    let title = |s: &serde_json::Value| s["tags"]["title"].as_str().or(s["tags"]["TITLE"].as_str()).unwrap_or("").trim().to_string();
+    let track_names = streams.iter().filter(|s| s["codec_type"] == "audio").map(title).collect();
     let sound = tracks.iter().position(|t| readable(t));
     let pix_fmt = s["pix_fmt"].as_str().unwrap_or("").to_string();
     let known = |k: &str| s[k].as_str().is_some_and(|v| v != "unknown");
@@ -168,6 +173,7 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
         blind: kind.split(',').any(|k| matches!(k, "mpegts" | "mpeg")),
         woven: s["field_order"].as_str().is_some_and(|o| ["tt", "bb", "tb", "bt"].contains(&o)),
         tracks,
+        track_names,
     })
 }
 
@@ -261,6 +267,23 @@ impl VideoInfo {
     /// The sound tracks that can be used, by number and kind.
     pub fn sounds(&self) -> impl Iterator<Item = (usize, &str)> {
         self.tracks.iter().map(String::as_str).enumerate().filter(|t| readable(t.1))
+    }
+
+    /// Plays and listens to this track, or to the first one if it is not there.
+    /// Returns whether that is another one than before.
+    pub fn choose_sound(&mut self, wanted: Option<usize>) -> bool {
+        let first = self.sounds().next().map(|t| t.0);
+        let Some(n) = wanted.filter(|w| self.sounds().any(|t| t.0 == *w)).or(first) else { return false };
+        self.audio_codec = Some(self.tracks[n].clone());
+        std::mem::replace(&mut self.sound, n) != n
+    }
+
+    /// What a sound track is called in the window.
+    pub fn sound_name(&self, n: usize) -> String {
+        match self.track_names.get(n).map_or("", String::as_str) {
+            "" => format!("Track {}", n + 1),
+            name => format!("Track {}: {name}", n + 1),
+        }
     }
 
     /// Stored as red, green and blue, as some recordings of a screen are.

@@ -224,6 +224,8 @@ fn what_phone_apps_cover_can_stay_in_view() {
     shot(&mut h, "71-guide");
     app(&mut h).tab = cue::app::Tab::Style;
     settle(&mut h);
+    h.get_by_label("Show what phone apps cover").scroll_to_me();
+    settle(&mut h);
     click(&mut h, "Show what phone apps cover");
     assert!(!app(&mut h).settings.guide);
 }

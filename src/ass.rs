@@ -1,4 +1,5 @@
 //! Writes the captions as an ASS script for libass (inside ffmpeg) to render.
+use crate::effect::{Motion, Steps, PIVOT};
 use crate::emoji::{self, Seg, Shape};
 use crate::font::{Font, Spot};
 use crate::layout::{place, Placed};
@@ -29,14 +30,41 @@ fn escape(s: &str) -> String {
     out
 }
 
-fn pop_tags(s: &Style) -> String {
-    if !s.pop {
-        return String::new();
+/// A number without needless zeros: these are written many times.
+fn short(v: f32) -> String {
+    let t = format!("{v:.2}");
+    let t = t.trim_end_matches('0').trim_end_matches('.');
+    if t == "-0" { "0".into() } else { t.into() }
+}
+
+/// Commands that go through these values, one after the other.
+fn steps(steps: &Steps, tags: impl Fn(f32) -> String) -> String {
+    let mut out = steps.first().map_or(String::new(), |s| tags(s.1));
+    for w in steps.windows(2).filter(|w| w[0].1 != w[1].1) {
+        let _ = write!(out, "\\t({},{},{})", w[0].0, w[1].0, tags(w[1].1));
     }
-    let peak = (s.overshoot * 100.0).round();
-    let (g, e) = (s.grow_ms.max(1), s.grow_ms.max(1) + s.settle_ms.max(1));
-    let from = (crate::layout::POP_FROM * 100.0).round();
-    format!("\\fscx{from}\\fscy{from}\\t(0,{g},\\fscx{peak}\\fscy{peak})\\t({g},{e},\\fscx100\\fscy100)")
+    out
+}
+
+/// Where a caption is, and how it moves. The shadow is `off` its place.
+fn placed(p: &Placed, m: &Motion, off: f32) -> String {
+    let (x, y) = (p.x + off, p.y + off);
+    let mut out = match m.rise {
+        (0.0, _) => format!("\\pos({x:.2},{y:.2})"),
+        (below, ms) => format!("\\move({x:.2},{:.2},{x:.2},{y:.2},0,{ms})", y + below),
+    };
+    if m.fade != (0, 0) {
+        let _ = write!(out, "\\fad({},{})", m.fade.0, m.fade.1);
+    }
+    if !m.scale.is_empty() {
+        out += &steps(&m.scale, |v| format!("\\fscx{0}\\fscy{0}", short(v * 100.0)));
+    }
+    if !m.turn.is_empty() {
+        let _ = write!(out, "\\org({x:.2},{:.2})", y + PIVOT * p.fs);
+        // Libass turns the other way.
+        out += &steps(&m.turn, |v| format!("\\frz{}", short(-v)));
+    }
+    out
 }
 
 /// Gaussian sigma that libass produces for `\blur1`.
@@ -115,13 +143,14 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u
     };
     let emoji: Vec<(Spot, Vec<Shape>)> =
         font.emoji(&p.lines, p.fs).into_iter().map(|s| { let shapes = emoji::shapes(s.glyph); (s, shapes) }).collect();
-    let pop = pop_tags(st);
+    let m = p.motion(p.end - p.start);
+    let (here, behind) = (placed(p, &m, 0.0), placed(p, &m, st.shadow_offset * p.fs));
     if let Some((w, h, r)) = p.back(st) {
         let [r8, g, b8] = tone(st.back_color);
         let _ = writeln!(
             out,
-            "Dialogue: 0,{a},{b},D,,0,0,0,,{{\\pos({:.2},{:.2})\\1c&H{b8:02X}{g:02X}{r8:02X}&\\1a&H{:02X}&{pop}\\p4}}{}",
-            p.x, p.y, alpha(st.back_opacity), rectangle(w, h, r)
+            "Dialogue: 0,{a},{b},D,,0,0,0,,{{{here}\\1c&H{b8:02X}{g:02X}{r8:02X}&\\1a&H{:02X}&\\p4}}{}",
+            alpha(st.back_opacity), rectangle(w, h, r)
         );
     }
     let border = |c: [u8; 3]| match st.outline {
@@ -132,38 +161,37 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u
         false => String::new(),
     };
     if st.shadow {
-        let off = st.shadow_offset * p.fs;
         let blur = st.shadow_blur * p.fs / BLUR_SIGMA;
         let alpha = alpha(st.shadow_opacity);
         let _ = writeln!(
             out,
-            "Dialogue: 1,{a},{b},D,,0,0,0,,{{{corner}\\pos({:.2},{:.2})\\fs{:.2}\\blur{blur:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&{pop}}}{text}",
-            p.x + off, p.y + off, p.fs, border([0; 3])
+            "Dialogue: 1,{a},{b},D,,0,0,0,,{{{corner}{behind}\\fs{:.2}\\blur{blur:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&}}{text}",
+            p.fs, border([0; 3])
         );
         for (spot, shapes) in &emoji {
             let _ = writeln!(
                 out,
-                "Dialogue: 1,{a},{b},D,,0,0,0,,{{\\an7\\pos({:.2},{:.2})\\blur{blur:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&{pop}\\p4}}{}",
-                p.x + off, p.y + off, border([0; 3]), drawing(spot, shapes)
+                "Dialogue: 1,{a},{b},D,,0,0,0,,{{\\an7{behind}\\blur{blur:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&\\p4}}{}",
+                border([0; 3]), drawing(spot, shapes)
             );
         }
     }
     let [r, g, bl] = tone(p.color);
     let _ = writeln!(
         out,
-        "Dialogue: 2,{a},{b},D,,0,0,0,,{{{corner}\\pos({:.2},{:.2})\\fs{:.2}{}\\1c&H{bl:02X}{g:02X}{r:02X}&{pop}}}{text}",
-        p.x, p.y, p.fs, border(st.outline_color)
+        "Dialogue: 2,{a},{b},D,,0,0,0,,{{{corner}{here}\\fs{:.2}{}\\1c&H{bl:02X}{g:02X}{r:02X}&}}{text}",
+        p.fs, border(st.outline_color)
     );
     for (spot, shapes) in &emoji {
-        let at = format!("Dialogue: 2,{a},{b},D,,0,0,0,,{{\\an7\\pos({:.2},{:.2})", p.x, p.y);
+        let at = format!("Dialogue: 2,{a},{b},D,,0,0,0,,{{\\an7{here}");
         if st.outline {
             let [r, g, b] = tone(st.outline_color);
-            let _ = writeln!(out, "{at}{}\\1c&H{b:02X}{g:02X}{r:02X}&{pop}\\p4}}{}", border(st.outline_color), drawing(spot, shapes));
+            let _ = writeln!(out, "{at}{}\\1c&H{b:02X}{g:02X}{r:02X}&\\p4}}{}", border(st.outline_color), drawing(spot, shapes));
         }
         for shape in shapes {
             let [r, g, b, a] = shape.color;
             let [r, g, b] = tone([r, g, b]);
-            let _ = writeln!(out, "{at}\\1c&H{b:02X}{g:02X}{r:02X}&\\1a&H{:02X}&{pop}\\p4}}{}", 255 - a, drawing(spot, [shape]));
+            let _ = writeln!(out, "{at}\\1c&H{b:02X}{g:02X}{r:02X}&\\1a&H{:02X}&\\p4}}{}", 255 - a, drawing(spot, [shape]));
         }
     }
 }
@@ -193,6 +221,7 @@ pub fn script(doc: &Doc, font: &Font, w: u32, h: u32, hdr: Option<&str>, fps: Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effect::{Effect, Kind};
     use crate::model::Caption;
 
     #[test]
@@ -218,7 +247,7 @@ mod tests {
         let s = d.speaker_index("K");
         d.speakers[s].color = [0x11, 0x22, 0x33];
         d.captions.push(Caption {
-            id: 1, speaker: s, text: "hi".into(), start: Some(0.0), end: Some(1.0), pos: None, scale: None, check: false,
+            id: 1, speaker: s, text: "hi".into(), start: Some(0.0), end: Some(1.0), pos: None, scale: None, check: false, effects: Vec::new()
         });
         let a = script(&d, &Font::bundled(), 1920, 1080, None, None);
         assert_eq!(a.matches("Dialogue:").count(), 2);
@@ -237,11 +266,29 @@ mod tests {
     }
 
     #[test]
+    fn movements_are_the_same_steps_as_in_the_preview() {
+        let mut d = Doc::default();
+        let s = d.speaker_index("K");
+        d.captions.push(Caption {
+            id: 1, speaker: s, text: "hi".into(), start: Some(0.0), end: Some(1.0), pos: None, scale: None, check: false, effects: Vec::new(),
+        });
+        let text = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, None).lines().find(|l| l.starts_with("Dialogue: 2")).unwrap().to_string();
+        assert!(text(&d).contains("\\fscx30\\fscy30\\t(0,70,\\fscx120\\fscy120)\\t(70,120,\\fscx100\\fscy100)"), "{}", text(&d));
+        assert!(!text(&d).contains("\\frz") && !text(&d).contains("\\fad"));
+        d.captions[0].effects = vec![Effect::new(Kind::Shake)];
+        assert!(text(&d).contains("\\org(960.00,") && text(&d).matches("\\frz").count() > 10, "{}", text(&d));
+        d.style.effects = vec![Effect::new(Kind::SlideIn), Effect::new(Kind::FadeOut)];
+        assert!(text(&d).contains("\\move(960.00,") && text(&d).contains("\\fad(200,200)") && !text(&d).contains("\\pos"));
+        (d.style.effects, d.captions[0].effects) = Default::default();
+        assert!(!text(&d).contains("\\t(") && !text(&d).contains("\\fscx") && text(&d).contains("\\pos(960.00,"));
+    }
+
+    #[test]
     fn swear_words_have_stars_in_the_video() {
         let mut d = Doc::default();
         let s = d.speaker_index("K");
         d.captions.push(Caption {
-            id: 1, speaker: s, text: "oh shit".into(), start: Some(0.0), end: Some(1.0), pos: None, scale: None, check: false,
+            id: 1, speaker: s, text: "oh shit".into(), start: Some(0.0), end: Some(1.0), pos: None, scale: None, check: false, effects: Vec::new()
         });
         let all = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, None);
         assert_eq!(all(&d).matches("oh shit").count(), 2);

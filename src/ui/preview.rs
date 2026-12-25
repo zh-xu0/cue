@@ -1,7 +1,8 @@
 //! The video with live captions that can be dragged.
 use super::{accent, end_typing, rgb};
 use crate::app::{App, Scope};
-use crate::layout::{pop_scale, Placed};
+use crate::effect::{Look, PIVOT};
+use crate::layout::Placed;
 use crate::raster::{self, Mask};
 use eframe::egui::emath::GuiRounding;
 use eframe::egui::{self, pos2, vec2, Color32, Rect, Sense, Stroke, StrokeKind, TextureHandle};
@@ -24,6 +25,9 @@ pub struct Masks {
     size: egui::Vec2,
     used: u64,
 }
+
+/// How many seconds a caption shows how it moves after that was changed.
+const DEMO: f64 = 1.5;
 
 pub struct Drag {
     id: u64,
@@ -131,43 +135,72 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     let whole = app.selected.filter(|_| app.player.is_none());
     let whole = |p: &Placed| typed.as_ref().is_some_and(|w| w.index == p.index) || whole == Some(app.doc.captions[p.index].id);
     let whole: Vec<bool> = now.iter().map(whole).collect();
-    let pop = |i: usize, p: &Placed| if whole[i] { 1.0 } else { pop_scale(&st, t - p.start) };
+    // How they move is shown once when it was changed, also while the video
+    // stands still.
+    let demo = app.demo.as_ref().map(|d| (d.0.clone(), d.1.elapsed().as_secs_f64())).filter(|d| d.1 < DEMO && app.player.is_none() && app.drag.is_none() && app.resize.is_none());
+    match demo {
+        Some(_) => ui.ctx().request_repaint(),
+        None => app.demo = None,
+    }
+    let looks = now.iter().zip(whole).map(|(p, whole)| match &demo {
+        Some((ids, at)) if typed.is_none() && ids.contains(&app.doc.captions[p.index].id) => p.motion(DEMO).at(*at),
+        _ if whole => Look::STILL,
+        _ => p.motion(p.end - p.start).at(t - p.start),
+    });
+    let looks: Vec<Look> = looks.collect();
     let empty = |p: &Placed| p.lines.iter().all(String::is_empty);
     let to_screen = |x: f32, y: f32| view.min + vec2(x, y) * k;
+    // What a turned caption turns around. `off` its place is the shadow.
+    let pivot = |p: &Placed, off: f32| to_screen(p.x + off, p.y + off + PIVOT * p.fs);
     // Boxes sit beneath everything else.
     for (i, p) in now.iter().enumerate().filter(|p| !empty(p.1)) {
-        let s = pop(i, p);
-        if let (true, Some((w, h, r))) = (s > 0.0, p.back(&st)) {
+        let look = &looks[i];
+        let s = look.scale;
+        if let Some((w, h, r)) = p.back(&st) {
             let [cr, cg, cb] = st.back_color;
             let fill = Color32::from_rgba_unmultiplied(cr, cg, cb, (st.back_opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
-            let area = Rect::from_center_size(to_screen(p.x, p.y), vec2(w, h) * k * s);
-            paint.rect_filled(area, (r * k * s).min(255.0), fill);
+            let area = Rect::from_center_size(to_screen(p.x, p.y + look.below), vec2(w, h) * k * s);
+            let area = egui::epaint::RectShape::filled(area, (r * k * s).min(255.0), fill.gamma_multiply(look.opacity));
+            paint.add(area.with_angle_and_pivot(look.turn.to_radians(), pivot(p, 0.0)));
         }
     }
     // All shadows sit beneath all text, as in the export.
     for shadow in [true, false] {
         for (i, p) in now.iter().enumerate().filter(|p| !empty(p.1)) {
-            let s = pop(i, p);
-            if s <= 0.0 || (shadow && !st.shadow) {
+            let look = &looks[i];
+            let s = look.scale;
+            if shadow && !st.shadow {
                 continue;
             }
             let m = masks(app, p, k * ppp);
             let off = if shadow { st.shadow_offset * p.fs } else { 0.0 };
-            let r = Rect::from_center_size(to_screen(p.x + off, p.y + off), m.size / ppp * s);
+            let r = Rect::from_center_size(to_screen(p.x + off, p.y + off + look.below), m.size / ppp * s);
             let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            let image = |tex: &TextureHandle, r: Rect, tint: Color32| {
+                let tint = tint.gamma_multiply(look.opacity);
+                if look.turn == 0.0 {
+                    paint.image(tex.id(), r, whole, tint);
+                    return;
+                }
+                // Egui turns a rectangle, but not the picture in it.
+                let mut mesh = egui::Mesh::with_texture(tex.id());
+                mesh.add_rect_with_uv(r, whole, tint);
+                mesh.rotate(egui::emath::Rot2::from_angle(look.turn.to_radians()), pivot(p, off));
+                paint.add(mesh);
+            };
             if shadow {
                 if let Some((tex, size)) = &m.shadow {
                     let tint = Color32::from_black_alpha((st.shadow_opacity.clamp(0.0, 1.0) * 255.0) as u8);
-                    paint.image(tex.id(), Rect::from_min_size(r.min, *size / ppp * s), whole, tint);
+                    image(tex, Rect::from_min_size(r.min, *size / ppp * s), tint);
                 }
                 continue;
             }
             if let Some(o) = &m.outline {
-                paint.image(o.id(), r, whole, rgb(st.outline_color));
+                image(o, r, rgb(st.outline_color));
             }
-            paint.image(m.text.id(), r, whole, rgb(p.color));
+            image(&m.text, r, rgb(p.color));
             if let Some(e) = &m.emoji {
-                paint.image(e.id(), r, whole, Color32::WHITE);
+                image(e, r, Color32::WHITE);
             }
         }
     }
