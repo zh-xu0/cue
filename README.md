@@ -30,7 +30,9 @@ Captioning is the slowest part of making a video with friends. In most editors e
 - **Gives each person a colour**, and remembers them for the next video.
 - **Finds the times:** let CUE listen, or hold Space while each caption is spoken.
 - **Lets you change everything on the video itself:** double-click a caption to type, drag it to move it, pull a corner to resize it. Use any font, emoji, an outline, or a box behind the text.
-- **Is quick from the keyboard:** hear a line again while you type, split it, join it, or make it bigger for shouting, with one key each.
+- **Is quick from the keyboard:** hear a line again while you type, split it, join it, or make it bigger for shouting, with one key each. Copy, cut and paste captions with Ctrl+C, Ctrl+X and Ctrl+V.
+- **Puts stars into swear words**, if you want: f\*\*k. Choose how strict it is, and add words of your own. The words that you wrote stay in the project, so you can turn it off again.
+- **Keeps a split line together:** where two captions touch, you move the end of one and the start of the next in one go.
 - **Knows phone videos:** it shows what TikTok, Reels and Shorts cover with their buttons, and can write short captions of about three words.
 - **Exports** a finished MP4 or MOV, only the captions on a see-through video for DaVinci Resolve, or the words as SRT, VTT or text.
 - **Saves as you go**, next to your video.
@@ -161,7 +163,7 @@ Leave out the `git checkout` line to try changes that are not released yet. CUE 
 - **A large video looks wrong or stutters:** turn off **Play with graphics card** in the menu. It is there while a large video, such as 4K, is open.
 - **Arabic or Hebrew words stand in the wrong order while you type:** on the video they are right. Those two are typed in the box at the side, not on the video.
 - **A letter looks different:** if a font does not have it, CUE borrows another font from your computer. The export looks the same as CUE.
-- **Something else:** [tell me about it](https://github.com/zh-xu0/CUE/issues/new/choose). Paste what `crash.txt` says, without anything private. The Windows version was tested with Wine, and not yet on many real computers, so I am glad to hear how it goes there.
+- **Something else:** [tell me about it](https://github.com/zh-xu0/CUE/issues/new/choose). Paste what `crash.txt` says, without anything private. The Windows version has not run on many different computers yet, so I am glad to hear how it goes there.
 
 ## Credits
 
