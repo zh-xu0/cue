@@ -1,7 +1,7 @@
 //! The video with live captions that can be dragged.
 use super::{accent, end_typing, rgb};
 use crate::app::{App, Scope};
-use crate::effect::{Look, PIVOT};
+use crate::effect::{showing, Look, PIVOT};
 use crate::layout::Placed;
 use crate::raster::{self, Mask};
 use eframe::egui::emath::GuiRounding;
@@ -25,9 +25,6 @@ pub struct Masks {
     size: egui::Vec2,
     used: u64,
 }
-
-/// How many seconds a caption shows how it moves after that was changed.
-const DEMO: f64 = 1.5;
 
 pub struct Drag {
     id: u64,
@@ -137,13 +134,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     let whole: Vec<bool> = now.iter().map(whole).collect();
     // How they move is shown once when it was changed, also while the video
     // stands still.
-    let demo = app.demo.as_ref().map(|d| (d.0.clone(), d.1.elapsed().as_secs_f64())).filter(|d| d.1 < DEMO && app.player.is_none() && app.drag.is_none() && app.resize.is_none());
+    let long = |p: &Placed| {
+        let (secs, hidden) = showing(&p.effects);
+        secs + hidden
+    };
+    let longest = now.iter().map(long).fold(0.0, f64::max);
+    let demo = app.demo.as_ref().map(|d| (d.0.clone(), d.1.elapsed().as_secs_f64())).filter(|d| d.1 < longest && app.player.is_none() && app.drag.is_none() && app.resize.is_none());
     match demo {
         Some(_) => ui.ctx().request_repaint(),
         None => app.demo = None,
     }
     let looks = now.iter().zip(whole).map(|(p, whole)| match &demo {
-        Some((ids, at)) if typed.is_none() && ids.contains(&app.doc.captions[p.index].id) => p.motion(DEMO).at(*at),
+        Some((ids, at)) if typed.is_none() && ids.contains(&app.doc.captions[p.index].id) && *at < long(p) => p.motion(showing(&p.effects).0).at(*at),
         _ if whole => Look::STILL,
         _ => p.motion(p.end - p.start).at(t - p.start),
     });

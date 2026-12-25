@@ -142,7 +142,9 @@ fn an_effect_slider_shows_what_it_does() {
     h.step();
     h.hover_at(s.center());
     h.step();
-    let began = app(&mut h).demo.as_ref().unwrap().1;
+    // As if it had just begun: a slow computer may need a while for a picture.
+    let began = std::time::Instant::now();
+    app(&mut h).demo.as_mut().unwrap().1 = began;
     h.hover_at(s.center() + vec2(20.0, 0.0));
     h.step();
     // It goes on while the slider moves, and does not start over each time.

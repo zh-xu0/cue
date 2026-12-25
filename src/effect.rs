@@ -162,6 +162,15 @@ pub fn entrance(all: &[Effect]) -> u32 {
     all.iter().filter(|e| e.kind.comes_in()).map(|e| e.pace as u32).max().unwrap_or(0)
 }
 
+/// How many seconds it takes to show what these effects do, and how long to
+/// leave the caption hidden after that if it faded out. One that only comes or
+/// goes is shown quickly, or one would wait for the next time.
+pub fn showing(all: &[Effect]) -> (f64, f64) {
+    let leave = all.iter().filter(|e| e.kind == Kind::FadeOut).map(|e| e.pace as u32).max().unwrap_or(0);
+    let there = if all.iter().any(|e| Kind::ALL[1].1.contains(&e.kind)) { 1400 } else { 400 };
+    ((entrance(all) + there + leave) as f64 / 1000.0, if leave > 0 { 0.2 } else { 0.0 })
+}
+
 /// How large a caption is when it begins to pop in. From nothing at all, its
 /// first frame would be empty.
 pub const POP_FROM: f32 = 0.3;
@@ -376,6 +385,18 @@ mod tests {
         // The same one twice moves twice as far.
         let twice = moves(&[Kind::SlideIn, Kind::SlideIn, Kind::Shake, Kind::Shake], 500.0);
         assert_eq!((twice.at(0.0).below, twice.at(0.06).turn), (160.0, 2.0 * shake.at(0.06).turn));
+    }
+
+    #[test]
+    fn a_short_effect_is_shown_quickly() {
+        let long = |kinds: &[Kind]| showing(&kinds.iter().map(|k| Effect::new(*k)).collect::<Vec<_>>());
+        for kind in all() {
+            let (secs, hidden) = long(&[kind]);
+            assert!((secs + hidden < 1.0) != Kind::ALL[1].1.contains(&kind), "{kind:?} {secs}");
+            assert_eq!(hidden > 0.0, kind == Kind::FadeOut);
+        }
+        // Together there is time for each of them.
+        assert_eq!(long(&[Kind::FadeIn, Kind::Shake, Kind::FadeOut]), (1.8, 0.2));
     }
 
     #[test]

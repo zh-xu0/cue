@@ -24,8 +24,8 @@ pub struct Picking {
 }
 
 const ROW: f32 = 47.0;
-/// How long a name shows its effect before it begins again.
-const ROUND: f64 = 2.4;
+/// How many seconds a name rests before it shows its effect again.
+const REST: f64 = 0.3;
 const ADDED: &str = "effect added";
 
 impl Picking {
@@ -118,7 +118,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         close = icon_button(ui, Icon::Close, "Close the list of effects (Esc)").clicked();
     });
     ui.spacing_mut().item_spacing.y = 0.0;
-    let at = ui.input(|i| i.time) % ROUND;
+    let at = ui.input(|i| i.time);
     egui::ScrollArea::vertical().id_salt("effects").auto_shrink([false, false]).show(ui, |ui| {
         for (title, kinds) in Kind::ALL {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 31.0), Sense::hover());
@@ -163,7 +163,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 fn sample(p: &egui::Painter, left: egui::Pos2, kind: Kind, at: f64) {
     let galley = p.layout_no_wrap(kind.name().into(), FontId::new(15.0, bold_family()), text());
     let (size, fs) = (galley.size(), galley.size().y);
-    let look = if at < ROUND - 0.5 { crate::effect::motion(&[Effect::new(kind)], size.x, fs, ROUND - 0.5).at(at) } else { Look::STILL };
+    let all = [Effect::new(kind)];
+    let (secs, hidden) = crate::effect::showing(&all);
+    // One that goes is seen for a moment first.
+    let at = at % (secs + hidden + REST);
+    let look = if at < secs + hidden { crate::effect::motion(&all, size.x, fs, secs).at(at) } else { Look::STILL };
     let middle = left + vec2(size.x / 2.0, look.below);
     let mut name = TextShape::new(egui::Pos2::ZERO, galley, text());
     name.transform(egui::emath::TSTransform::from_scaling(look.scale));
