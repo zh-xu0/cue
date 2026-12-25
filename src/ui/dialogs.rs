@@ -640,7 +640,7 @@ const SHORTCUTS: [Group; 8] = [
         (&["S"], "Split it at the playhead"),
         (&["M"], "Join it with their next one"),
         (&["H"], "Bigger, for shouting"),
-        (&["Ctrl", "+", "C", "V"], "Copy it, and paste it here"),
+        (&["Ctrl", "+", "X", "C", "V"], "Cut, copy, and paste it here"),
         (&["Delete"], "Delete (also Backspace)"),
     ]),
     ("Time", &[

@@ -144,7 +144,7 @@ pub fn caption_menu(app: &mut App, root: &egui::Ui) {
         let now = app.caption(id).map(|c| c.speaker).filter(|_| many < 2);
         let mut to = None;
         // In a low window the lines below need the room.
-        let room = (ui.ctx().content_rect().height() - 330.0).clamp(90.0, 180.0);
+        let room = (ui.ctx().content_rect().height() - 364.0).clamp(90.0, 180.0);
         egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
             for (k, s) in app.doc.speakers.iter().enumerate() {
                 let key = if k < 9 { (k + 1).to_string() } else { String::new() };
@@ -178,15 +178,17 @@ pub fn caption_menu(app: &mut App, root: &egui::Ui) {
         if menu_item(ui, Icon::Bigger, if app.shouted() { "Usual size" } else { "Bigger, for shouting" }, "H", true) {
             app.shout();
         }
-        let label = if many > 1 { format!("Copy {many} captions") } else { "Copy".into() };
-        if menu_item(ui, Icon::Copy, &label, "Ctrl+C", true) {
-            app.copy();
+        let all = |what: &str| if many > 1 { format!("{what} {many} captions") } else { what.to_string() };
+        if menu_item(ui, Icon::Cut, &all("Cut"), "Ctrl+X", true) {
+            app.copy(true);
+        }
+        if menu_item(ui, Icon::Copy, &all("Copy"), "Ctrl+C", true) {
+            app.copy(false);
         }
         if menu_item(ui, Icon::Paste, "Paste at the playhead", "Ctrl+V", app.copies.is_some()) {
             app.paste();
         }
-        let label = if many > 1 { format!("Delete {many} captions") } else { "Delete".into() };
-        if menu_item(ui, Icon::Bin, &label, "Delete", true) {
+        if menu_item(ui, Icon::Bin, &all("Delete"), "Delete", true) {
             app.delete_selected();
         }
     });

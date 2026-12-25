@@ -210,7 +210,8 @@ pub struct App {
     /// Where a selection made with Shift began, and its other end.
     head: Option<(u64, u64)>,
     pub copies: Option<Copies>,
-    /// The keys that paste have not been let go yet.
+    /// The keys that cut or paste have not been let go yet.
+    cutting: bool,
     pasting: bool,
     /// Put the cursor in the selected caption's text box on the next frame.
     pub edit_text: bool,
@@ -370,6 +371,7 @@ impl App {
             reveal: false,
             head: None,
             copies: None,
+            cutting: false,
             pasting: false,
             edit_text: false,
             typing: None,
@@ -1660,8 +1662,9 @@ impl App {
         self.select_only(self.doc.captions.get(i).or(self.doc.captions.last()).map(|c| c.id));
     }
 
-    /// Copies the chosen captions. Other programs get their words.
-    pub fn copy(&mut self) {
+    /// Copies the chosen captions, and takes them away if they are `cut`. Other
+    /// programs get their words.
+    pub fn copy(&mut self, cut: bool) {
         let (Some(_), Some(info)) = (self.needed(), &self.info) else { return };
         let chosen = self.chosen();
         let all: Vec<&Caption> = self.doc.captions.iter().filter(|c| chosen.contains(&c.id)).collect();
@@ -1671,7 +1674,11 @@ impl App {
         let (what, it) = these(&all);
         let all = all.into_iter().map(|c| (c.clone(), self.doc.speakers[c.speaker].clone())).collect();
         self.copies = Some(Copies { video: info.path.clone(), all });
-        self.say(format!("Copied {what}. Ctrl+V puts {it} at the playhead."));
+        if cut {
+            self.delete_selected();
+        }
+        let done = if cut { "Cut" } else { "Copied" };
+        self.say(format!("{done} {what}. Ctrl+V puts {it} at the playhead."));
     }
 
     /// Puts what was copied at the playhead, as long as it was, and with the same
@@ -1700,7 +1707,7 @@ impl App {
         }
         let mut new = BTreeSet::new();
         for ((c, s), (a, b)) in all.into_iter().zip(spans) {
-            let speaker = self.who_said(&c, s, same);
+            let speaker = self.who_said(s, same);
             let (id, start) = (self.doc.next_id(), (at + a).min(latest));
             let end = (at + b).min(self.duration().max(start + 0.2));
             self.doc.captions.push(Caption { id, speaker, start: Some(start), end: Some(end), check: false, ..c });
@@ -1713,13 +1720,13 @@ impl App {
         self.reveal = true;
     }
 
-    /// The number of the person who said a copied caption. Somebody who is not in
+    /// The number of a person who said a copied caption. Somebody who is not in
     /// this video comes along, with their look.
-    fn who_said(&mut self, c: &Caption, s: Speaker, same_video: bool) -> usize {
+    fn who_said(&mut self, s: Speaker, same_video: bool) -> usize {
         let key = |s: &Speaker| s.name.trim().to_lowercase();
         let known = self.doc.speakers.iter().position(|o| key(o) == key(&s));
-        // They may have been given another name since.
-        let renamed = || self.caption(c.id).filter(|_| same_video).map(|c| c.speaker);
+        // They may have been given another name since. Their colour tells.
+        let renamed = || self.doc.speakers.iter().position(|o| same_video && o.color == s.color);
         if let Some(k) = known.or_else(renamed) {
             return k;
         }
@@ -2686,15 +2693,18 @@ impl App {
     }
 
     fn keys(&mut self) {
-        let (mut copy, mut paste) = (false, false);
+        let (mut cut, mut copy, mut paste) = (false, false, false);
         self.ctx.input(|i| {
+            self.cutting &= i.focused;
             self.pasting &= i.focused;
             for e in &i.events {
+                // These come again and again while the keys are held.
+                let first = |held: &mut bool| !std::mem::replace(held, true);
                 match e {
                     egui::Event::Copy => copy = true,
-                    // Comes again and again while the keys are held.
-                    egui::Event::Paste(_) | egui::Event::PasteImage(_) => paste |= !std::mem::replace(&mut self.pasting, true),
-                    egui::Event::Key { pressed: false, .. } => self.pasting = false,
+                    egui::Event::Cut => cut |= first(&mut self.cutting),
+                    egui::Event::Paste(_) | egui::Event::PasteImage(_) => paste |= first(&mut self.pasting),
+                    egui::Event::Key { pressed: false, .. } => (self.cutting, self.pasting) = (false, false),
                     egui::Event::Key { key: Key::Tab, pressed: true, .. } => self.tabbed = true,
                     egui::Event::PointerButton { pressed: true, .. } => self.tabbed = false,
                     _ => {}
@@ -2890,8 +2900,8 @@ impl App {
         if all {
             self.choose_all();
         }
-        if copy {
-            self.copy();
+        if copy || cut {
+            self.copy(cut);
         }
         if paste {
             self.paste();

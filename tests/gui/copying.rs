@@ -1,4 +1,4 @@
-//! Copying captions, and pasting them at the playhead.
+//! Cutting and copying captions, and pasting them at the playhead.
 use super::fixes::ready;
 use super::losses::{press, right_click, spans, texts};
 use super::*;
@@ -7,10 +7,9 @@ use eframe::egui::{Event, Modifiers, OutputCommand};
 
 const TWO: &str = "[00:01.00 - 00:02.50] Kai: we need money\n[00:03.00 - 00:04.00] Zach: no money\n";
 
-/// What the window hears when Ctrl+C is pressed. Returns what is on the
-/// clipboard for other programs.
-fn copy(h: &mut H) -> Option<String> {
-    h.event(Event::Copy);
+/// Returns what this puts on the clipboard for other programs.
+fn words(h: &mut H, e: Event) -> Option<String> {
+    h.event(e);
     h.step();
     let words = h.output().platform_output.commands.iter().find_map(|c| match c {
         OutputCommand::CopyText(t) => Some(t.clone()),
@@ -19,14 +18,29 @@ fn copy(h: &mut H) -> Option<String> {
     h.run_steps(2);
     words
 }
-/// The same for Ctrl+V. The letter is only heard when it is let go.
+/// What the window hears when Ctrl+C is pressed.
+fn copy(h: &mut H) -> Option<String> {
+    words(h, Event::Copy)
+}
+fn let_go(h: &mut H, key: Key) {
+    h.event(Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::COMMAND });
+    h.run_steps(3);
+}
+/// Ctrl+V, and Ctrl+X below. This comes again and again while they are held, and
+/// the letter itself is only heard when it is let go.
 fn paste(h: &mut H, times: usize) {
     for _ in 0..times {
         h.event(Event::Paste("anything".into()));
         h.step();
     }
-    h.event(Event::Key { key: Key::V, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::COMMAND });
-    h.run_steps(3);
+    let_go(h, Key::V);
+}
+fn cut(h: &mut H, times: usize) {
+    for _ in 0..times {
+        h.event(Event::Cut);
+        h.step();
+    }
+    let_go(h, Key::X);
 }
 fn choose(h: &mut H, i: usize) -> u64 {
     let id = app_id(h, i);
@@ -71,6 +85,58 @@ fn a_copy_begins_at_the_playhead_and_looks_the_same() {
     assert_eq!((texts(&mut h).len(), app(&mut h).t), (3, 2.6));
     app(&mut h).undo(false);
     assert_eq!(app(&mut h).doc, before);
+}
+
+#[test]
+fn a_caption_that_is_cut_moves_to_the_playhead() {
+    let (mut h, _d, _v) = ready(12, TWO);
+    let id = choose(&mut h, 0);
+    let c = app(&mut h).caption_mut(id).unwrap();
+    (c.pos, c.scale) = (Some([0.3, 0.4]), Some(1.5));
+    h.run_steps(3);
+    let before = app(&mut h).doc.clone();
+    // The playhead may be on another one already: the selected one is meant.
+    go(&mut h, 3.5);
+    // However long the keys are held, the next one stays.
+    cut(&mut h, 12);
+    assert_eq!((texts(&mut h), app(&mut h).t), (vec!["no money".into()], 3.5));
+    assert_eq!(app(&mut h).message(), "Cut \"we need money\". Ctrl+V puts it at the playhead.");
+    paste(&mut h, 1);
+    let new = app(&mut h).doc.captions[1].clone();
+    assert_eq!((new.text.as_str(), new.speaker, new.pos, new.scale), ("we need money", 0, Some([0.3, 0.4]), Some(1.5)));
+    assert_eq!((new.span(), app(&mut h).chosen()), (Some((3.5, 5.0)), vec![new.id]));
+    // Two steps to undo.
+    app(&mut h).undo(false);
+    assert_eq!(texts(&mut h), ["no money"]);
+    app(&mut h).undo(false);
+    assert_eq!(app(&mut h).doc, before);
+    // It is shown where it came back. The V may come before the X is let go.
+    h.run_steps(3);
+    assert!((1.0..2.5).contains(&app(&mut h).t));
+    choose(&mut h, 0);
+    go(&mut h, 6.0);
+    assert_eq!(words(&mut h, Event::Cut).as_deref(), Some("we need money"));
+    h.event(Event::Paste("anything".into()));
+    h.step();
+    let_go(&mut h, Key::X);
+    let_go(&mut h, Key::V);
+    assert_eq!((texts(&mut h).len(), app(&mut h).doc.captions[1].span()), (2, Some((6.0, 7.5))));
+}
+
+#[test]
+fn several_can_be_cut() {
+    let (mut h, _d, _v) = ready(12, TWO);
+    app(&mut h).choose_all();
+    h.run_steps(2);
+    cut(&mut h, 3);
+    assert_eq!((texts(&mut h).len(), app(&mut h).doc.speakers.len()), (0, 2));
+    assert_eq!(app(&mut h).message(), "Cut 2 captions. Ctrl+V puts them at the playhead.");
+    // Nothing is left, so this takes nothing away and forgets nothing.
+    cut(&mut h, 1);
+    go(&mut h, 5.0);
+    paste(&mut h, 1);
+    let (all, who) = (spans(&mut h), app(&mut h).doc.captions.iter().map(|c| c.speaker).collect::<Vec<_>>());
+    assert!(near(all[0], (5.0, 6.5)) && near(all[1], (7.0, 8.0)) && who == [0, 1], "{all:?} {who:?}");
 }
 
 #[test]
@@ -154,8 +220,10 @@ fn the_keys_say_why_they_do_nothing() {
     app(&mut h).select_only(None);
     paste(&mut h, 1);
     assert_eq!(app(&mut h).message(), "Nothing is copied yet. Select a caption and press Ctrl+C.");
-    assert_eq!(copy(&mut h), None);
-    assert_eq!(app(&mut h).message(), "Select a caption first.");
+    for e in [Event::Copy, Event::Cut] {
+        assert_eq!(words(&mut h, e), None);
+        assert_eq!(app(&mut h).message(), "Select a caption first.");
+    }
     assert_eq!(texts(&mut h).len(), 2);
     // CUE would never hear of Ctrl+V with nothing on the clipboard.
     choose(&mut h, 1);
@@ -178,19 +246,25 @@ fn letters_are_copied_while_somebody_types() {
     h.event(Event::Paste(" now".into()));
     h.run_steps(3);
     assert_eq!(texts(&mut h), ["we need money now", "no money"]);
+    // This cuts the letters, and not the caption.
+    press(&mut h, Modifiers::COMMAND, Key::A);
+    assert_eq!(words(&mut h, Event::Cut).as_deref(), Some("we need money now"));
+    assert_eq!(texts(&mut h), ["", "no money"]);
 }
 
 #[test]
 fn a_copy_belongs_to_the_same_person_under_any_name() {
-    let (mut h, _d, _v) = ready(12, TWO);
-    choose(&mut h, 0);
-    copy(&mut h);
-    app(&mut h).doc.speakers[0].name = "Kaillion".into();
-    h.run_steps(3);
-    go(&mut h, 5.0);
-    paste(&mut h, 1);
-    let a = app(&mut h);
-    assert_eq!((a.doc.speakers.len(), a.doc.captions[2].speaker), (2, 0));
+    for e in [Event::Copy, Event::Cut] {
+        let (mut h, _d, _v) = ready(12, TWO);
+        choose(&mut h, 0);
+        words(&mut h, e);
+        app(&mut h).doc.speakers[0].name = "Kaillion".into();
+        h.run_steps(3);
+        go(&mut h, 5.0);
+        paste(&mut h, 1);
+        let a = app(&mut h);
+        assert_eq!((a.doc.speakers.len(), a.doc.captions.last().unwrap().speaker), (2, 0));
+    }
 }
 
 #[test]
@@ -244,6 +318,9 @@ fn the_menu_copies_too() {
     right_click(&mut h, at);
     click(&mut h, "Copy 3 captions");
     assert_eq!(app(&mut h).message(), "Copied 3 captions. Ctrl+V puts them at the playhead.");
+    right_click(&mut h, at);
+    click(&mut h, "Cut 3 captions");
+    assert!(texts(&mut h).is_empty());
 }
 
 /// Also with many people in the smallest window.
@@ -258,7 +335,7 @@ fn the_whole_menu_fits_a_low_window() {
     right_click(&mut h, at);
     settle(&mut h);
     shot(&mut h, "82-menu-low");
-    for line in ["Give to Friend 0", "Copy", "Paste at the playhead", "Delete"] {
+    for line in ["Give to Friend 0", "Cut", "Copy", "Paste at the playhead", "Delete"] {
         let r = h.get_by_label(line).rect();
         assert!(r.top() >= 0.0 && r.bottom() <= 480.0, "{line} is at {r:?}");
     }

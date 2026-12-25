@@ -32,6 +32,7 @@ pub enum Icon {
     Update,
     Edit,
     Reset,
+    Cut,
     Copy,
     Paste,
 }
@@ -204,6 +205,12 @@ pub fn draw(p: &Painter, centre: Pos2, size: f32, icon: Icon, col: Color32) {
         Icon::Reset => {
             arc(12.0, 12.5, 8.0, -PI * 0.75, PI);
             line(&[(6.3, 2.6), (6.3, 6.8), (10.5, 6.8)]);
+        }
+        Icon::Cut => {
+            arc(6.5, 17.5, 3.0, 0.0, TAU);
+            arc(17.5, 17.5, 3.0, 0.0, TAU);
+            line(&[(8.3, 15.0), (16.5, 3.5)]);
+            line(&[(15.7, 15.0), (7.5, 3.5)]);
         }
         Icon::Copy => {
             frame(8.5, 8.5, 20.0, 20.0, 2.0);

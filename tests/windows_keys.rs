@@ -52,7 +52,7 @@ impl ApplicationHandler for Ear {
         let Ok(window) = app.create_window(Window::default_attributes().with_visible(false)) else { return app.exit() };
         let Ok(RawWindowHandle::Win32(h)) = window.window_handle().map(|h| h.as_raw()) else { return app.exit() };
         (b'A'..=b'Z').for_each(|k| press(h.hwnd.get(), k, false));
-        press(h.hwnd.get(), b'C', true);
+        [b'X', b'C'].map(|k| press(h.hwnd.get(), k, true));
         let state = State::new(Default::default(), egui::ViewportId::ROOT, &window, None, None, None);
         self.window = Some((window, state));
     }
@@ -72,7 +72,7 @@ impl ApplicationHandler for Ear {
 }
 
 #[test]
-fn every_letter_is_heard_as_itself_and_ctrl_c_copies() {
+fn every_letter_is_heard_as_itself_and_two_cut_and_copy() {
     let (tell, told) = channel();
     std::thread::spawn(move || {
         let app = EventLoop::builder().with_any_thread(true).build().unwrap();
@@ -84,9 +84,10 @@ fn every_letter_is_heard_as_itself_and_ctrl_c_copies() {
     let heard = told.recv_timeout(Duration::from_secs(60)).expect("the window does not answer");
     let letter = |e: &egui::Event| match e {
         egui::Event::Key { key, pressed: true, .. } => Some(key.name()),
+        egui::Event::Cut => Some("cut"),
         egui::Event::Copy => Some("copy"),
         _ => None,
     };
     let heard: Vec<&str> = heard.iter().filter_map(letter).collect();
-    assert_eq!(heard.join(" "), "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z copy");
+    assert_eq!(heard.join(" "), "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z cut copy");
 }
