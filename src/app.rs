@@ -557,6 +557,11 @@ impl App {
         if let Some(i) = &self.info {
             self.doc.style = Style::for_frame(i.width, i.height);
         }
+        // The words that somebody wrote were work, so they stay for later.
+        let words = std::mem::take(&mut self.doc.censor.words);
+        self.doc.censor = Censor { words, ..Default::default() };
+        self.settings.censor = self.doc.censor.clone();
+        self.doc.sound = None;
         self.keep_settings();
         self.say("All settings are as CUE came.");
     }

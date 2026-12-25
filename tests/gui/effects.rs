@@ -272,19 +272,21 @@ fn a_swear_word_can_be_allowed() {
     h.get_by_label("ass").scroll_to_me();
     settle(&mut h);
     click(&mut h, "ass");
-    assert_eq!(shown(&mut h), ["my ass", "d**n, you dumbass"], "the whole group");
-    // One of them gets its stars again.
-    click(&mut h, "dumbass");
-    assert_eq!(shown(&mut h), ["my ass", "d**n, you dumba*s"]);
+    assert_eq!(shown(&mut h), ["my ass", "d**n, you dumbass"], "with its forms");
+    assert!(h.query_by_label("dumbass").is_none(), "only the main words are in the list");
+    // Another one, and that one gets its stars again.
+    click(&mut h, "damn");
+    assert_eq!(shown(&mut h)[1], "damn, you dumbass");
+    click(&mut h, "damn");
+    assert_eq!(shown(&mut h)[1], "d**n, you dumbass");
     settle(&mut h);
     shot(&mut h, "99-allowed-words");
-    let n = app(&mut h).doc.censor.allowed.len();
     click(&mut h, "Back");
-    h.get_by_label(&format!("You allowed {n} words of CUE's list."));
-    h.get_by_label("Censored in this video: 2 words");
+    h.get_by_label("You allowed 1 word of CUE's list.");
+    h.get_by_label("Censored in this video: 1 word");
     // Undone, and all at once.
     app(&mut h).undo(false);
-    assert_eq!(shown(&mut h)[1], "d**n, you dumbass");
+    assert_eq!(shown(&mut h)[1], "damn, you dumbass");
     h.run_steps(2);
     click(&mut h, "See all swear words");
     h.get_by_label("Allow none").scroll_to_me();

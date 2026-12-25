@@ -95,8 +95,8 @@ fn question(app: &mut App, ctx: &egui::Context, ask: &Ask, esc: bool) {
         ),
         Ask::Reset => (
             "Reset all settings?",
-            "The style of the captions, the theme, the panel sizes and every other choice go back to how CUE came. \
-             Your captions, the people, their colours and your recent videos stay.".into(),
+            "The style of the captions, the Censor, the theme, the panel sizes and every other choice go back to how CUE came. \
+             Your captions, the people, their colours, your own words to censor and your recent videos stay.".into(),
             ("Go back", false),
             "Reset",
         ),
@@ -530,8 +530,9 @@ fn censor(app: &mut App, ui: &mut egui::Ui) -> bool {
             Level::Medium => "Also s**t, b**ch, a**hole, d**k and the like.",
             Level::High => "Also mild ones: d**n, h**l, c**p, a*s.",
         });
-        if c.level > Level::Own && !c.allowed.is_empty() {
-            note(ui, format!("You allowed {} of CUE's list.", tools::count(c.allowed.len(), "word")));
+        let allowed = allowed(c);
+        if c.level > Level::Own && allowed > 0 {
+            note(ui, format!("You allowed {} of CUE's list.", tools::count(allowed, "word")));
         }
         ui.add_space(4.0);
         small_heading(ui, "Your own words");
@@ -580,6 +581,11 @@ fn censor(app: &mut App, ui: &mut egui::Ui) -> bool {
     .inner
 }
 
+/// How many words of the list are allowed.
+fn allowed(c: &Censor) -> usize {
+    censor::known().iter().filter(|k| c.allowed.contains(&k.word)).count()
+}
+
 /// All swear words that CUE knows. Those that get stars now stand out, and a
 /// click allows one of them, or hides it again.
 fn word_list(ui: &mut egui::Ui, c: &mut Censor, stars: &mut bool) {
@@ -587,30 +593,27 @@ fn word_list(ui: &mut egui::Ui, c: &mut Censor, stars: &mut bool) {
     ui.horizontal(|ui| {
         switch_row(ui, stars, "Show them with stars");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if !c.allowed.is_empty() && ui.add(plain("Allow none")).on_hover_text("Every word of the list gets its stars again").clicked() {
+            if allowed(c) > 0 && ui.add(plain("Allow none")).on_hover_text("Every word of the list gets its stars again").clicked() {
                 c.allowed.clear();
             }
         });
     });
-    note(ui, "Click a word to allow it, and once more to hide it again. A word in bold takes the ones after it along.");
-    let font = egui::TextStyle::Body.resolve(ui.style());
+    note(ui, "Click a word to allow it, and once more to hide it again. Its other forms go with it: \"shit\" is also \"shitty\".");
     let mut hit = None;
     for (level, name) in [(Level::Low, "Low"), (Level::Medium, "Medium"), (Level::High, "High")] {
         let (title, colour) = if c.level >= level { (name.into(), super::text()) } else { (format!("{name} (off)"), muted()) };
         ui.add_space(4.0);
         ui.label(super::bold(title, 14.0).color(colour));
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(5.0, 1.0);
+            ui.spacing_mut().item_spacing = vec2(10.0, 1.0);
             for k in censor::known().iter().filter(|k| k.level == level) {
                 let allowed = c.allowed.contains(&k.word);
-                // "shit" stands out from "shitty" and the many others after it.
-                let family = if k.main { super::bold_family() } else { font.family.clone() };
-                let word = RichText::new(if *stars { &k.shown } else { &k.word }).font(egui::FontId::new(font.size, family));
+                let word = RichText::new(if *stars { &k.shown } else { &k.word });
                 let word = if allowed { word.color(muted()).strikethrough() } else { word.color(colour) };
                 let r = ui.add(egui::Label::new(word).selectable(false).sense(egui::Sense::click()).extend());
                 r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, !allowed, &k.word));
                 if r.hovered() || r.has_focus() {
-                    ui.painter().rect_stroke(r.rect.expand2(vec2(2.0, 0.0)), 4.0, egui::Stroke::new(1.0, super::accent_text()), egui::StrokeKind::Inside);
+                    ui.painter().rect_stroke(r.rect.expand2(vec2(4.0, 0.0)), 4.0, egui::Stroke::new(1.0, super::accent_text()), egui::StrokeKind::Inside);
                 }
                 if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     hit = Some(&k.word);

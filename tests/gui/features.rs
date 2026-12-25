@@ -355,6 +355,7 @@ fn people_talking_at_once_at_the_top_all_show() {
 #[test]
 fn all_settings_can_be_reset() {
     use cue::app::{Ask, ExportAs, Scope};
+    use cue::censor::{Censor, Level};
     use cue::model::Style;
     let (mut h, _d, _v) = ready(3, FOUR);
     app(&mut h).remember_people();
@@ -363,6 +364,8 @@ fn all_settings_can_be_reset() {
     (a.volume, a.speed, a.scope, a.settings.export_as, a.language) = (0.1, 2.0, Scope::Caption, ExportAs::Transcript, "th");
     (a.settings.sizes.left, a.settings.use_card, a.settings.export.small) = (Some(300.0), true, true);
     a.settings.no_update_check = true;
+    a.doc.censor = Censor { level: Level::High, words: "poop".into(), allowed: ["ass".to_string()].into() };
+    a.doc.sound = Some(0);
     a.set_light(true);
     h.run_steps(3);
     let before = app(&mut h).doc.clone();
@@ -386,9 +389,12 @@ fn all_settings_can_be_reset() {
     // Work stays, and the look of this video can be brought back.
     assert_eq!((&a.doc.captions, &a.doc.speakers), (&before.captions, &before.speakers));
     assert_eq!((a.settings.friends.len(), a.settings.recent.len()), (3, 1), "{:?} {:?}", a.settings.friends, a.settings.recent);
-    assert_eq!(a.doc.style, Style::default());
+    assert_eq!((&a.doc.style, a.doc.sound), (&Style::default(), None));
+    // The censor is off, also for the next video. One's own words wait there.
+    let off = Censor { words: "poop".into(), ..Default::default() };
+    assert!(!off.on() && a.doc.censor == off && a.settings.censor == off);
     a.undo(false);
-    assert_eq!(a.doc.style, before.style);
+    assert_eq!((&a.doc.style, &a.doc.censor), (&before.style, &before.censor));
     let saved = cue::settings::Settings::load(&file);
     assert!(!saved.light && saved.friends.len() == 3 && saved.sizes.left.is_none());
 }

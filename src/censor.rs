@@ -32,7 +32,8 @@ pub struct Censor {
     /// Words of one's own, with commas between them. They stay here while it is
     /// off, for the next time.
     pub words: String,
-    /// Swear words of CUE's list that are fine in this video.
+    /// Swear words of CUE's list that are fine in this video, with all their
+    /// forms: "shit" is "shitty" too.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub allowed: BTreeSet<String>,
 }
@@ -51,19 +52,10 @@ impl Censor {
         Filter { censor: self.clone(), own }
     }
 
-    /// Allows a word of the list, or hides it again. The first word of a group
-    /// takes the others with it, as nobody wants to click on each "shitty".
+    /// Allows a word of the list, or hides it again.
     pub fn toggle(&mut self, word: &str) {
-        let allow = !self.allowed.contains(word);
-        let all = known();
-        let Some(i) = all.iter().position(|k| k.word == word) else { return };
-        let more = if all[i].main { all[i + 1..].iter().take_while(|k| !k.main).count() } else { 0 };
-        for k in &all[i..=i + more] {
-            if allow {
-                self.allowed.insert(k.word.clone());
-            } else {
-                self.allowed.remove(&k.word);
-            }
+        if !self.allowed.remove(word) {
+            self.allowed.insert(word.into());
         }
     }
 }
@@ -163,8 +155,8 @@ struct Word {
     level: Level,
     /// The word that it is counted as, with its stars.
     name: Arc<str>,
-    /// How it is written in the list.
-    entry: Arc<str>,
+    /// The word of the list that it is a form of. Empty for one's own.
+    main: Arc<str>,
 }
 
 impl Word {
@@ -191,7 +183,7 @@ impl Word {
             stars.extend((0..have).filter(|o| self.letters[k + o.saturating_sub(have - want)].1).map(|o| i + o));
             (i, k) = (i + have, k + want);
         }
-        (self.after || !joined(text, i)).then_some(Hit { place: from..i, stars, name: &self.name, entry: &self.entry })
+        (self.after || !joined(text, i)).then_some(Hit { place: from..i, stars, name: &self.name, main: &self.main })
     }
 }
 
@@ -205,7 +197,7 @@ struct Hit<'a> {
     place: Range<usize>,
     stars: Vec<usize>,
     name: &'a str,
-    entry: &'a str,
+    main: &'a str,
 }
 
 /// A word that gets stars, as others see it, and how often it is there.
@@ -226,6 +218,11 @@ fn begin<'a>(mut letters: impl Iterator<Item = &'a str>) -> Begin {
     (start(first), start(letters.find(|l| Some(*l) != first)))
 }
 
+/// A word of the list without the marks that it has there.
+fn plain(entry: &str) -> String {
+    entry.trim().replace(['*', '|'], "")
+}
+
 /// Words by how they begin, because somebody may have a list of thousands.
 #[derive(Default)]
 struct Words {
@@ -238,17 +235,18 @@ impl Words {
     /// Adds words with commas between them. They are counted as the first one.
     fn add(&mut self, list: &str, level: Level) {
         let mut name = None;
-        entries(list).for_each(|e| self.add_one(e.trim(), level, &mut name));
+        let first = entries(list).next().filter(|_| level > Level::Own);
+        let main: Arc<str> = first.map_or(String::new(), plain).into();
+        entries(list).for_each(|e| self.add_one(e.trim(), level, &mut name, &main));
     }
 
-    fn add_one(&mut self, entry: &str, level: Level, name: &mut Option<Arc<str>>) {
+    fn add_one(&mut self, entry: &str, level: Level, name: &mut Option<Arc<str>>, main: &Arc<str>) {
         // Only the words that CUE knows have these marks. A "sh**" in one's own
         // list must not hide "she".
         let known = level > Level::Own;
         let (before, after) = (known && entry.starts_with('*'), known && entry.ends_with('*'));
         let skipped = entry.split_once('|').map_or(0, |(head, _)| letters(head).iter().filter(|l| l.counts()).count());
         let entry = entry.replace('|', "");
-        let written: Arc<str> = if known { entry.trim_matches('*').into() } else { "".into() };
         let mut all = letters(&entry);
         // Without quotes and other signs around it.
         while all.last().is_some_and(|l| !l.counts()) {
@@ -280,7 +278,7 @@ impl Words {
         for (gone, end) in ends {
             let mut letters = base[..base.len() - gone].to_vec();
             letters.extend(end.chars().map(|c| (c.to_string(), false)));
-            let word = Word { letters, before: before || tight, after: after || tight, level, name: name.clone(), entry: written.clone() };
+            let word = Word { letters, before: before || tight, after: after || tight, level, name: name.clone(), main: main.clone() };
             self.within |= word.before;
             self.all.entry(begin(word.letters.iter().map(|l| &*l.0))).or_default().push(word);
         }
@@ -334,25 +332,21 @@ static KNOWN: LazyLock<(Words, Words)> = LazyLock::new(|| {
 pub struct Known {
     /// The first level that hides it.
     pub level: Level,
-    /// The others of its line are counted as this one.
-    pub main: bool,
     pub word: String,
     /// The same with its stars.
     pub shown: String,
 }
 
-/// All of them, as they are in the list.
+/// The first word of each line of the list. The others are forms of it, and
+/// nobody needs to read "fuuck" as well.
 pub fn known() -> &'static [Known] {
     static ALL: LazyLock<Vec<Known>> = LazyLock::new(|| {
         let filter = Censor { level: Level::High, ..Default::default() }.filter();
-        let mut all = Vec::new();
-        for (level, words) in lines().into_iter().filter(|l| l.0 != Level::Off) {
-            for (i, word) in entries(&words).enumerate() {
-                let word = word.trim().replace(['*', '|'], "");
-                all.push(Known { level, main: i == 0, shown: filter.hide(&word).into(), word });
-            }
-        }
-        all
+        let first = |(level, words): (Level, String)| {
+            let word = plain(entries(&words).next()?);
+            (level != Level::Off).then(|| Known { level, shown: filter.hide(&word).into(), word })
+        };
+        lines().into_iter().filter_map(first).collect()
     });
     &ALL
 }
@@ -374,9 +368,8 @@ impl Filter {
             fine = next(ordinary).map_or(0, |h| h.place.end).max(fine);
             // One's own words get stars wherever they are, also in "Moby Dick".
             match next(&self.own).or_else(|| next(rude).filter(|_| i >= fine)) {
-                // The longest one decides: with "ass" allowed, "dumbass" still
-                // gets its stars, unless that one is allowed too.
-                Some(h) if self.censor.allowed.contains(h.entry) => i = h.place.end,
+                // The longest one decides: "ass" may be fine and "asshole" not.
+                Some(h) if self.censor.allowed.contains(h.main) => i = h.place.end,
                 Some(h) => {
                     i = h.place.end;
                     out.push(h);
@@ -591,14 +584,17 @@ mod tests {
     #[test]
     fn every_known_word_gets_stars_but_not_many() {
         let mut seen = std::collections::HashSet::new();
-        for Known { level, word, shown, .. } in known() {
-            assert!(seen.insert(word), "{word} is there twice");
+        // Every form too, also those that nobody sees in the window.
+        let rude = lines().into_iter().filter(|l| l.0 != Level::Off);
+        for (level, word) in rude.flat_map(|(level, words)| entries(&words).map(|w| (level, plain(w))).collect::<Vec<_>>()) {
+            let shown = at(Level::High, "").hide(&word).into_owned();
+            assert!(seen.insert(word.clone()), "{word} is there twice");
             let stars = shown.matches('*').count();
             assert!((1..=2).contains(&stars) && shown.len() == word.len(), "{word}: {shown}");
             assert_eq!(shown.chars().next(), word.chars().next(), "{shown}");
             // It is in the level that hides it first.
-            let before = [Level::Low, Level::Medium, Level::High].into_iter().find(|l| at(*l, "").hide(word) != *word);
-            assert_eq!(before, Some(*level), "{word}");
+            let before = [Level::Low, Level::Medium, Level::High].into_iter().find(|l| at(*l, "").hide(&word) != word);
+            assert_eq!(before, Some(level), "{word}");
         }
         assert!(seen.len() > 100 && !seen.contains(&String::new()), "{}", seen.len());
         let fine: Vec<_> = lines().into_iter().filter(|l| l.0 == Level::Off).collect();
@@ -609,38 +605,36 @@ mod tests {
     }
 
     #[test]
-    fn single_words_can_be_allowed() {
+    fn words_can_be_allowed_with_their_forms() {
         let mut c = Censor { level: Level::High, ..Default::default() };
-        c.allowed.insert("ass".into());
-        is(&c.filter(), &[("Ass, asses, you dumbass", "Ass, asses, you dumba*s"), ("oh crap, asshole", "oh c**p, a**hole")]);
-        // Also the forms that are not in the list, and only those.
-        c.allowed = ["shit".to_string()].into();
-        is(&c.filter(), &[("shit, bullshit, shits, shitty, shiiit", "shit, bullshit, shits, s**tty, shiiit")]);
-        c.allowed = ["shitty".to_string()].into();
-        is(&c.filter(), &[("shit, shitty, bullshit", "s**t, shitty, bulls**t")]);
+        c.toggle("ass");
+        is(&c.filter(), &[("Ass, asses, you dumbass", "Ass, asses, you dumbass"), ("oh crap, asshole, arse", "oh c**p, a**hole, a**e")]);
+        c.toggle("shit");
+        c.toggle("ass");
+        assert_eq!(c.allowed, ["shit".to_string()].into());
+        is(&c.filter(), &[("shit, bullshit, shits, shitty, shiiit, ass", "shit, bullshit, shits, shitty, shiiit, a*s")]);
         // Not counted either, and one's own words are not affected.
-        assert_eq!(c.filter().found(["shitty shit"].into_iter()).len(), 1);
+        assert_eq!(c.filter().found(["shitty damn"].into_iter()).len(), 1);
         c.words = "shitty".into();
         assert_ne!(c.filter().hide("shitty"), "shitty");
     }
 
     #[test]
-    fn the_first_word_takes_its_group_along() {
-        let mut c = Censor { level: Level::High, ..Default::default() };
-        c.toggle("ass");
-        assert!(["ass", "dumbass", "badass"].iter().all(|w| c.allowed.contains(*w)) && !c.allowed.contains("arse"), "{:?}", c.allowed);
-        // One of them can be hidden again.
-        c.toggle("dumbass");
-        is(&c.filter(), &[("ass, badass, dumbass, damn", "ass, badass, dumba*s, d**n")]);
-        c.toggle("ass");
-        assert_eq!(c.allowed, BTreeSet::new());
-        // Every word of the list can be allowed by itself.
-        for k in known() {
-            let one = Censor { level: Level::High, allowed: [k.word.clone()].into(), ..Default::default() };
-            assert_eq!(one.filter().hide(&k.word), k.word);
+    fn only_main_words_are_shown_and_all_forms_are_hidden() {
+        let shown: Vec<&str> = known().iter().map(|k| &*k.word).collect();
+        assert!(shown.contains(&"fuck") && shown.contains(&"ass"));
+        for form in ["fuuck", "fukkin", "shitty", "dumbass", "cunty"] {
+            assert!(!shown.contains(&form));
+            assert!(at(Level::High, "").hide(form).contains('*'), "{form}");
         }
-        c.toggle("no such word");
-        assert!(c.allowed.is_empty());
+        // Each of them can be allowed, with every form that is in the list.
+        for (_, words) in lines().iter().filter(|l| l.0 != Level::Off) {
+            let forms: Vec<String> = entries(words).map(plain).collect();
+            let one = Censor { level: Level::High, allowed: [forms[0].clone()].into(), ..Default::default() }.filter();
+            for form in &forms {
+                assert_eq!(one.hide(form), *form);
+            }
+        }
     }
 
     #[test]
