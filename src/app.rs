@@ -284,6 +284,7 @@ pub struct App {
     pub patience: Duration,
     /// Whether files can be dropped on the window.
     pub drops: bool,
+    pub shortcuts: ui::dialogs::ShortcutList,
     pub show_licences: bool,
     /// The Censor window shows all swear words that CUE knows, and whether
     /// with their stars.
@@ -434,6 +435,7 @@ impl App {
             waiting: Vec::new(),
             patience: PATIENCE,
             drops: can_drop(),
+            shortcuts: Default::default(),
             show_licences: false,
             word_list: None,
             naming: None,

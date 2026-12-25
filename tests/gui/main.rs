@@ -506,7 +506,7 @@ fn shortcuts_are_listed() {
     h.run_steps(3);
     click(&mut h, "Shortcuts");
     assert_eq!(app(&mut h).dialog, Some(Dialog::Shortcuts));
-    h.get_by_label("Who said it, also while it plays");
+    h.get_by_label("Who said it");
     settle(&mut h);
     shot(&mut h, "22-shortcuts");
     click(&mut h, "Close");

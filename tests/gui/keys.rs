@@ -231,17 +231,72 @@ fn what_phone_apps_cover_can_stay_in_view() {
 }
 
 #[test]
-fn all_shortcuts_are_seen_without_scrolling() {
+fn shortcuts_begin_with_a_few_and_all_can_be_found() {
     let (mut h, _d, _v) = ready(3, TWO);
     app(&mut h).drops = true;
     menu(&mut h, "Keyboard shortcuts");
     settle(&mut h);
     shot(&mut h, "72-shortcuts");
-    let close = h.get_by_label("Close").rect().top();
-    for last in ["Fullscreen, this list", "Choose none, or close", "Stop", "Open a video or a transcript", "Delete (also Backspace)"] {
-        assert!(h.get_by_label(last).rect().bottom() < close, "{last}");
+    h.get_by_label("Everything you can do with it");
+    assert!(h.query_by_label("Skip this one").is_none());
+    // Each tab is seen without scrolling, and the window keeps its size.
+    let close = h.get_by_label("Close").rect();
+    for (tab, last) in [
+        ("Play", "Start or end of the video"), ("Words", "Previous or next one to fix"), ("Captions", "Choose none, or close"),
+        ("Timing", "Stop"), ("Mouse", "Open a video or a transcript"), ("Other", "Fullscreen, this list"),
+    ] {
+        h.get_by_role_and_label(egui::accesskit::Role::RadioButton, tab).click();
+        settle(&mut h);
+        shot(&mut h, &format!("72-shortcuts-{tab}"));
+        assert!(h.get_by_label(last).rect().bottom() < close.top() && h.get_by_label("Close").rect() == close, "{last}");
     }
+    // All of them are searched, by what they do, by another word and by key.
+    let mut find = |typed: &str| {
+        app(&mut h).shortcuts.search = typed.into();
+        h.run_steps(3);
+        ["Split it at the playhead", "Join it with their next one", "Undo, redo", "Skip this one", "Zoom the timeline"].map(|l| h.query_by_label(l).is_some())
+    };
+    assert_eq!(find("spl"), [true, false, false, false, false]);
+    assert_eq!(find("Merge"), [false, true, false, false, false]);
+    assert_eq!(find("ctrl+z"), [false, false, true, false, false]);
+    assert_eq!(find("tap skip"), [false, false, false, true, false]);
+    assert_eq!(find("zoom"), [false, false, false, false, true]);
+    assert_eq!(find("banana"), [false; 5]);
+    h.get_by_label_contains("No shortcut has these words");
+    app(&mut h).shortcuts.search.clear();
+    h.run_steps(2);
     press(&mut h, NONE, Key::F1);
+    assert_eq!(app(&mut h).dialog, None);
+}
+
+#[test]
+fn the_shortcut_search_is_ready_to_type_in() {
+    let (mut h, _d, _v) = ready(3, TWO);
+    press(&mut h, NONE, Key::F1);
+    h.run_steps(3);
+    h.input_mut().events.push(egui::Event::Text("split".into()));
+    h.run_steps(3);
+    assert_eq!(app(&mut h).shortcuts.search, "split");
+    settle(&mut h);
+    shot(&mut h, "72-shortcuts-search");
+    h.get_by_label("Split it at the text cursor");
+    // Esc empties it, and then closes the window. A tab empties it as well.
+    press(&mut h, NONE, Key::Escape);
+    assert!(app(&mut h).shortcuts.search.is_empty() && app(&mut h).dialog == Some(Dialog::Shortcuts));
+    h.run_steps(2);
+    h.input_mut().events.push(egui::Event::Text("undo".into()));
+    h.run_steps(3);
+    click(&mut h, "Mouse");
+    h.run_steps(2);
+    assert!(app(&mut h).shortcuts.search.is_empty());
+    h.get_by_label("Zoom the timeline");
+    press(&mut h, NONE, Key::Escape);
+    assert_eq!(app(&mut h).dialog, None);
+    // The next time it begins with the few again, and one Esc is enough.
+    press(&mut h, NONE, Key::F1);
+    h.run_steps(3);
+    h.get_by_label("Everything you can do with it");
+    press(&mut h, NONE, Key::Escape);
     assert_eq!(app(&mut h).dialog, None);
 }
 
@@ -255,6 +310,8 @@ fn dropping_a_file_is_offered_only_where_it_works() {
         assert_eq!(h.query_by_label("or drop a video here").is_some(), drops);
         app(&mut h).dialog = Some(Dialog::Shortcuts);
         settle(&mut h);
+        click(&mut h, "Mouse");
+        h.run_steps(2);
         assert_eq!(h.query_by_label("Open a video or a transcript").is_some(), drops);
     }
 }

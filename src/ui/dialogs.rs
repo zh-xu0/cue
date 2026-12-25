@@ -164,6 +164,9 @@ pub fn show(app: &mut App, root: &mut egui::Ui) {
     if let Some(ask) = app.ask.clone() {
         return question(app, &ctx, &ask, esc);
     }
+    if app.dialog != Some(Dialog::Shortcuts) {
+        app.shortcuts = ShortcutList::default();
+    }
     let Some(d) = app.dialog else { return ctx.data_mut(|d| d.remove::<(Id, f64)>(Id::unique("opened"))) };
     let busy = app.locked();
     let settled = settled(&ctx, Id::unique("dialog").with(d as u8));
@@ -176,12 +179,18 @@ pub fn show(app: &mut App, root: &mut egui::Ui) {
         Dialog::Censor => censor(app, ui),
         Dialog::Export => export(app, ui),
         Dialog::Credits => credits(app, ui),
-        Dialog::Shortcuts => shortcuts(ui, app.drops),
+        Dialog::Shortcuts => shortcuts(app, ui),
         Dialog::Update => updates(app, ui),
     });
     // A long job must be stopped with its own button, not a stray click.
     let outside = m.should_close() && settled && !esc && !busy && !popup && d != Dialog::Transcript;
-    let escape = esc && !typing && !busy && !popup;
+    // The search for shortcuts is emptied first, and then it is no typing.
+    let looking = d == Dialog::Shortcuts && typing;
+    if looking && esc && !app.shortcuts.search.is_empty() {
+        app.shortcuts = ShortcutList { tab: app.shortcuts.tab, ..Default::default() };
+        return;
+    }
+    let escape = esc && (!typing || looking) && !busy && !popup;
     if (m.inner || outside || escape) && app.dialog == Some(d) {
         if d == Dialog::Transcript {
             return app.close_script();
@@ -757,12 +766,30 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
     ui.add(plain("Close")).clicked()
 }
 
-type Group = (&'static str, &'static [(&'static [&'static str], &'static str)]);
+type Shortcut = (&'static [&'static str], &'static str);
 
-/// Every shortcut, as (keys, what they do), by task. `app.rs` and
-/// `timeline.rs` act on them.
-const SHORTCUTS: [Group; 8] = [
-    ("Play and listen", &[
+/// What most people need. All of these are in the full list as well.
+const BASICS: [Shortcut; 11] = [
+    (&["Space"], "Play or pause"),
+    (&["R"], "Hear this caption once"),
+    (&["Enter"], "Start or finish typing"),
+    (&["Ctrl", "+", "Enter"], "Finish, and go to the next"),
+    (&["1", "to", "9"], "Who said it"),
+    (&["I", "O"], "Start or end it here"),
+    (&["S"], "Split it at the playhead"),
+    (&["H", "E"], "Bigger, or shaking"),
+    (&["Delete"], "Delete it"),
+    (&["Ctrl", "+", "Z"], "Undo"),
+    (&["Right-click"], "Everything you can do with it"),
+];
+
+/// The first one has the basics.
+const TABS: [&str; 7] = ["Basics", "Play", "Words", "Captions", "Timing", "Mouse", "Other"];
+
+/// Every shortcut, as (keys, what they do), with the tab and the name of its
+/// group. `app.rs` and `timeline.rs` act on them.
+const SHORTCUTS: [(usize, &str, &[Shortcut]); 8] = [
+    (1, "Play and listen", &[
         (&["Space", "K"], "Play or pause"),
         (&["R"], "Hear this caption once"),
         (&["L"], "Repeat this caption, or stop"),
@@ -770,7 +797,7 @@ const SHORTCUTS: [Group; 8] = [
         (&["Shift", "+", "Left", "Right"], "One second back or forward"),
         (&["Home", "End"], "Start or end of the video"),
     ]),
-    ("Fix the words", &[
+    (2, "Fix the words", &[
         (&["Enter"], "Start or finish typing"),
         (&["Ctrl", "+", "Enter"], "Finish, and go to the next"),
         (&["Shift", "+", "Enter"], "New line"),
@@ -780,7 +807,7 @@ const SHORTCUTS: [Group; 8] = [
         (&["F3", "Shift", "+", "F3"], "Next one found, or before"),
         (&["Ctrl", "+", "Up", "Down"], "Previous or next one to fix"),
     ]),
-    ("Say who, and change captions", &[
+    (3, "Say who, and change captions", &[
         (&["1", "to", "9"], "Who said it, also while it plays"),
         (&["N"], "Add a caption here"),
         (&["S"], "Split it at the playhead"),
@@ -790,12 +817,12 @@ const SHORTCUTS: [Group; 8] = [
         (&["Ctrl", "+", "X", "C", "V"], "Cut, copy, and paste it here"),
         (&["Delete"], "Delete (also Backspace)"),
     ]),
-    ("Time", &[
+    (4, "Time", &[
         (&["I", "O"], "Start or end it here"),
         (&["Shift", "+", "I", "O"], "Go to its start or end"),
         (&["Alt", "+", "Left", "Right"], "Move it one frame (Shift: ten)"),
     ]),
-    ("Tap along (begins in \"Timing\")", &[
+    (4, "Tap along (begins in \"Timing\")", &[
         (&["Space"], "Hold while it is said"),
         (&["Backspace"], "Do the last one again"),
         (&["Down"], "Skip this one"),
@@ -803,7 +830,7 @@ const SHORTCUTS: [Group; 8] = [
         (&["P"], "Play or pause"),
         (&["Esc"], "Stop"),
     ]),
-    ("Mouse", &[
+    (5, "Mouse", &[
         (&["Double-click"], "Type in it, on the video too"),
         (&["Right-click"], "Everything you can do with it"),
         (&["Drag", "on the video"], "Move it. Its corners resize it"),
@@ -815,14 +842,14 @@ const SHORTCUTS: [Group; 8] = [
         (&["Ctrl", "+", "Scroll"], "Zoom the timeline"),
         (&["Drop", "a file"], "Open a video or a transcript"),
     ]),
-    ("View and file", &[
+    (6, "View and file", &[
         (&["G"], "What phone apps cover"),
         (&["Ctrl", "+", "Plus", "Minus", "0"], "Zoom in, out, whole video"),
         (&["Ctrl", "+", "Z", "Y"], "Undo, redo"),
         (&["Ctrl", "+", "O", "S", "E"], "Open, save, export"),
         (&["F11", "F1"], "Fullscreen, this list"),
     ]),
-    ("Choose captions", &[
+    (3, "Choose captions", &[
         (&["Up", "Down"], "Previous or next one"),
         (&["Shift", "+", "Up", "Down"], "One more, or one less"),
         (&["Ctrl", "+", "A"], "All. M joins what is chosen"),
@@ -830,41 +857,91 @@ const SHORTCUTS: [Group; 8] = [
     ]),
 ];
 
-fn shortcuts(ui: &mut egui::Ui, drops: bool) -> bool {
-    let room = ui.ctx().content_rect();
-    // As many columns as fit beside each other.
-    let n = if room.width() > 1230.0 { 3 } else { 2 };
-    ui.set_width(if n == 3 { 1160.0 } else { 860.0 });
+/// Other words that people may look for, and what they are called here.
+const MEANS: [(&str, &[&str]); 14] = [
+    ("merge", &["join"]), ("combine", &["join"]), ("loop", &["repeat"]), ("stop", &["pause"]), ("person", &["who"]), ("speaker", &["who"]),
+    ("people", &["who"]), ("select", &["choose"]), ("remove", &["delete"]), ("larger", &["bigger"]), ("search", &["find"]), ("edit", &["typ"]),
+    ("effect", &["shak"]), ("arrow", &["left", "right", "up", "down"]),
+];
+
+/// Where somebody is in the list of shortcuts. It begins anew each time.
+#[derive(Default)]
+pub struct ShortcutList {
+    tab: usize,
+    pub search: String,
+    opened: bool,
+}
+
+/// Whether this is what somebody typed: a few words, or keys like "ctrl+z".
+fn finds(typed: &str, group: &str, (keys, what): &Shortcut) -> bool {
+    let keys = keys.join(" ").to_lowercase();
+    let all = format!("{keys} {group} {what}").to_lowercase();
+    typed.to_lowercase().split(|c: char| c == '+' || c.is_whitespace()).filter(|w| !w.is_empty()).all(|w| {
+        // One letter is a key. It would be in almost every line otherwise.
+        if w.chars().count() == 1 {
+            return keys.split(' ').any(|k| k == w);
+        }
+        all.contains(w) || MEANS.iter().any(|(other, here)| other.starts_with(w) && here.iter().any(|h| all.contains(h)))
+    })
+}
+
+fn shortcuts(app: &mut App, ui: &mut egui::Ui) -> bool {
+    let (list, drops) = (&mut app.shortcuts, app.drops);
+    ui.set_width(600.0);
     heading(ui, "Keyboard shortcuts");
-    // Each group goes to the column that is the shortest so far.
-    let mut columns = vec![(0, Vec::new()); n];
-    for g in &SHORTCUTS {
-        let c = columns.iter_mut().min_by_key(|c| c.0).unwrap();
-        c.0 += 2 + g.1.len();
-        c.1.push(g);
+    let hint = "Search, for example: split";
+    let edit = egui::TextEdit::singleline(&mut list.search).hint_text(hint).desired_width(f32::INFINITY).margin(vec2(10.0, 7.0));
+    let edit = named(ui.add(edit), "Search the shortcuts");
+    // Ready to type in from the start.
+    if !std::mem::replace(&mut list.opened, true) {
+        edit.request_focus();
     }
-    egui::ScrollArea::vertical().id_salt("shortcuts").max_height((room.height() - 150.0).max(160.0)).show(ui, |ui| {
-        ui.columns(n, |cols| {
-            for (ui, (_, groups)) in cols.iter_mut().zip(columns) {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                for (group, list) in groups {
-                    ui.add_space(6.0);
-                    ui.label(super::bold(*group, 14.0).color(super::accent_text()));
-                    for (keys, what) in list.iter().filter(|l| drops || l.0[0] != "Drop") {
-                        ui.horizontal(|ui| {
-                            ui.allocate_ui_with_layout(vec2(176.0, 25.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                ui.set_min_width(176.0);
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                for k in *keys {
-                                    key(ui, k);
-                                }
-                            });
-                            ui.add(egui::Label::new(*what).truncate());
-                        });
-                    }
-                }
+    let typed = list.search.trim().to_string();
+    // While something is looked for, it is found in all of them.
+    let before = if typed.is_empty() { list.tab } else { TABS.len() };
+    let mut now = before;
+    let names: Vec<(usize, &str)> = TABS.into_iter().enumerate().collect();
+    tabs(ui, &mut now, &names);
+    if now != before {
+        list.tab = now;
+        list.search.clear();
+    }
+    let mut groups: Vec<(&str, Vec<&Shortcut>)> = match now {
+        0 => vec![("", BASICS.iter().collect())],
+        _ => SHORTCUTS.iter().filter(|g| now == TABS.len() || g.0 == now).map(|g| (g.1, g.2.iter().collect())).collect(),
+    };
+    for (name, all) in &mut groups {
+        all.retain(|l| (drops || l.0[0] != "Drop") && (now < TABS.len() || finds(&typed, name, l)));
+    }
+    groups.retain(|g| !g.1.is_empty());
+    let one = groups.len() == 1 && now < TABS.len();
+    // As tall for every tab, so that nothing jumps.
+    let tall = (ui.ctx().content_rect().height() - 262.0).clamp(100.0, 456.0);
+    egui::ScrollArea::vertical().id_salt(("shortcuts", now)).max_height(tall).min_scrolled_height(tall).auto_shrink(false).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        if groups.is_empty() {
+            ui.add_space(6.0);
+            note(ui, "No shortcut has these words. A right-click on a caption shows what you can do with it.");
+        }
+        for (name, all) in groups {
+            ui.add_space(7.0);
+            if !one {
+                ui.label(super::bold(name, 14.0).color(super::accent_text()));
+                ui.add_space(2.0);
             }
-        });
+            for (keys, what) in all {
+                ui.horizontal(|ui| {
+                    ui.allocate_ui_with_layout(vec2(215.0, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_min_width(215.0);
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        for k in *keys {
+                            key(ui, k);
+                        }
+                    });
+                    ui.add(egui::Label::new(*what).truncate());
+                });
+            }
+        }
     });
     ui.add_space(2.0);
     ui.add(plain("Close")).clicked()
