@@ -36,6 +36,14 @@ unicode-segmentation = "1"
 icu_segmenter = { version = "2", default-features = false, features = ["compiled_data", "lstm"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
+# Files that are dropped on the window, on Wayland.
+[target.'cfg(target_os = "linux")'.dependencies]
+egui-winit = { version = "0.38", default-features = false }
+log = "0.4"
+percent-encoding = "2"
+rustix = { version = "1", features = ["event"] }
+wayland-client = { version = "0.31", features = ["system"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Threading"] }
 

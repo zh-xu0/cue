@@ -10,6 +10,7 @@
 | `src/app.rs` | what the app is doing, and everything a button or key can start |
 | `src/transcript.rs` | reads and writes transcripts, SRT and VTT |
 | `src/layout.rs` | the size, place, lines and animation of every caption, for both the preview and the export |
+| `src/effect.rs`, `src/ui/effect_list.rs` | the effects, such as Pop and Shake: how they move a caption, and where they are chosen |
 | `src/censor.rs`, `assets/swear-words.txt` | put stars into swear words. The second one is the list of them, to which words can be added |
 | `src/raster.rs`, `src/ui/preview.rs` | draw the captions in the app |
 | `src/ass.rs`, `src/export.rs` | draw them in the exported video, through FFmpeg and libass |
@@ -21,6 +22,7 @@
 | `src/tools.rs` | runs the helper programs, and cleans up after them |
 | `src/update.rs`, `src/download.rs` | finds, downloads and installs a newer version |
 | `src/credits.rs` | everyone whose work is in CUE |
+| `src/wayland.rs` | hears about files that are dropped on the window, on Linux with Wayland |
 | `tests/render.rs`, `tests/gui/` | check that the preview and the export agree, and use the interface like a person |
 
 ## Test

@@ -284,6 +284,9 @@ pub struct App {
     pub patience: Duration,
     /// Whether files can be dropped on the window.
     pub drops: bool,
+    /// The dropped files on Wayland.
+    #[cfg(target_os = "linux")]
+    pub wayland: Option<std::sync::Arc<crate::wayland::Files>>,
     pub shortcuts: ui::dialogs::ShortcutList,
     pub show_licences: bool,
     /// The Censor window shows all swear words that CUE knows, and whether
@@ -435,6 +438,8 @@ impl App {
             waiting: Vec::new(),
             patience: PATIENCE,
             drops: can_drop(),
+            #[cfg(target_os = "linux")]
+            wayland: None,
             shortcuts: Default::default(),
             show_licences: false,
             word_list: None,
@@ -3339,8 +3344,8 @@ const DIGITS: [Key; 10] =
     [Key::Num0, Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
 
 /// The library that makes the window cannot receive files on Wayland yet, which
-/// it uses if one of these is set.
-fn can_drop() -> bool {
+/// it uses if one of these is set. There CUE has to listen for them itself.
+pub fn can_drop() -> bool {
     let set = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
     !(cfg!(target_os = "linux") && (set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET")))
 }
@@ -3464,6 +3469,12 @@ impl eframe::App for App {
     }
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.frame(ui);
+    }
+    #[cfg(target_os = "linux")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(files) = &self.wayland {
+            files.tell(ctx, raw);
+        }
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.shut_down();

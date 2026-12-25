@@ -21,3 +21,5 @@ pub mod tools;
 pub mod transcript;
 pub mod ui;
 pub mod update;
+#[cfg(target_os = "linux")]
+pub mod wayland;

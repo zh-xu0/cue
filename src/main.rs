@@ -51,21 +51,22 @@ fn run() -> eframe::Result {
     };
     let first = !cue::tools::data_dir().join("window.ron").exists();
     let files: Vec<_> = std::env::args_os().skip(1).map(std::path::PathBuf::from).collect();
-    eframe::run_native(
-        "CUE",
-        options,
-        Box::new(move |cc| {
-            let mut app = cue::app::App::new(&cc.egui_ctx);
-            app.new_window = Some(first);
-            if cfg!(windows) {
-                // The windows for choosing a file belong to this one, so they
-                // cannot get lost behind it.
-                app.files = app.files.set_parent(cc);
-            }
-            for f in files {
-                app.open_path(&f);
-            }
-            Ok(Box::new(app))
-        }),
-    )
+    let new = move |cc: &eframe::CreationContext<'_>| {
+        let mut app = cue::app::App::new(&cc.egui_ctx);
+        app.new_window = Some(first);
+        if cfg!(windows) {
+            // The windows for choosing a file belong to this one, so they
+            // cannot get lost behind it.
+            app.files = app.files.set_parent(cc);
+        }
+        for f in files {
+            app.open_path(&f);
+        }
+        app
+    };
+    #[cfg(target_os = "linux")]
+    if !cue::app::can_drop() {
+        return cue::wayland::run("CUE", options, new);
+    }
+    eframe::run_native("CUE", options, Box::new(|cc| Ok(Box::new(new(cc)))))
 }
