@@ -84,7 +84,7 @@ impl Kind {
         }
     }
 
-    fn comes_in(self) -> bool {
+    pub fn comes_in(self) -> bool {
         Kind::ALL[0].1.contains(&self)
     }
 }

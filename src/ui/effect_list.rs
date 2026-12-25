@@ -21,11 +21,14 @@ pub struct Picking {
     /// The one that is replaced. None adds one.
     slot: Option<usize>,
     ids: Vec<u64>,
+    /// When the list was opened: the first beat.
+    since: f64,
 }
 
 const ROW: f32 = 47.0;
-/// How many seconds a name rests before it shows its effect again.
-const REST: f64 = 0.3;
+/// All names move to the same beat, this many seconds long, or the list would
+/// look restless.
+const BEAT: f64 = 1.2;
 const ADDED: &str = "effect added";
 
 impl Picking {
@@ -96,14 +99,14 @@ pub fn cards(app: &mut App, ui: &mut egui::Ui, of: Of) {
         ui.scroll_to_rect(ui.min_rect().with_min_y(ui.min_rect().bottom() - 150.0), None);
     }
     if let Some(slot) = pick {
-        app.effect_list = Some(Picking { of, slot, ids: app.chosen() });
+        app.effect_list = Some(Picking { of, slot, ids: app.chosen(), since: ui.input(|i| i.time) });
     }
 }
 
 /// The list to choose from, in place of the panel.
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let Some(p) = &app.effect_list else { return };
-    let (of, slot) = (p.of, p.slot);
+    let (of, slot, since) = (p.of, p.slot, p.since);
     let now = match of {
         Of::All => Some(app.doc.style.effects.clone()),
         Of::Chosen => app.own_effects(),
@@ -118,7 +121,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         close = icon_button(ui, Icon::Close, "Close the list of effects (Esc)").clicked();
     });
     ui.spacing_mut().item_spacing.y = 0.0;
-    let at = ui.input(|i| i.time);
+    let at = ui.input(|i| i.time) - since;
     egui::ScrollArea::vertical().id_salt("effects").auto_shrink([false, false]).show(ui, |ui| {
         for (title, kinds) in Kind::ALL {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 31.0), Sense::hover());
@@ -159,15 +162,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// What an effect looks like in the list. Those that come in begin together and
+/// arrive together, and what goes is gone when they begin again.
+fn on_the_beat(kind: Kind, width: f32, fs: f32, at: f64) -> Look {
+    let (usual, at) = (Effect::new(kind), at.max(0.0) % BEAT);
+    let beat = BEAT as f32;
+    let (pace, secs, at) = match kind {
+        // Leans to both sides once.
+        Kind::Sway => (100.0 / beat, 2.0 * BEAT, at),
+        // Beats twice, the first time with the others.
+        Kind::Pulse => (130.0 / beat, 3.0 * BEAT, at + 0.138),
+        // A short shiver, and then a rest.
+        Kind::Shake => (usual.pace, BEAT / 2.0, at),
+        _ => (300.0, BEAT, at),
+    };
+    crate::effect::motion(&[Effect { pace, ..usual }], width, fs, secs).at(at)
+}
+
 /// The name of an effect, which moves like a caption that has it.
 fn sample(p: &egui::Painter, left: egui::Pos2, kind: Kind, at: f64) {
     let galley = p.layout_no_wrap(kind.name().into(), FontId::new(15.0, bold_family()), text());
     let (size, fs) = (galley.size(), galley.size().y);
-    let all = [Effect::new(kind)];
-    let (secs, hidden) = crate::effect::showing(&all);
-    // One that goes is seen for a moment first.
-    let at = at % (secs + hidden + REST);
-    let look = if at < secs + hidden { crate::effect::motion(&all, size.x, fs, secs).at(at) } else { Look::STILL };
+    let look = on_the_beat(kind, size.x, fs, at);
     let middle = left + vec2(size.x / 2.0, look.below);
     let mut name = TextShape::new(egui::Pos2::ZERO, galley, text());
     name.transform(egui::emath::TSTransform::from_scaling(look.scale));
@@ -176,4 +192,28 @@ fn sample(p: &egui::Painter, left: egui::Pos2, kind: Kind, at: f64) {
     let pivot = left + vec2(size.x / 2.0, PIVOT * fs);
     name.pos = pivot + turn * (middle - size * look.scale / 2.0 - pivot);
     p.add(Shape::Text(name.with_angle(turn.angle()).with_opacity_factor(look.opacity)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_names_in_the_list_move_together() {
+        let look = |kind: Kind, at: f64| on_the_beat(kind, 60.0, 20.0, at);
+        for beat in [0.0, BEAT, 7.0 * BEAT] {
+            for kind in Kind::ALL.iter().flat_map(|g| g.1).copied() {
+                // Those that come in are all on their way, and then all there.
+                let (early, there, last) = (look(kind, beat + 0.05), look(kind, beat + 0.31), look(kind, beat + BEAT - 0.01));
+                assert!(!kind.comes_in() || early != Look::STILL && there == Look::STILL && last == Look::STILL, "{kind:?}");
+            }
+            assert!(look(Kind::FadeOut, beat + 0.8) == Look::STILL && look(Kind::FadeOut, beat + BEAT - 0.01).opacity < 0.05);
+            // The heart beats at the start and in the middle.
+            assert!([0.11, 0.71].iter().all(|t| look(Kind::Pulse, beat + t).scale > 1.12) && look(Kind::Pulse, beat + 0.5).scale < 1.01);
+            assert!(look(Kind::Shake, beat + 0.1).turn != 0.0 && look(Kind::Shake, beat + 0.9) == Look::STILL);
+            // Swaying goes on evenly from one beat to the next.
+            let (before, after) = (look(Kind::Sway, beat + BEAT - 0.01).turn, look(Kind::Sway, beat + BEAT + 0.01).turn);
+            assert!((before - after).abs() < 1.0 && look(Kind::Sway, beat + 0.3).turn > 3.0 && look(Kind::Sway, beat + 0.9).turn < -3.0);
+        }
+    }
 }
