@@ -6,8 +6,9 @@ CUE (Captioning Utility Engine)
 2. Double-click CUE.exe.
    Windows may say it does not recognise the app, because it is not signed.
    Click "More info", then "Run anyway". It only asks once.
-3. Open your video, and press "Write captions from the video". CUE listens and
-   writes them. The first time, it downloads what it needs for that.
+3. Open your video, or drop it on the window. Press "Write captions from the
+   video". CUE listens and writes them. The first time, it downloads what it
+   needs for that.
 4. Add everyone's name and choose their colours. Then play the video and press
    1, 2 or 3 to say who is speaking.
 5. Press "Export".

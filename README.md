@@ -26,12 +26,13 @@ Captioning is the slowest part of making a video with friends. In most editors e
 
 ## What it does
 
-- **Writes the captions for you**, or reads your transcript: plain text, SRT, VTT, or one copied from YouTube. It hears English best, and 20 other languages too.
+- **Writes the captions for you**, or reads your transcript: plain text, SRT, VTT, or one copied from YouTube. It hears English best, and 20 other languages too. If a recording has several sound tracks, such as the game and your voice, choose the one it listens to.
 - **Gives each person a colour**, and remembers them for the next video.
 - **Finds the times:** let CUE listen, or hold Space while each caption is spoken.
 - **Lets you change everything on the video itself:** double-click a caption to type, drag it to move it, pull a corner to resize it. Use any font, emoji, an outline, or a box behind the text.
+- **Has effects to put on top of each other:** pop, fade, slide, swing, shake, sway and pulse, each with its own sliders. Use them for all captions, or for a single one.
 - **Is quick from the keyboard:** hear a line again while you type, split it, join it, or make it bigger for shouting, with one key each. Copy, cut and paste captions with Ctrl+C, Ctrl+X and Ctrl+V.
-- **Puts stars into swear words**, if you want: f\*\*k. Choose how strict it is, and add words of your own. The words that you wrote stay in the project, so you can turn it off again.
+- **Puts stars into swear words**, if you want: f\*\*k. Choose how strict it is, add words of your own, and allow the ones that you do not mind. The words that you wrote stay in the project, so you can turn it off again.
 - **Keeps a split line together:** where two captions touch, you move the end of one and the start of the next in one go.
 - **Knows phone videos:** it shows what TikTok, Reels and Shorts cover with their buttons, and can write short captions of about three words.
 - **Exports** a finished MP4 or MOV, only the captions on a see-through video for DaVinci Resolve, or the words as SRT, VTT or text.
@@ -91,11 +92,11 @@ Git answers with a long note about a "detached HEAD". That is fine.
 ./open
 ```
 
-The first time takes 5 to 10 minutes and about 2 GB of space (on Debian and Ubuntu 3.5 GB, with Rust). After that, open CUE from the application menu or with `./open`. Wayland and X11 both work.
+The first time takes 5 to 10 minutes and about 2 GB of space (on Debian and Ubuntu 3.5 GB, with Rust). After that, open CUE from the application menu or with `./open`. Wayland and X11 both work. Only with GNOME or Hyprland on Wayland you cannot drop files on the window: press Ctrl+O there.
 
 ## Your first video
 
-1. **Open your video.** The window "Add captions" opens by itself.
+1. **Open your video**, or drop it on the window. The window "Add captions" opens by itself. If you were working on another video, CUE saves that one first.
 2. **Get the words in.** Press **Write captions from the video**. The first time, CUE downloads a speech model (335 MB for English, up to 488 MB for other languages). After that it works without the internet. Or paste a transcript that you already have, and press **Use this transcript**.
 3. **Say who is who.** Press **Add person** for everyone who speaks, pick their colours, and press **Continue**. If CUE wrote the captions, play the video and press 1, 2 or 3 to say who is speaking.
 4. **Fix the words.** Press Enter to type in a caption, Ctrl+Space to hear it again, and Ctrl+Enter to go on to the next.
@@ -110,7 +111,7 @@ The first time takes 5 to 10 minutes and about 2 GB of space (on Debian and Ubun
 | Captions only | DaVinci Resolve: put the file on the track above your edit. If the edges look wrong, right-click the clip, choose **Clip Attributes**, and set the alpha mode to **Straight** |
 | Transcript | subtitles for YouTube or another editor, as SRT, VTT or text |
 
-Press **F1** in CUE to see every keyboard shortcut, or right-click a caption to see what you can do with it.
+Press **F1** in CUE to see the keyboard shortcuts and to search in them, or right-click a caption to see what you can do with it.
 
 ### Transcripts
 
