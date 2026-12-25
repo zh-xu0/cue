@@ -25,9 +25,7 @@ fn main() -> std::process::ExitCode {
     });
     match std::panic::catch_unwind(run) {
         Ok(Ok(())) => {
-            if let Some(problem) = cue::update::finish() {
-                sorry(&problem);
-            }
+            cue::update::finish(sorry);
             return std::process::ExitCode::SUCCESS;
         }
         Ok(Err(e)) => sorry(&format!("CUE could not open its window: {e}\n\nUpdating the graphics driver usually helps.")),
@@ -43,20 +41,27 @@ fn run() -> eframe::Result {
             .with_title("CUE")
             .with_app_id("CUE")
             .with_icon(icon)
-            .with_inner_size([1360.0, 860.0])
-            .with_min_inner_size([960.0, 480.0])
+            .with_inner_size(cue::ui::USUAL)
+            .with_min_inner_size(cue::ui::LEAST)
             .with_drag_and_drop(true),
         // The window opens where and how it was last closed.
         persist_window: true,
         persistence_path: Some(cue::tools::data_dir().join("window.ron")),
         ..Default::default()
     };
+    let first = !cue::tools::data_dir().join("window.ron").exists();
     let files: Vec<_> = std::env::args_os().skip(1).map(std::path::PathBuf::from).collect();
     eframe::run_native(
         "CUE",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             let mut app = cue::app::App::new(&cc.egui_ctx);
+            app.new_window = Some(first);
+            if cfg!(windows) {
+                // The windows for choosing a file belong to this one, so they
+                // cannot get lost behind it.
+                app.files = app.files.set_parent(cc);
+            }
             for f in files {
                 app.open_path(&f);
             }

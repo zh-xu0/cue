@@ -122,19 +122,20 @@ pub fn installed() -> Vec<Family> {
 }
 
 /// The installed ones among the fonts that suit captions: names and files.
-pub fn good(all: &[Family]) -> Vec<(String, PathBuf)> {
+pub fn good(all: &[&Family]) -> Vec<(String, PathBuf)> {
     let find = |n: &str| {
         let whole = all.iter().find(|f| f.name.eq_ignore_ascii_case(n)).map(|f| f.entry(f.usual));
         // "Arial Black" is often the black weight of "Arial".
+        let begins = |f: &Family| n.get(..f.name.len()).is_some_and(|s| s.eq_ignore_ascii_case(&f.name));
         let part = |f: &Family| (0..f.faces.len()).find(|&i| f.title(i).eq_ignore_ascii_case(n)).map(|i| f.entry(i));
-        whole.or_else(|| all.iter().find_map(part))
+        whole.or_else(|| all.iter().filter(|f| begins(f)).find_map(|f| part(f)))
     };
     GOOD.iter().filter_map(|n| find(n)).take(GOOD_SHOWN).collect()
 }
 
 /// Families whose name has every word that was typed, then single weights,
 /// as in "arial black".
-pub fn search(all: &[Family], what: &str) -> Vec<(String, PathBuf)> {
+pub fn search(all: &[&Family], what: &str) -> Vec<(String, PathBuf)> {
     let words: Vec<String> = what.split_whitespace().map(str::to_lowercase).collect();
     let mut hits = Vec::new();
     for f in all {
@@ -246,14 +247,15 @@ mod tests {
     fn searching() {
         let one = |n: &str| Family { name: n.into(), faces: vec![Face { name: "Regular".into(), font: n.into() }], usual: 0, letters: ENGLISH };
         let all = [one("Arial"), one("Arial Black"), one("Blackout"), one("Impact")];
-        let names = |w: &str| search(&all, w).into_iter().map(|f| f.0).collect::<Vec<_>>();
+        let names = |w: &str| search(&all.iter().collect::<Vec<_>>(), w).into_iter().map(|f| f.0).collect::<Vec<_>>();
         assert_eq!(names("black"), ["Blackout", "Arial Black"]);
         assert_eq!(names(" BLA ari"), ["Arial Black"]);
         assert_eq!(names("").len(), 4);
-        assert_eq!(good(&all).into_iter().map(|f| f.0).collect::<Vec<_>>(), ["Impact", "Arial Black", "Arial"]);
+        assert_eq!(good(&all.iter().collect::<Vec<_>>()).into_iter().map(|f| f.0).collect::<Vec<_>>(), ["Impact", "Arial Black", "Arial"]);
         // The same when the black one is a weight of another family.
         let face = |n: &str| Face { name: n.into(), font: n.into() };
         let all = [Family { name: "Arial".into(), faces: vec![face("Regular"), face("Semi Bold"), face("Black")], usual: 0, letters: ENGLISH }];
+        let all: Vec<&Family> = all.iter().collect();
         assert_eq!(search(&all, "arial black"), [("Arial Black".to_string(), PathBuf::from("Black"))]);
         assert_eq!(search(&all, "arial semibold")[0].0, "Arial Semi Bold");
         assert_eq!((search(&all, "arial").len(), search(&all, "black").len()), (1, 0));

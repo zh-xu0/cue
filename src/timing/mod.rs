@@ -42,6 +42,12 @@ pub struct Listener {
     pub cancel: Arc<AtomicBool>,
 }
 
+impl Listener {
+    pub fn working(&self) -> bool {
+        matches!(*self.status.lock().unwrap(), Status::Working(_) | Status::Downloading(_))
+    }
+}
+
 impl Drop for Listener {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);

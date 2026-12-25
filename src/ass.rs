@@ -223,6 +223,15 @@ mod tests {
         let a = script(&d, &Font::bundled(), 1920, 1080, None, None);
         assert_eq!(a.matches("Dialogue:").count(), 2);
         assert!(a.contains("\\1c&H332211&"));
+        // The shadow is as strong and as soft as the style says.
+        let shadow = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, None).lines().find(|l| l.starts_with("Dialogue: 1")).unwrap().to_string();
+        let blur = |d: &Doc| shadow(d).split_once("\\blur").unwrap().1.split('\\').next().unwrap().parse::<f32>().unwrap();
+        d.style.shadow_opacity = 0.2;
+        assert!(shadow(&d).contains("\\alpha&HCC&"), "{}", shadow(&d));
+        d.style.shadow_blur = 0.05;
+        let once = blur(&d);
+        d.style.shadow_blur = 0.1;
+        assert!(once > 0.0 && (blur(&d) - 2.0 * once).abs() < 0.03);
         d.style.shadow = false;
         assert_eq!(script(&d, &Font::bundled(), 1920, 1080, None, None).matches("Dialogue:").count(), 1);
     }

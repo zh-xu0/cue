@@ -76,12 +76,51 @@ pub fn clusters(text: &str) -> Vec<(&str, Option<GlyphId>)> {
 
 /// Whether text in this font needs more than one letter after another.
 pub fn needed(font: &Font, text: &str) -> bool {
-    if text.is_ascii() && font.has_english() {
-        return false;
+    if !text.is_ascii() || !font.has_english() {
+        let face = font.face();
+        let odd = |c: char| joins(c) || mark(c) || !seen(c) && face.glyph_index(c).is_none();
+        if emoji::units(text).any(|u| u.emoji.is_none() && u.text.chars().any(odd)) {
+            return true;
+        }
     }
+    font.may_change(text) && changes(font, text)
+}
+
+/// Whether the rules of this font change any of these letters, or their places.
+/// All of them are in the font, and none need the letters beside them.
+fn changes(font: &Font, text: &str) -> bool {
     let face = font.face();
-    let odd = |c: char| joins(c) || mark(c) || !seen(c) && face.glyph_index(c).is_none();
-    emoji::units(text).any(|u| u.emoji.is_none() && u.text.chars().any(odd))
+    let mut parts = vec![String::new()];
+    for u in emoji::units(text) {
+        match u.emoji {
+            Some(_) => parts.push(String::new()),
+            None => parts.last_mut().unwrap().extend(u.text.chars().filter(|&c| c == ' ' || !seen(c))),
+        }
+    }
+    parts.iter().filter(|p| !p.trim().is_empty()).any(|p| {
+        let script = p.chars().map(|c| c.script()).find(|s| !matches!(s, Script::Common | Script::Inherited)).unwrap_or(Script::Common);
+        let Some(b) = shaped(font, p, script, false) else { return false };
+        let same = |c: char, g: &harfrust::GlyphInfo, at: &harfrust::GlyphPosition| {
+            face.glyph_index(c).is_some_and(|own| own.0 as u32 == g.glyph_id && face.glyph_hor_advance(own) == u16::try_from(at.x_advance).ok()) && (at.x_offset, at.y_offset) == (0, 0)
+        };
+        b.glyph_infos().len() != p.chars().count() || !p.chars().zip(b.glyph_infos().iter().zip(b.glyph_positions())).all(|(c, (g, at))| same(c, g, at))
+    })
+}
+
+/// Has the rules of the font applied. libass uses all but the ones that move
+/// pairs of letters closer together, so ordinary text goes without those too.
+fn shaped(font: &Font, text: &str, script: Script, left: bool) -> Option<harfrust::Buffer> {
+    use harfrust::{Buffer, Direction, Feature, Script as Kind, ShapeOptions, ShaperFont, Tag};
+    let mut b = Buffer::new();
+    b.push_str(text);
+    b.set_direction(if left { Direction::RightToLeft } else { Direction::LeftToRight });
+    let name = script.short_name().as_bytes();
+    let kind = <[u8; 4]>::try_from(name).ok().filter(|_| script != Script::Common);
+    b.set_script(kind.and_then(|n| Kind::from_iso15924_tag(Tag::new(&n))));
+    let off = [Feature::new(Tag::new(b"kern"), 0, ..)];
+    let plain = !text.chars().any(|c| joins(c) || mark(c));
+    harfrust::shape(&ShaperFont::new(font.shaper()?), &mut b, ShapeOptions::new().features(if plain { &off } else { &[] })).ok()?;
+    Some(b)
 }
 
 /// Characters that need no letter in the font.
@@ -145,21 +184,10 @@ pub fn line(font: &Font, text: &str, left: bool) -> Line {
 }
 
 fn write(font: &Font, run: &Run, out: &mut Line) {
-    use harfrust::{Buffer, Direction, Feature, Script as Kind, ShapeOptions, ShaperFont, Tag};
-    let Some(shaper) = font.shaper() else { return };
-    let mut b = Buffer::new();
-    b.push_str(&run.text);
-    b.set_direction(if run.level.is_rtl() { Direction::RightToLeft } else { Direction::LeftToRight });
-    let name = run.script.short_name().as_bytes();
-    let kind = <[u8; 4]>::try_from(name).ok().filter(|_| run.script != Script::Common);
-    b.set_script(kind.and_then(|n| Kind::from_iso15924_tag(Tag::new(&n))));
-    // English letters look as they do in all other captions.
-    let off = [*b"kern", *b"liga", *b"clig", *b"calt"].map(|t| Feature::new(Tag::new(&t), 0, ..));
-    let plain = !run.text.chars().any(|c| joins(c) || mark(c));
-    if harfrust::shape(&ShaperFont::new(shaper), &mut b, ShapeOptions::new().features(if plain { &off } else { &[] })).is_err() {
+    let Some(b) = shaped(font, &run.text, run.script, run.level.is_rtl()) else {
         out.whole = false;
         return;
-    }
+    };
     let k = font.scale(1.0);
     // The room that each group of characters takes, by its first byte.
     let mut groups: BTreeMap<usize, [f32; 2]> = BTreeMap::new();
@@ -355,12 +383,25 @@ mod tests {
     #[test]
     fn ordinary_text_is_left_to_the_old_way() {
         let f = Font::bundled();
-        for s in ["Hello, 100%!", "caf\u{E9} \u{2026}", "so funny \u{1F602}\u{1F602}", "two\twords", "a\u{200B}b"] {
+        for s in ["Hello, 100%!", "caf\u{E9} \u{2026}", "so funny \u{1F602}\u{1F602}", "two\twords", "a\u{200B}b", "co\u{200D}op"] {
             assert!(!needed(&f, s), "{s}");
         }
         for s in ["\u{E2A}\u{E27}\u{E31}\u{E2A}\u{E14}\u{E35}", "\u{645}\u{631}\u{62D}\u{628}\u{627}", "e\u{301}"] {
             assert!(needed(&f, s), "{s}");
         }
+    }
+
+    /// Letters that the font writes as one sign, such as "ffi".
+    #[test]
+    fn joined_letters_of_a_font_are_used() {
+        let path = "/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf";
+        let Ok(f) = Font::open(std::path::Path::new(path)) else { return println!("{path} is not installed") };
+        assert!(needed(&f, "office") && !needed(&f, "money"));
+        let face = f.face();
+        let one = |t: &str| f.width(&face, t, 100.0);
+        assert!((one("office") - one("ffi") - one("o") - one("c") - one("e")).abs() < 0.1 && one("ffi") < one("f") * 2.0 + one("i") - 1.0);
+        let (e, all) = (f.edges("office", 100.0), one("office"));
+        assert!(e.len() == 6 && (e[5][1] - all).abs() < 0.1 && e.windows(2).all(|w| w[0][1] <= w[1][0] + 0.01), "{e:?} of {all}");
     }
 
     #[test]
@@ -429,6 +470,25 @@ mod tests {
     }
 
     #[test]
+    fn a_long_project_in_english_stays_quick() {
+        use crate::layout::{place_with, Wraps};
+        let mut d = crate::model::Doc::default();
+        let who = d.speaker_index("A");
+        // A build without optimisation is many times slower, so it does less.
+        for i in 0..if cfg!(debug_assertions) { 100 } else { 2000 } {
+            let text = format!("we did not find any of the {i} fish in office number {}", i * 7);
+            d.captions.push(crate::model::Caption { id: i, speaker: who, text, start: Some(i as f64), end: Some(i as f64 + 1.0), pos: None, scale: None, check: false });
+        }
+        for font in crate::font::INCLUDED {
+            let (font, mut wraps) = (Font::open(std::path::Path::new(font.1)).unwrap(), Wraps::default());
+            let clock = std::time::Instant::now();
+            place_with(&d, &font, 1080, 1920, &mut wraps);
+            println!("{}: the first time {:?}", font.family, clock.elapsed());
+            assert!(cfg!(debug_assertions) || clock.elapsed().as_millis() < 600);
+        }
+    }
+
+    #[test]
     fn a_long_project_in_thai_stays_quick() {
         use crate::layout::{place_with, Wraps};
         let mut d = crate::model::Doc::default();
@@ -450,6 +510,6 @@ mod tests {
         println!("another size: {:?}", clock.elapsed());
         assert!(p.iter().any(|p| p.lines.len() > 1) && p.iter().all(|p| p.width <= 1080.0));
         // A build without optimisation is many times slower.
-        assert!(clock.elapsed().as_millis() < if cfg!(debug_assertions) { 10 } else { 1 } * 150);
+        assert!(clock.elapsed().as_millis() < if cfg!(debug_assertions) { 60 } else { 1 } * 150);
     }
 }

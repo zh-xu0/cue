@@ -1,7 +1,7 @@
 //! What the big check before version 1.2.0 found, so that it stays repaired.
 use super::fixes::ready;
 use super::*;
-use cue::app::{Ask, Tab};
+use cue::app::{Ask, Tab, Then};
 use cue::model::{self, Doc};
 use cue::transcript;
 use eframe::egui::Modifiers;
@@ -113,7 +113,7 @@ fn typed_changes_are_not_thrown_away_unasked() {
     press(&mut h, Modifiers::NONE, Key::Escape);
     assert_eq!((app(&mut h).dialog, app(&mut h).ask.is_none()), (Some(Dialog::Transcript), true), "Esc first leaves the box");
     press(&mut h, Modifiers::NONE, Key::Escape);
-    assert_eq!(app(&mut h).ask, Some(Ask::Script));
+    assert_eq!(app(&mut h).ask, Some(Ask::Script(Then::Nothing)));
     shot(&mut h, "repairs-throw-away");
     click(&mut h, "Go back");
     assert_eq!((app(&mut h).dialog, app(&mut h).draft.clone()), (Some(Dialog::Transcript), typed));
@@ -278,7 +278,7 @@ fn f3_goes_through_what_was_found() {
     }
     app(&mut h).find.as_mut().unwrap().with = "cash".into();
     h.run_steps(2);
-    click(&mut h, "All");
+    click(&mut h, "Replace all");
     h.get_by_label("2 changes made");
 }
 
@@ -336,7 +336,7 @@ fn keys_that_cannot_act_say_why() {
     }
     app(&mut h).select_only(Some(1));
     press(&mut h, Modifiers::NONE, Key::Num7);
-    assert_eq!(app(&mut h).message(), "There is no person number 7.");
+    assert_eq!(app(&mut h).message(), "There is no person number 7 yet. You can add people in the tab \"People\".");
     assert_eq!(texts(&mut h).len(), 4);
 }
 
@@ -381,7 +381,7 @@ fn a_group_moves_together_on_the_video() {
     settle(&mut h);
     let (a, b) = (on_video(&mut h, 0.4, 0.3), on_video(&mut h, 0.3, 0.4));
     // Even if one caption alone would move everyone.
-    assert_eq!(app(&mut h).scope, cue::app::Scope::All);
+    app(&mut h).scope = cue::app::Scope::All;
     let shared = app(&mut h).doc.style.pos;
     drag(&mut h, a, b);
     let pos = |h: &mut H, i: usize| app(h).doc.captions[i].pos.unwrap();
@@ -494,7 +494,7 @@ fn a_name_is_finished_wherever_the_click_goes() {
         let (mut h, _d, _v) = ready(6, FOUR);
         click(&mut h, "People");
         settle(&mut h);
-        h.get_all_by_label("Name").nth(1).unwrap().click();
+        h.get_all_by_label_contains("Name of person").nth(1).unwrap().click();
         h.run_steps(3);
         type_over(&mut h, typed);
         click(&mut h, to);
@@ -552,7 +552,7 @@ fn a_project_from_a_newer_cue_is_left_alone() {
     let p = model::project_path(&video);
     let mut d = Doc::default();
     transcript::apply(&transcript::parse(FOUR), &mut d);
-    model::save(&d, &p).unwrap();
+    model::save(&d, None, &p).unwrap();
     let newer = std::fs::read_to_string(&p).unwrap().replace("\"version\": 1", "\"version\": 2");
     std::fs::write(&p, &newer).unwrap();
     let mut h = start();

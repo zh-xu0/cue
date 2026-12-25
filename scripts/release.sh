@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests, builds and publishes a GitHub release of the version in Cargo.toml.
-# Usage: scripts/release.sh notes.md
+# Usage: scripts/release.sh dist/notes.md
 set -euo pipefail
-notes="$(realpath "${1:?Usage: scripts/release.sh notes.md}")"
+notes="$(realpath "${1:?Usage: scripts/release.sh dist/notes.md}")"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [ -s "$notes" ] || { echo "$notes is missing or empty" >&2; exit 1; }
 

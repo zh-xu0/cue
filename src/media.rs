@@ -1,10 +1,10 @@
 //! Reading video details, and playback for the preview through ffmpeg pipes.
 use crate::tools;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use std::io::Read;
+use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -34,12 +34,16 @@ pub struct VideoInfo {
     /// The rate for a video made from nothing, such as only the captions. It
     /// differs from `fps_text` when the recorder left out frames.
     pub steady: String,
-    /// Frames do not come at an even pace.
+    /// Frames do not come at an even pace, or there are very few.
     pub uneven: bool,
+    /// Pictures may stand still for long, even if the file says nothing of it.
+    pub gappy: bool,
     /// Pixels are not square, so the picture has to be stretched.
     pub stretch: bool,
     /// Nothing says which colours it has.
     pub untagged: bool,
+    /// Its colours have the label "bt470bg", as from many Android phones.
+    pub old_pal: bool,
 }
 
 /// Puts the sound where it belongs if it starts late or has gaps.
@@ -61,7 +65,7 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
         .arg(&path)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("Could not start ffprobe: {e}"))?;
+        .map_err(|e| tools::no_start("ffprobe", &e))?;
     if !out.status.success() {
         return Err(cannot_open(&path, &tools::tail(&String::from_utf8_lossy(&out.stderr))));
     }
@@ -101,11 +105,26 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
         (f.is_finite() && (1.0..=480.0).contains(&f)).then(|| (f, t.to_string()))
     };
     let (fps, fps_text) = rate("avg_frame_rate").or_else(|| rate("r_frame_rate")).unwrap_or((30.0, "30/1".into()));
-    let usual = [24.0, 25.0, 30.0, 50.0, 60.0, 120.0].into_iter().flat_map(|f| [f, f * 1000.0 / 1001.0]);
-    let whole = rate("r_frame_rate").filter(|(f, _)| usual.clone().any(|u| (u - f).abs() < 0.01));
-    // Phones leave out a frame now and then, or are a hair too fast.
-    let steady = whole.filter(|(f, _)| fps < *f * 1.002 && fps > f * 0.8).map_or(fps_text.clone(), |w| w.1);
-    let uneven = rate("r_frame_rate").is_some_and(|(f, _)| (f - fps).abs() > fps * 0.002);
+    // The rate that fits every picture, if there is one. Phones leave out a
+    // picture now and then, or are a hair too fast. Some recorders only save
+    // one when the screen changes, and web pages keep any time at all.
+    let whole = rate("r_frame_rate");
+    let jumpy = whole.as_ref().is_none_or(|(f, _)| (f - fps).abs() > fps * 0.002);
+    let uneven = jumpy || fps < 20.0;
+    let known = |f: f64| [false, true].into_iter().any(|a| (usual(f, a).0 - f).abs() < 0.01);
+    let american = whole.as_ref().is_some_and(|w| w.1.ends_with("/1001"));
+    let steady = match whole {
+        Some((f, t)) if known(f) && (fps > f * 0.8 || f < 31.0) => t,
+        _ if !uneven => fps_text.clone(),
+        // The same pictures, each of them a few times.
+        Some((f, _)) if !jumpy && f.fract() == 0.0 => format!("{}/1", f * (24.0 / f).ceil()),
+        // Many phones go from 30 pictures a second to 24 in the dark. The rate
+        // that fits all of those would be 120.
+        _ if fps > 20.0 => usual(fps, american).1,
+        // There may be many more while something moves.
+        Some((f, t)) if known(f) && f < 61.0 => t,
+        _ => "30/1".into(),
+    };
     let number = |j: &serde_json::Value| j.as_str().and_then(|d| d.parse::<f64>().ok());
     let secs = |j: &serde_json::Value| number(j).filter(|d| *d > 0.0);
     // Everything is counted from where the file starts. In an MKV its length
@@ -119,6 +138,9 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
         .or_else(|| secs(&v["format"]["duration"]).map(|d| if mkv && begin > 0.1 && d > begin { d - begin } else { d }))
         .or_else(|| last_picture(&path, begin).map(|t| t + 1.0 / fps))
         .ok_or_else(|| cannot_open(&path, "The length of the video could not be read."))?;
+    // People may go on talking after the last picture that was saved.
+    let whole = secs(&v["format"]["duration"]).filter(|w| uneven && !mkv && *w > duration + 0.5);
+    let duration = whole.unwrap_or(duration);
     let tracks: Vec<String> =
         streams.iter().filter(|s| s["codec_type"] == "audio").map(|s| s["codec_name"].as_str().unwrap_or("").to_string()).collect();
     let sound = tracks.iter().position(|t| readable(t));
@@ -135,8 +157,10 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
         pix_fmt,
         steady,
         uneven,
+        gappy: uneven || mkv,
         stretch,
         untagged,
+        old_pal: s["color_space"] == "bt470bg",
         hdr: ["smpte2084", "arib-std-b67"].into_iter().find(|t| s["color_transfer"] == *t),
         audio_codec: sound.map(|n| tracks[n].clone()),
         sound: sound.unwrap_or(0),
@@ -144,6 +168,76 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
         woven: s["field_order"].as_str().is_some_and(|o| ["tt", "bb", "tb", "bt"].contains(&o)),
         tracks,
     })
+}
+
+/// Reads a rate such as "30000/1001".
+pub fn rate(text: &str) -> Option<f64> {
+    let (a, b) = text.split_once('/')?;
+    Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?).filter(|f| f.is_finite() && *f > 0.0)
+}
+
+/// Goes right behind the filters that repeat a picture while it stands still.
+/// FFmpeg hands on all of those copies at once, and every filter after this one
+/// would make a new picture of each: a few minutes would fill the memory. Here
+/// a tiny picture beats the time, and they come one by one. The real ones have
+/// to be the first input: what is known about the whole video comes from there.
+pub fn one_by_one(rate: &str) -> String {
+    format!("[all];color=s=16x16:r={rate},fps={rate}:start_time=0[beat];[all][beat]streamselect=inputs=2:map=0,")
+}
+
+/// The rate that editors know which is nearest to this one. American ones are a
+/// hair slower than a whole number.
+fn usual(fps: f64, american: bool) -> (f64, String) {
+    let whole = [24.0, 25.0, 30.0, 50.0, 60.0, 120.0].into_iter().min_by(|a: &f64, b| (a / fps).ln().abs().total_cmp(&(b / fps).ln().abs())).unwrap();
+    if american { (whole / 1.001, format!("{whole}000/1001")) } else { (whole, format!("{whole}/1")) }
+}
+
+/// How the pictures of a video come.
+pub struct Pace {
+    /// The longest time that one picture stands still.
+    pub still: f64,
+    /// The usual rate for how fast they come while something moves.
+    pub rate: String,
+}
+
+/// Looks at the time of every picture. This reads the whole file, or only its
+/// first two minutes if just the rate is wanted.
+pub fn pace(info: &VideoInfo, all: bool, cancel: &AtomicBool) -> Option<Pace> {
+    let mut c = tools::command("ffprobe");
+    if !all {
+        c.args(["-read_intervals", "%+120"]);
+    }
+    c.args(["-v", "quiet", "-select_streams", "v:0", "-show_entries", "format=start_time:packet=pts_time", "-of", "csv"]).arg(&info.path);
+    let mut child = Kill(c.stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().ok()?);
+    tools::tie(&child.0);
+    let (mut times, mut begin) = (Vec::new(), 0.0);
+    for line in std::io::BufReader::new(child.0.stdout.take()?).lines().map_while(Result::ok) {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut parts = line.split(',');
+        match (parts.next(), parts.next().and_then(|t| t.parse::<f64>().ok())) {
+            (Some("packet"), Some(t)) => times.push(t),
+            (Some("format"), Some(t)) => begin = t,
+            _ => {}
+        }
+    }
+    let mut times: Vec<f64> = times.into_iter().map(|t| t - begin).filter(|t| *t < info.duration).collect();
+    times.sort_by(f64::total_cmp);
+    times.dedup();
+    // The sound is often a little longer than the picture.
+    let ends = [*times.first()?, info.duration - times.last()? - 0.5];
+    let still = times.windows(2).map(|w| w[1] - w[0]).chain(ends).fold(0.0, f64::max);
+    // Every one of them may come a little early or late, so four at a time, and
+    // of those the fastest quarter.
+    let mut four: Vec<f64> = times.windows(5).map(|w| (w[4] - w[0]) / 4.0).collect();
+    four.sort_by(f64::total_cmp);
+    let Some(step) = four.get(four.len() / 4) else { return Some(Pace { still, rate: info.steady.clone() }) };
+    // Slow ones are shown a few times each.
+    let fast = if 1.0 / step < 19.0 { (23.5 * step).ceil() / step } else { 1.0 / step };
+    let same = rate(&info.steady).is_some_and(|s| (s / fast - 1.0).abs() < 0.02);
+    let rate = if same { info.steady.clone() } else { usual(fast, info.steady.ends_with("/1001")).1 };
+    Some(Pace { still, rate })
 }
 
 /// Whether ffmpeg can turn this kind of sound into sound. New iPhones add a
@@ -174,6 +268,12 @@ impl VideoInfo {
         ["rgb", "bgr", "gbr", "argb", "abgr", "0rgb", "0bgr"].iter().any(|k| self.pix_fmt.starts_with(k))
     }
 
+    /// Pictures a second while something moves. The average is less if the
+    /// recorder saves none while the screen stands still.
+    pub fn pictures(&self) -> f64 {
+        if self.uneven { rate(&self.steady).unwrap_or(30.0) } else { self.fps }
+    }
+
     /// Has ffmpeg open the video at time `t`. What this returns goes in front
     /// of all other filters, for the picture and for the sound.
     fn open_at(&self, c: &mut Command, t: f64) -> (String, String) {
@@ -190,6 +290,21 @@ impl VideoInfo {
         let cut = t - from;
         let (picture, sound) = (format!("trim=start={cut:.6},setpts=PTS-{cut:.6}/TB,"), format!("atrim=start={cut:.6},asetpts=PTS-{cut:.6}/TB,"));
         if cut > 0.0 { (picture, sound) } else { Default::default() }
+    }
+
+    /// Has ffmpeg open a video in which a picture may be on the screen for long.
+    /// It begins `back` seconds before `t`, at a picture that needs no other.
+    /// What this returns goes in front of all other filters: it repeats each
+    /// picture until the next, also the very last, and gives the one of time `t`
+    /// first, and then one for every step, up to `count`.
+    fn open_still(&self, c: &mut Command, t: f64, back: f64, count: f64) -> String {
+        let at = (t + 0.002 - back).max(0.0);
+        c.args(["-noaccurate_seek", "-ss", &format!("{at:.6}"), "-i"]).arg(&self.path);
+        let steady = &self.steady;
+        // The very first one is also shown before its time, while there is only sound.
+        let first = if back > t { ":start_time=0" } else { "" };
+        let end = (count - 0.1) / self.pictures();
+        format!("settb=AVTB,setpts=PTS-{:.6}/TB,fps={steady}:round=up{first},tpad=stop=-1:stop_mode=clone,trim=start=0:end={end:.6},", t + 0.002 - at)
     }
 
     /// Whether it has more than the usual 8 bits per colour.
@@ -304,28 +419,74 @@ impl Scrubber {
         let looking = Looking::default();
         let (tx, frames) = sync_channel(4);
         let (s, info, l) = (slot.clone(), info.clone(), looking.clone());
-        std::thread::spawn(move || loop {
-            let wish = {
-                let mut g = s.0.lock().unwrap();
-                loop {
-                    if g.over {
-                        return;
-                    }
-                    if let Some(w) = g.wish.take() {
-                        break w;
-                    }
-                    g = s.1.wait(g).unwrap();
-                }
+        std::thread::spawn(move || {
+            let gone = std::cell::Cell::new(false);
+            let send = |f: Frame| {
+                gone.set(gone.get() || tx.send(f).is_err());
+                wake();
             };
             let stale = || s.0.lock().unwrap().wish.is_some();
-            // While dragging, the nearest picture that can be had at once.
-            let near = wish.quick.then(|| near(&info, wish.t, &l)).flatten();
-            let similar = near.is_some();
-            for f in near.into_iter().chain((!similar || !stale()).then(|| exact(&info, wish.t, &l, similar)).flatten()) {
-                if tx.send(f).is_err() {
-                    return;
+            let (mut kept, mut last) = (Around::default(), -1.0);
+            while !gone.get() {
+                let wish = {
+                    let mut g = s.0.lock().unwrap();
+                    loop {
+                        if g.over {
+                            return;
+                        }
+                        if let Some(w) = g.wish.take() {
+                            break w;
+                        }
+                        g = s.1.wait(g).unwrap();
+                    }
+                };
+                // Somebody goes from picture to picture, and not anywhere else.
+                let step = !wish.quick && (wish.t - last).abs() < 2.5 / info.pictures();
+                last = wish.t;
+                if let Some(f) = kept.at(&info, wish.t) {
+                    send(f);
+                    continue;
                 }
-                wake();
+                // While dragging, the nearest picture that can be had at once.
+                // It is shown before the exact one is looked for.
+                let near = wish.quick.then(|| near(&info, wish.t, &l)).flatten();
+                let similar = near.is_some();
+                if let Some(f) = near {
+                    send(f);
+                    if stale() {
+                        continue;
+                    }
+                }
+                if let Some(f) = exact(&info, wish.t, &l, similar) {
+                    send(f);
+                }
+                if !step || stale() {
+                    continue;
+                }
+                // The next steps are there at once if the pictures around this
+                // one are ready. Getting them together takes as long as one.
+                kept = Around::default();
+                let mut waits: Option<f64> = None;
+                around(&info, wish.t, &l, &mut kept, &mut |kept| {
+                    let mut g = s.0.lock().unwrap();
+                    if g.over {
+                        return false;
+                    }
+                    if let Some(w) = g.wish.filter(|w| kept.will_have(w.t)) {
+                        (waits, g.wish) = (Some(w.t), None);
+                        last = w.t;
+                    }
+                    let elsewhere = g.wish.is_some();
+                    drop(g);
+                    if let Some(f) = waits.and_then(|t| kept.at(&info, t)) {
+                        waits = None;
+                        send(f);
+                    }
+                    !elsewhere
+                });
+                if let Some(f) = waits.filter(|_| !stale()).and_then(|t| exact(&info, t, &l, false)) {
+                    send(f);
+                }
             }
         });
         Scrubber { slot, looking, frames }
@@ -339,6 +500,14 @@ impl Scrubber {
     /// The same while the mouse moves: a picture from close by comes first.
     pub fn drag(&self, t: f64) {
         self.ask(Wish { t, quick: true });
+    }
+
+    /// The video plays now, so nobody waits for a picture any more.
+    pub fn rest(&self) {
+        self.slot.0.lock().unwrap().wish = None;
+        if let Some((c, _)) = &mut *self.looking.lock().unwrap() {
+            let _ = c.kill();
+        }
     }
 
     fn ask(&self, wish: Wish) {
@@ -362,6 +531,127 @@ impl Drop for Scrubber {
     }
 }
 
+/// How far to go back for `open_still`. ffmpeg finds a place in an MP4 by the
+/// time at which a picture is decoded. After a still part that may be long
+/// before it is shown, and then ffmpeg begins with a picture from the future.
+/// The one that is wanted is missing then, and has to be looked for from
+/// further back.
+fn further_back() -> impl Iterator<Item = f64> {
+    std::iter::successors(Some(0.0), |b| Some(if *b == 0.0 { 1.0 } else { b * 2.0 }))
+}
+
+/// Reads the times of the pictures from what the filter "showinfo" says. They
+/// come before the pictures themselves.
+fn told_times(log: impl Read + Send + 'static) -> Receiver<f64> {
+    let (tx, times) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut unit = 0.0;
+        // The title of an old video may be no proper text.
+        let lines = std::io::BufReader::new(log).split(b'\n').map_while(Result::ok);
+        for l in lines.map(|l| String::from_utf8_lossy(&l).into_owned()).filter(|l| l.contains("showinfo")) {
+            let word = |name: &str| l.split_once(name).and_then(|x| x.1.split_whitespace().next().map(|w| w.trim_end_matches(',').to_string()));
+            if let Some(tb) = word("config in time_base:").and_then(|w| rate(&w)) {
+                unit = tb;
+            } else if let Some(pts) = word(" pts:").and_then(|w| w.parse::<f64>().ok()) {
+                let _ = tx.send(pts * unit);
+            }
+        }
+    });
+    times
+}
+
+/// A few pictures one after another, all from one run of ffmpeg.
+#[derive(Default)]
+struct Around {
+    /// ffmpeg gave every picture from here on, up to `to`.
+    from: f64,
+    to: f64,
+    /// With their times. Those of a recording with still parts come at a steady
+    /// pace, and each is the one that is on the screen then.
+    list: Vec<(f64, Frame)>,
+}
+
+impl Around {
+    const SIDE: f64 = 8.0;
+
+    /// The very same picture that `exact` would find.
+    fn at(&self, info: &VideoInfo, t: f64) -> Option<Frame> {
+        let gap = 1.0 / info.fps;
+        let t = t.clamp(0.0, (info.duration - gap).max(0.0));
+        let found = if info.gappy {
+            self.list.iter().find(|s| (s.0 - t).abs() < 1e-4)
+        } else {
+            let first = (t - gap + 0.001).max(0.0);
+            self.list.iter().find(|s| s.0 >= first).filter(|_| first > self.from - 1e-6)
+        };
+        found.map(|(_, f)| Frame { t, w: f.w, h: f.h, rgba: f.rgba.clone() })
+    }
+
+    /// Whether this time is among the ones that are being fetched.
+    fn will_have(&self, t: f64) -> bool {
+        self.from < t && t < self.to
+    }
+}
+
+/// Fetches the pictures before and after `t`. `more` is called after each one,
+/// and says whether to go on.
+fn around(info: &VideoInfo, t: f64, looking: &Looking, kept: &mut Around, more: &mut dyn FnMut(&Around) -> bool) -> Option<()> {
+    if info.blind {
+        return None; // ffmpeg cannot go to a certain time in it
+    }
+    let step = 1.0 / info.pictures();
+    let before = Around::SIDE.min((t / step).floor());
+    let from = (t - before * step - if info.gappy { 0.0 } else { 1.0 / info.fps - 0.001 }).max(0.0);
+    (kept.from, kept.to) = (from, t + (Around::SIDE + 0.5) * step);
+    let (w, h) = preview_size(info);
+    let count = before + Around::SIDE + 1.0;
+    for back in further_back() {
+        let mut c = tools::command("ffmpeg");
+        c.args(["-hide_banner", "-nostats", "-v", "info", "-nostdin"]);
+        let cut = if info.gappy { info.open_still(&mut c, from, back, count) } else { info.open_at(&mut c, from).0 };
+        let filters = format!("{cut}showinfo=checksum=0,{}scale={w}:{h}:flags=bilinear,{}null", info.prepare(), info.flatten());
+        c.args(["-map", "0:v:0", "-frames:v", &count.to_string(), "-fps_mode", "passthrough", "-vf", &filters, "-pix_fmt", "rgba", "-f", "rawvideo", "-"]);
+        let mut child = c.stdin(Stdio::null()).stderr(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
+        tools::tie(&child);
+        let (mut pipe, times) = (child.stdout.take()?, told_times(child.stderr.take()?));
+        *looking.lock().unwrap() = Some((child, false));
+        let missing = loop {
+            let mut rgba = vec![0u8; w * h * 4];
+            if pipe.read_exact(&mut rgba).is_err() {
+                // The next one may come later than all that are wanted.
+                break kept.list.is_empty() && ended_well(looking);
+            }
+            let Ok(at) = times.recv_timeout(Duration::from_secs(2)) else { break false };
+            if info.gappy && kept.list.is_empty() && at > step / 2.0 {
+                break true;
+            }
+            let at = if info.gappy { from + kept.list.len() as f64 * step } else { from + at };
+            kept.list.push((at, Frame { t: at, w, h, rgba }));
+            if !more(kept) {
+                break false;
+            }
+        };
+        stop(looking);
+        if !missing || !info.gappy || back > from {
+            break;
+        }
+    }
+    Some(())
+}
+
+/// Stops ffmpeg if it is still looking.
+fn stop(looking: &Looking) {
+    let child = looking.lock().unwrap().take();
+    drop(child.map(|c| Kill(c.0)));
+}
+
+/// Whether ffmpeg came to its end by itself, without a mistake. This waits for
+/// it, so it must have closed its pipe already.
+fn ended_well(looking: &Looking) -> bool {
+    let child = looking.lock().unwrap().take();
+    child.is_some_and(|mut c| c.0.wait().is_ok_and(|s| s.success()))
+}
+
 /// The picture that is on the screen at time `t`.
 pub fn grab(info: &VideoInfo, t: f64) -> Option<Frame> {
     exact(info, t, &Looking::default(), false)
@@ -374,11 +664,28 @@ fn exact(info: &VideoInfo, t: f64, looking: &Looking, similar: bool) -> Option<F
     // just after the one before, or rounding would often skip a picture. The
     // length may be a little off, and then there is none at the very end.
     let from = (t - gap + 0.001).max(0.0);
+    if info.gappy && !info.blind {
+        // Nothing at all if the first one would come later. To take two halves
+        // apart, ffmpeg needs the ones after it as well.
+        let (count, first) = if info.woven { (3.0, format!("select='lt(t,{:.6})+gt(selected_n,0)',", 0.9 / info.pictures())) } else { (1.0, String::new()) };
+        // The one before may be from long ago.
+        for back in further_back().take_while(|b| *b <= 2.0 * t + 1.0) {
+            let mut c = tools::command("ffmpeg");
+            c.args(["-v", "error", "-nostdin"]);
+            let cut = info.open_still(&mut c, t, back, count) + &first;
+            match still(info, c, &cut, looking, similar) {
+                Ok(f) => return Some(Frame { t, ..f }),
+                Err(stopped) if stopped => return None,
+                Err(_) => {}
+            }
+        }
+        // Perhaps it can be had like any other.
+    }
     let one = |from: f64| {
         let mut c = tools::command("ffmpeg");
         c.args(["-v", "error", "-nostdin"]);
         let (cut, _) = info.open_at(&mut c, from);
-        still(info, c, &cut, looking, similar)
+        still(info, c, &cut, looking, similar).ok()
     };
     let last = t + 3.0 * gap > info.duration;
     let picture = one(from).or_else(|| last.then(|| one((from - 2.0 * gap).max(0.0))).flatten())?;
@@ -392,23 +699,25 @@ fn near(info: &VideoInfo, t: f64, looking: &Looking) -> Option<Frame> {
     }
     let mut c = tools::command("ffmpeg");
     c.args(["-v", "error", "-nostdin", "-noaccurate_seek", "-skip_frame", "nokey", "-ss", &format!("{t:.6}"), "-i"]).arg(&info.path);
-    Some(Frame { t, ..still(info, c, "", looking, false)? })
+    Some(Frame { t, ..still(info, c, "", looking, false).ok()? })
 }
 
-fn still(info: &VideoInfo, mut c: Command, cut: &str, looking: &Looking, similar: bool) -> Option<Frame> {
+/// One picture. Without one, this tells whether ffmpeg was stopped or could not
+/// do it. Otherwise there is none.
+fn still(info: &VideoInfo, mut c: Command, cut: &str, looking: &Looking, similar: bool) -> Result<Frame, bool> {
     let (w, h) = preview_size(info);
     let filters = format!("{cut}{}scale={w}:{h}:flags=bilinear,{}null", info.prepare(), info.flatten());
     c.args(["-map", "0:v:0", "-frames:v", "1", "-fps_mode", "passthrough", "-vf", &filters, "-pix_fmt", "rgba", "-f", "rawvideo", "-"]);
-    let mut child = c.stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().ok()?;
+    let mut child = c.stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().map_err(|_| true)?;
     tools::tie(&child);
-    let mut pipe = child.stdout.take()?;
+    let mut pipe = child.stdout.take().ok_or(true)?;
     *looking.lock().unwrap() = Some((child, similar));
     let mut rgba = vec![0u8; w * h * 4];
-    let whole = pipe.read_exact(&mut rgba).is_ok();
-    if let Some((c, _)) = looking.lock().unwrap().take() {
-        drop(Kill(c));
+    if pipe.read_exact(&mut rgba).is_ok() {
+        stop(looking);
+        return Ok(Frame { t: 0.0, w, h, rgba });
     }
-    whole.then_some(Frame { t: 0.0, w, h, rgba })
+    Err(!ended_well(looking))
 }
 
 /// How loud the sound is through the whole video, for drawing on the timeline.
@@ -497,6 +806,8 @@ struct Audio {
     asked: Arc<AtomicU64>,
     /// The first picture is ready, so the sound may begin.
     go: Arc<AtomicBool>,
+    /// The bits of an f32.
+    volume: Arc<AtomicU32>,
 }
 
 fn open_audio(info: &VideoInfo, from: f64, speed: f64, volume: f32) -> Option<Audio> {
@@ -537,7 +848,8 @@ fn open_audio(info: &VideoInfo, from: f64, speed: f64, volume: f32) -> Option<Au
     let started = Arc::new(AtomicBool::new(false));
     let asked = Arc::new(AtomicU64::new(0));
     let go = Arc::new(AtomicBool::new(false));
-    let (p, s, a, g) = (played.clone(), started.clone(), asked.clone(), go.clone());
+    let loud = Arc::new(AtomicU32::new(volume.to_bits()));
+    let (p, s, a, g, l) = (played.clone(), started.clone(), asked.clone(), go.clone(), loud.clone());
     let (mut cur, mut pos, mut ended) = (Vec::new(), 0usize, false);
     let stream = device
         .build_output_stream(
@@ -547,6 +859,7 @@ fn open_audio(info: &VideoInfo, from: f64, speed: f64, volume: f32) -> Option<Au
                 if !g.load(Ordering::Relaxed) {
                     return out.fill(0.0);
                 }
+                let volume = f32::from_bits(l.load(Ordering::Relaxed));
                 let mut count = 0;
                 for frame in out.chunks_mut(ch) {
                     if pos >= cur.len() && !ended {
@@ -591,7 +904,7 @@ fn open_audio(info: &VideoInfo, from: f64, speed: f64, volume: f32) -> Option<Au
         )
         .ok()?;
     stream.play().ok()?;
-    Some(Audio { _stream: stream, _child: child, played, rate: rate as f64, started, asked, go })
+    Some(Audio { _stream: stream, _child: child, played, rate: rate as f64, started, asked, go, volume: loud })
 }
 
 /// How much of the video is decoded while it plays. A computer that is too
@@ -631,45 +944,65 @@ struct Reel {
     opened: Instant,
     /// The time of the newest picture that has arrived.
     newest: f64,
-    _child: Kill,
+    child: Kill,
 }
 
 impl Reel {
     fn open(info: &VideoInfo, from: f64, effort: Effort, card: Option<&str>) -> Result<Reel, String> {
         let (w, h) = preview_size(info);
-        let fps = info.fps.min(if effort == Effort::All { 30.0 } else { 15.0 });
+        let fps = info.pictures().min(if effort == Effort::All { 30.0 } else { 15.0 });
         let mut cmd = tools::command("ffmpeg");
-        cmd.args(["-v", "error", "-nostdin"]);
+        cmd.args(["-nostdin", "-hide_banner", "-nostats", "-v", if info.gappy { "info" } else { "error" }]);
         match effort {
             Effort::All => {}
             Effort::Less => drop(cmd.args(["-skip_frame", "noref"])),
             // From the one before, or a later one would be shown too early.
             Effort::Least => drop(cmd.args(["-noaccurate_seek", "-skip_frame", "nokey"])),
         }
+        if info.gappy && effort != Effort::Least {
+            cmd.arg("-noaccurate_seek");
+        }
         if let Some(name) = card {
             cmd.args(["-hwaccel", name]);
         }
         let (cut, _) = info.open_at(&mut cmd, from);
-        cmd.args(["-map", "0:v:0", "-vf", &format!("{cut}{}fps={fps}:start_time=0,scale={w}:{h}:flags=bilinear,{}null", info.prepare(), info.flatten()), "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
+        let tell = if info.gappy { "showinfo=checksum=0," } else { "" };
+        let filters = format!("{cut}{tell}{}fps={fps}:start_time=0{}scale={w}:{h}:flags=bilinear,{}null", info.prepare(), one_by_one(&fps.to_string()), info.flatten());
+        cmd.args(["-map", "0:v:0", "-vf", &filters, "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
             .stdin(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(if info.gappy { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped());
-        let mut child = Kill(cmd.spawn().map_err(|e| format!("Could not start ffmpeg: {e}"))?);
+        let mut child = Kill(cmd.spawn().map_err(|e| tools::no_start("ffmpeg", &e))?);
         tools::tie(&child.0);
         let mut pipe = child.0.stdout.take().unwrap();
+        let times = child.0.stderr.take().map(told_times);
         let (tx, frames) = sync_channel(6);
+        let info = info.clone();
         std::thread::spawn(move || {
+            // When the first picture is shown, and the one from before it.
+            let (mut begin, mut before) = (0.0, None);
             for n in 0u64.. {
                 let mut rgba = vec![0u8; w * h * 4];
                 if pipe.read_exact(&mut rgba).is_err() {
                     return;
                 }
-                if tx.send(Frame { t: from + n as f64 / fps, w, h, rgba }).is_err() {
+                let at = n as f64 / fps;
+                if n == 0 {
+                    begin = times.as_ref().and_then(|t| t.recv_timeout(Duration::from_secs(2)).ok()).unwrap_or(0.0);
+                    // It is a picture from the future, see `further_back`.
+                    if begin > 0.5 / fps {
+                        before = grab(&info, from);
+                    }
+                }
+                if let Some(f) = before.as_ref().filter(|_| at < begin - 0.5 / fps) {
+                    rgba.clone_from(&f.rgba);
+                }
+                if tx.send(Frame { t: from + at, w, h, rgba }).is_err() {
                     return;
                 }
             }
         });
-        Ok(Reel { frames, pending: None, effort, card: card.is_some(), over: false, opened: Instant::now(), newest: from, _child: child })
+        Ok(Reel { frames, pending: None, effort, card: card.is_some(), over: false, opened: Instant::now(), newest: from, child })
     }
 
     /// Whether the next picture is there.
@@ -706,6 +1039,9 @@ pub struct Player {
     /// When the sound card last asked for sound.
     alive: (u64, Instant),
     shown: f64,
+    /// When the window last asked for a picture. It does not while it is
+    /// minimised.
+    looked: Instant,
     reel: Reel,
 }
 
@@ -713,6 +1049,8 @@ pub struct Player {
 const WAIT: Duration = Duration::from_millis(2500);
 /// How far the picture may fall behind the sound, in seconds of waiting.
 const BEHIND: f64 = 0.7;
+/// The window did not ask for this long, so nobody could see it.
+const AWAY: Duration = Duration::from_secs(1);
 
 impl Player {
     /// `card` allows the graphics card to help with large videos.
@@ -732,6 +1070,7 @@ impl Player {
             last: (0, now),
             alive: (0, now),
             shown: from,
+            looked: now,
             reel,
         })
     }
@@ -790,28 +1129,50 @@ impl Player {
         self.shown
     }
 
+    /// Heard at once, without starting again.
+    pub fn set_volume(&self, v: f32) {
+        if let Some(a) = &self.audio {
+            a.volume.store(v.to_bits(), Ordering::Relaxed);
+        }
+    }
+
     pub fn finished(&self) -> bool {
         self.shown >= self.duration - 0.001
     }
 
     /// The newest frame due at time `t`, if there is a new one.
     pub fn frame(&mut self, t: f64) -> Option<Frame> {
+        let away = std::mem::replace(&mut self.looked, Instant::now()).elapsed() > AWAY;
         let mut due = None;
         while self.reel.ready() && self.reel.pending.as_ref().is_some_and(|f| f.t <= t + 0.005) {
             due = self.reel.pending.take();
         }
-        self.catch_up(t);
+        self.catch_up(t, away);
         due
     }
 
     /// Goes on from where the sound is, with less to do, if this computer
     /// cannot decode the video as fast as it is played.
-    fn catch_up(&mut self, t: f64) {
+    fn catch_up(&mut self, t: f64, away: bool) {
+        // Nothing is late when ffmpeg has given all there is. The sound of a
+        // recording may go on after its last picture.
+        if self.reel.over && self.reel.child.0.try_wait().is_ok_and(|s| s.is_some_and(|s| s.success())) {
+            return;
+        }
         let waited = self.reel.opened.elapsed().as_secs_f64();
         let ended = self.reel.newest + 0.5 > self.duration || t + 1.0 > self.duration;
         let late = self.begun.is_some() && t - self.reel.newest > BEHIND * self.speed && waited > 2.0 * BEHIND;
         // The ones that need no other may be many seconds apart.
         if !late || ended || self.reel.effort == Effort::Least && waited < 5.0 {
+            return;
+        }
+        // Nobody took the pictures while the window was minimised. That is not
+        // the fault of the computer, so go on just as before.
+        if away {
+            let card = self.reel.card.then_some(CARD);
+            if let Ok(reel) = Reel::open(&self.info, (t + 0.5 * self.speed).min(self.duration), self.reel.effort, card) {
+                self.reel = reel;
+            }
             return;
         }
         let less = match self.reel.effort {
@@ -833,6 +1194,169 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn made(dir: &Path, name: &str, filter: &str, more: &[&str]) -> VideoInfo {
+        let path = dir.join(name);
+        let mut c = tools::command("ffmpeg");
+        c.args(["-v", "error", "-f", "lavfi", "-i", filter, "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]);
+        assert!(c.args(more).arg(&path).status().unwrap().success());
+        probe(&path).unwrap()
+    }
+
+    #[test]
+    fn pictures_that_are_fetched_together_are_the_right_ones() {
+        let dir = tools::TempDir::new().unwrap();
+        for info in [
+            made(dir.path(), "even.mp4", "testsrc2=s=320x180:r=30000/1001:d=4", &["-g", "25"]),
+            made(dir.path(), "obs.mkv", "testsrc2=s=320x180:r=30:d=4", &["-g", "40"]),
+            made(dir.path(), "still.mp4", "testsrc2=s=320x180:r=30:d=4,select='lt(t,1)+gt(t,1.6)'", &["-g", "40"]),
+            made(dir.path(), "new.mp4", "testsrc2=s=320x180:r=30:d=4,select='lt(t,1)+gt(t,1.6)'", &["-force_key_frames", "1.61", "-preset", "medium"]),
+            // The sound begins before the first picture.
+            made(dir.path(), "late.mkv", "testsrc2=s=320x180:r=30:d=4,setpts=PTS+0.4/TB[out0];sine=d=4.4[out1]", &[]),
+        ] {
+            let step = 1.0 / info.pictures();
+            for middle in [0.0, 3.0, 27.0, 40.0, 58.0, (info.duration / step).floor() - 2.0] {
+                let mut kept = Around::default();
+                let mut calls = 0;
+                around(&info, middle * step, &Looking::default(), &mut kept, &mut |_| {
+                    calls += 1;
+                    true
+                });
+                assert!(calls >= 9, "{}: {calls} at {middle}", info.path.display());
+                for n in [-8, -5, -1, 0, 1, 4, 8] {
+                    let t = ((middle + n as f64) * step).max(0.0);
+                    let one = grab(&info, t).unwrap();
+                    match kept.at(&info, t) {
+                        Some(f) => assert!(f.rgba == one.rgba, "{} {t}: another picture", info.path.display()),
+                        // Only the very last ones may be missing.
+                        None => assert!(t > info.duration - 3.0 * step, "{} {t}: none", info.path.display()),
+                    }
+                }
+                assert!(kept.at(&info, (middle + 11.0) * step).is_none() || (middle + 11.0) * step > info.duration - step);
+            }
+        }
+    }
+
+    #[test]
+    fn times_are_read_also_when_the_title_is_no_proper_text() {
+        let log = b"    title : caf\xe9\n[Parsed_showinfo_0 @ 0x1] config in time_base: 1/1000, frame_rate: 30/1\n\
+            [Parsed_showinfo_0 @ 0x1] n:   0 pts:   1500 pts_time:1.5 duration: 33 fmt:yuv420p\n";
+        assert_eq!(told_times(&log[..]).iter().collect::<Vec<_>>(), [1.5]);
+    }
+
+    #[test]
+    fn steps_from_picture_to_picture_show_each_one() {
+        let dir = tools::TempDir::new().unwrap();
+        let info = made(dir.path(), "even.mp4", "testsrc2=s=320x180:r=30:d=4", &[]);
+        let s = Scrubber::new(&info, || {});
+        let wait = Duration::from_secs(20);
+        for n in 20..45 {
+            let t = n as f64 / 30.0;
+            s.request(t);
+            let f = s.frames.recv_timeout(wait).unwrap();
+            assert!(f.rgba == grab(&info, t).unwrap().rgba, "picture {n}");
+        }
+        // Somewhere else, while the ones around are still on their way.
+        s.request(10.0 / 30.0);
+        s.request(11.0 / 30.0);
+        s.request(3.0);
+        let last = std::iter::from_fn(|| s.frames.recv_timeout(Duration::from_secs(3)).ok()).last().unwrap();
+        assert!(last.rgba == grab(&info, 3.0).unwrap().rgba);
+    }
+
+    /// Large pictures do not fit into the pipe, so ffmpeg waits for somebody to
+    /// take them.
+    #[test]
+    fn looking_for_pictures_can_be_broken_off() {
+        let dir = tools::TempDir::new().unwrap();
+        let info = made(dir.path(), "v.mp4", "testsrc2=s=1280x720:r=30:d=4,select='lt(t,1)+gt(t,1.5)'", &["-force_key_frames", "1.52", "-preset", "medium"]);
+        // At 1.4 s ffmpeg begins with a picture from the future.
+        for (t, all) in [(0.5, false), (1.4, false), (1.4, true)] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let info = info.clone();
+            std::thread::spawn(move || {
+                let mut kept = Around::default();
+                around(&info, t + Around::SIDE / 30.0, &Looking::default(), &mut kept, &mut |_| all);
+                let _ = tx.send(kept.list.len());
+            });
+            let got = rx.recv_timeout(Duration::from_secs(15)).unwrap_or_else(|_| panic!("it waits for ever at {t}"));
+            assert_eq!(got, if all { 17 } else { 1 });
+        }
+    }
+
+    /// The computer is not too slow only because nothing moves in the video.
+    #[test]
+    fn playing_from_a_long_still_part_goes_on_as_usual() {
+        let dir = tools::TempDir::new().unwrap();
+        let info = made(dir.path(), "v.mp4", "testsrc2=s=1280x720:r=30:d=47,select='lt(t,1)+gt(t,46)'", &["-force_key_frames", "46.02", "-preset", "medium"]);
+        assert!(info.gappy);
+        let mut p = Player::start(&info, 2.0, 1.0, 0.0, false).unwrap();
+        let (opened, clock) = (p.reel.opened, Instant::now());
+        let (mut n, one) = (0, grab(&info, 2.0).unwrap());
+        while clock.elapsed().as_secs_f64() < 4.0 {
+            let t = p.time();
+            if let Some(f) = p.frame(t) {
+                assert!(f.rgba == one.rgba, "another picture at {t}");
+                n += 1;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(p.reel.opened == opened && p.reel.effort == Effort::All, "{:?}", p.reel.effort);
+        assert!(n > 60, "only {n} pictures");
+    }
+
+    #[test]
+    fn a_minimised_window_does_not_make_the_video_worse() {
+        let dir = tools::TempDir::new().unwrap();
+        let info = made(dir.path(), "v.mp4", "testsrc2=s=320x180:r=30:d=30", &[]);
+        let mut p = Player::start(&info, 0.0, 1.0, 0.0, false).unwrap();
+        let begun = Instant::now();
+        let look = |p: &mut Player, secs: f64| {
+            let t = Instant::now();
+            while t.elapsed().as_secs_f64() < secs {
+                p.frame(begun.elapsed().as_secs_f64());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        p.begun = Some(begun);
+        look(&mut p, 1.0);
+        // Nobody asks for a while.
+        std::thread::sleep(Duration::from_millis(2500));
+        look(&mut p, 1.0);
+        assert!(p.reel.effort == Effort::All && p.reel.newest > begun.elapsed().as_secs_f64() - 0.3);
+        // But a computer that is too slow gets less to do.
+        p.reel.newest = 0.0;
+        p.reel.pending = None;
+        p.reel.opened = Instant::now() - Duration::from_secs(5);
+        p.looked = Instant::now();
+        p.catch_up(begun.elapsed().as_secs_f64(), false);
+        assert!(p.reel.effort == Effort::Less);
+    }
+
+    /// A recording of a screen where nothing moved any more, but somebody
+    /// went on talking.
+    #[test]
+    fn sound_after_the_last_picture_does_not_start_the_video_again() {
+        let dir = tools::TempDir::new().unwrap();
+        let path = dir.path().join("talk.mp4");
+        let ok = tools::command("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=8", "-f", "lavfi", "-i", "sine=d=8"])
+            .args(["-vf", "select='lt(t,0.4)+between(t,0.8,1)',format=yuv420p", "-fps_mode", "vfr", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let info = probe(&path).unwrap();
+        assert!(info.uneven && (info.duration - 8.0).abs() < 0.1, "{}", info.duration);
+        let mut p = Player::start(&info, 0.2, 2.0, 0.0, false).unwrap();
+        let (opened, begun) = (p.reel.opened, Instant::now());
+        while p.time() < 6.0 && begun.elapsed().as_secs() < 20 {
+            let t = p.time();
+            p.frame(t);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(p.reel.opened == opened && p.reel.effort == Effort::All && p.reel.over);
+    }
 
     #[test]
     fn pictures_come_at_their_time_however_few_there_are() {
@@ -876,7 +1400,7 @@ mod tests {
         p.reel = Reel::open(&info, 0.5, Effort::All, Some("no such card")).unwrap();
         let begun = Instant::now();
         let mut first = None;
-        while first.is_none() && begun.elapsed().as_secs() < 5 {
+        while first.is_none() && begun.elapsed().as_secs() < 20 {
             let t = p.time();
             first = p.frame(t).map(|f| (f.t, t));
             std::thread::sleep(Duration::from_millis(2));

@@ -1,0 +1,81 @@
+# Builds CUE and runs its tests on Linux and on real Windows after every push.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # a button on the Actions page
+
+permissions:
+  contents: read # this may look at the code, and change nothing
+
+concurrency: # a newer push stops the run of the older one
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0" # smaller files, so the cache fits
+
+jobs:
+  linux:
+    name: Linux (Arch, newest FFmpeg)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container: archlinux:latest
+    steps:
+      # vulkan-swrast draws without a graphics card. The fonts are for the tests of other languages.
+      - name: Install what CUE needs
+        run: >
+          pacman -Syu --noconfirm --needed base-devel git rust cmake ffmpeg alsa-lib
+          vulkan-icd-loader vulkan-swrast noto-fonts noto-fonts-cjk fontconfig libxkbcommon
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      # Not as root: some tests need a folder that they may not write in.
+      - name: An ordinary user
+        run: |
+          useradd --create-home ci
+          chown -R ci "$GITHUB_WORKSPACE"
+      # Shows its remarks, but does not fail: there are about a dozen about style today.
+      - name: Clippy
+        run: runuser -u ci -- env HOME=/home/ci cargo clippy --locked --all-targets
+      - name: Test
+        run: runuser -u ci -- env HOME=/home/ci cargo test --locked -- --test-threads=2
+
+  oldest:
+    name: Oldest Rust that Cargo.toml promises
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config cmake
+      - run: |
+          rust="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
+          rustup toolchain install "$rust" --profile minimal
+          cargo "+$rust" check --locked --bin CUE
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      # The same FFmpeg that is in the zip.
+      - name: FFmpeg
+        run: |
+          name="$(sed -n 's/^name=\(ffmpeg-.*\)$/\1/p' scripts/package-windows.sh)"
+          url="$(grep -o 'https://github.com/BtbN/FFmpeg-Builds/releases/download/[^/]*/' scripts/package-windows.sh | head -1)$name.zip"
+          sha="$(grep -A2 'FFmpeg-Builds/releases/download' scripts/package-windows.sh | grep -oE '\b[0-9a-f]{64}\b' | head -1)"
+          curl -fL --retry 3 -o ffmpeg.zip "$url"
+          echo "$sha *ffmpeg.zip" | sha256sum -c
+          7z x -y -o"$RUNNER_TEMP" ffmpeg.zip > /dev/null
+          cygpath -w "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: cargo build --locked
+      - name: Test
+        run: cargo test --locked -- --test-threads=2

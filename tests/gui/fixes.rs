@@ -40,7 +40,7 @@ fn choosing_a_caption_past_the_end_changes_nothing() {
 #[test]
 fn a_new_person_always_appears() {
     let (mut h, _d, _v) = ready(3, TWO);
-    for n in ["Speaker 1", "Speaker 3"] {
+    for n in ["Person 1", "Person 3"] {
         app(&mut h).doc.speaker_index(n);
     }
     click(&mut h, "People");
@@ -48,7 +48,7 @@ fn a_new_person_always_appears() {
         click(&mut h, "Add person");
     }
     let names: Vec<_> = app(&mut h).doc.speakers.iter().map(|s| s.name.clone()).collect();
-    assert_eq!(names, ["Kai", "Zach", "Speaker 1", "Speaker 3", "Speaker 2", "Speaker 4"]);
+    assert_eq!(names, ["Kai", "Zach", "Person 1", "Person 3", "Person 2", "Person 4"]);
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn escape_closes_one_thing_at_a_time() {
     let (mut h, _d, _v) = ready(3, TWO);
     app(&mut h).dialog = Some(Dialog::Colours);
     settle(&mut h);
-    h.get_all_by_label("Change colour").next().unwrap().click();
+    h.get_all_by_label_contains("Colour of ").next().unwrap().click();
     h.run_steps(4);
     for (popup, dialog) in [(true, Some(Dialog::Colours)), (false, Some(Dialog::Colours)), (false, None)] {
         assert_eq!((egui::Popup::is_any_open(&h.ctx), app(&mut h).dialog), (popup, dialog));
@@ -207,6 +207,7 @@ fn a_failed_save_is_kept_elsewhere_and_tried_again() {
     app(&mut h).doc.captions[0].text = "important".into();
     h.run_steps(3);
     assert_eq!(app(&mut h).unsaved, None);
+    assert!(app(&mut h).message().contains("cannot write beside this video"));
     app(&mut h).open_video(&video);
     assert_eq!(app(&mut h).doc.captions[0].text, "important", "found in CUE's own folder");
     app(&mut h).dialog = None;

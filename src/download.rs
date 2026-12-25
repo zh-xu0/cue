@@ -335,7 +335,7 @@ mod tests {
     fn download_reports_progress_and_checks_the_file() {
         let tmp = TempDir::new().unwrap();
         let path = tmp.path().join("models/m.bin");
-        let data: Vec<u8> = (0..2_000_000u32).map(|i| (i * 31 >> 3) as u8).collect();
+        let data: Vec<u8> = (0..2_000_000u32).map(|i| ((i * 31) >> 3) as u8).collect();
         let go = |url: &str, path: &Path, sha: &str, seen: &std::cell::RefCell<Vec<Download>>| {
             fetch(url, path, sha, &AtomicBool::new(false), (Duration::from_millis(700), Duration::from_secs(2)), |d| seen.borrow_mut().push(d))
         };
@@ -366,7 +366,7 @@ mod tests {
     fn what_has_arrived_is_kept_for_the_next_try() {
         let tmp = TempDir::new().unwrap();
         let path = tmp.path().join("m.bin");
-        let data: Vec<u8> = (0..500_000u32).map(|i| (i * 31 >> 3) as u8).collect();
+        let data: Vec<u8> = (0..500_000u32).map(|i| ((i * 31) >> 3) as u8).collect();
         let go = |url: &str| fetch(url, &path, &sha(&data), &AtomicBool::new(false), (Duration::from_millis(300), Duration::ZERO), |_| ());
         // Half of it arrives, and then nobody answers any more.
         let part = path.with_extension(format!("{}.part", std::process::id()));
@@ -403,7 +403,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let path = tmp.path().join("m.bin");
         let part = path.with_extension(format!("{}.part", std::process::id()));
-        let data: Vec<u8> = (0..500_000u32).map(|i| (i * 31 >> 3) as u8).collect();
+        let data: Vec<u8> = (0..500_000u32).map(|i| ((i * 31) >> 3) as u8).collect();
         let go = |url: &str| fetch(url, &path, &sha(&data), &AtomicBool::new(false), (Duration::from_millis(300), Duration::ZERO), |_| ());
         // A server that can only start from the beginning.
         std::fs::write(&part, &data[..200_000]).unwrap();

@@ -1,5 +1,5 @@
 //! The video with live captions that can be dragged.
-use super::{rgb, accent};
+use super::{accent, end_typing, rgb};
 use crate::app::{App, Scope};
 use crate::layout::{pop_scale, Placed};
 use crate::raster::{self, Mask};
@@ -18,7 +18,8 @@ pub struct MaskKey {
 pub struct Masks {
     text: TextureHandle,
     outline: Option<TextureHandle>,
-    shadow: TextureHandle,
+    /// And how large it is on the video, as it has fewer pixels.
+    shadow: Option<(TextureHandle, egui::Vec2)>,
     emoji: Option<TextureHandle>,
     size: egui::Vec2,
     used: u64,
@@ -30,8 +31,11 @@ pub struct Drag {
     scope: Scope,
     /// Position being changed, as it was when the drag began.
     from: [f32; 2],
+    /// The highest and the lowest place.
+    room: (f32, f32),
     /// Other chosen captions, which move along, and where they were.
     rest: Vec<(u64, [f32; 2])>,
+    moved: bool,
 }
 
 /// A corner of the selected caption is being dragged.
@@ -42,6 +46,7 @@ pub struct Resize {
     arm: egui::Vec2,
     /// The size as it was when the drag began.
     from: f32,
+    changed: bool,
 }
 
 pub fn upload(ctx: &egui::Context, m: &Mask) -> TextureHandle {
@@ -54,12 +59,12 @@ fn masks<'a>(app: &'a mut App, p: &Placed, px: f32) -> &'a Masks {
     let sigma = app.doc.style.shadow_blur * fs;
     let st = &app.doc.style;
     let border = if st.outline { st.outline_width * fs } else { 0.0 };
-    let key = MaskKey { lines: p.lines.clone(), size: (fs * 4.0) as u32, blur: (sigma * 8.0) as u32, outline: (border * 8.0) as u32 };
+    let key = MaskKey { lines: p.lines.clone(), size: (fs * 4.0) as u32, blur: if st.shadow { (sigma * 8.0) as u32 } else { u32::MAX }, outline: (border * 8.0) as u32 };
     let now = app.ctx.cumulative_pass_nr();
     if app.masks.len() > 64 {
         app.masks.retain(|_, m| m.used + 2 >= now);
     }
-    let (ctx, font) = (&app.ctx, &app.font);
+    let (ctx, font, shadow) = (&app.ctx, &app.font, st.shadow);
     let m = app.masks.entry(key).or_insert_with(|| {
         let text = raster::text(font, &p.lines, fs, sigma * 3.0 + border + 2.0);
         let mut all = Mask { w: text.w, h: text.h, a: text.a.clone() };
@@ -71,12 +76,15 @@ fn masks<'a>(app: &'a mut App, p: &Placed, px: f32) -> &'a Masks {
             ctx.load_texture("emoji", egui::ColorImage::new([text.w, text.h], pixels), egui::TextureOptions::LINEAR)
         });
         let thick = (border > 0.0).then(|| raster::grow(&all, border));
-        let shadow = raster::blur(thick.as_ref().unwrap_or(&all), sigma);
+        let shadow = shadow.then(|| {
+            let (m, f) = raster::shadow(thick.as_ref().unwrap_or(&all), sigma);
+            (upload(ctx, &m), vec2((m.w * f) as f32, (m.h * f) as f32))
+        });
         Masks {
             size: vec2(text.w as f32, text.h as f32),
             text: upload(ctx, &text),
             outline: thick.map(|t| upload(ctx, &t)),
-            shadow: upload(ctx, &shadow),
+            shadow,
             emoji,
             used: now,
         }
@@ -118,12 +126,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
             now.extend(typed.clone());
         }
     }
-    let pop = |p: &Placed| if typed.as_ref().is_some_and(|w| w.index == p.index) { 1.0 } else { pop_scale(&st, t - p.start) };
+    // The selected one is full size while the video stands still, or a new one
+    // would be tiny: it begins right at the playhead.
+    let whole = app.selected.filter(|_| app.player.is_none());
+    let whole = |p: &Placed| typed.as_ref().is_some_and(|w| w.index == p.index) || whole == Some(app.doc.captions[p.index].id);
+    let whole: Vec<bool> = now.iter().map(whole).collect();
+    let pop = |i: usize, p: &Placed| if whole[i] { 1.0 } else { pop_scale(&st, t - p.start) };
     let empty = |p: &Placed| p.lines.iter().all(String::is_empty);
     let to_screen = |x: f32, y: f32| view.min + vec2(x, y) * k;
     // Boxes sit beneath everything else.
-    for p in now.iter().filter(|p| !empty(p)) {
-        let s = pop(p);
+    for (i, p) in now.iter().enumerate().filter(|p| !empty(p.1)) {
+        let s = pop(i, p);
         if let (true, Some((w, h, r))) = (s > 0.0, p.back(&st)) {
             let [cr, cg, cb] = st.back_color;
             let fill = Color32::from_rgba_unmultiplied(cr, cg, cb, (st.back_opacity.clamp(0.0, 1.0) * 255.0).round() as u8);
@@ -133,28 +146,33 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     }
     // All shadows sit beneath all text, as in the export.
     for shadow in [true, false] {
-        for p in now.iter().filter(|p| !empty(p)) {
-            let s = pop(p);
+        for (i, p) in now.iter().enumerate().filter(|p| !empty(p.1)) {
+            let s = pop(i, p);
             if s <= 0.0 || (shadow && !st.shadow) {
                 continue;
             }
             let m = masks(app, p, k * ppp);
             let off = if shadow { st.shadow_offset * p.fs } else { 0.0 };
             let r = Rect::from_center_size(to_screen(p.x + off, p.y + off), m.size / ppp * s);
-            let (tex, tint) = if shadow {
-                (&m.shadow, Color32::from_black_alpha((st.shadow_opacity.clamp(0.0, 1.0) * 255.0) as u8))
-            } else {
-                (&m.text, rgb(p.color))
-            };
             let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            if let (false, Some(o)) = (shadow, &m.outline) {
+            if shadow {
+                if let Some((tex, size)) = &m.shadow {
+                    let tint = Color32::from_black_alpha((st.shadow_opacity.clamp(0.0, 1.0) * 255.0) as u8);
+                    paint.image(tex.id(), Rect::from_min_size(r.min, *size / ppp * s), whole, tint);
+                }
+                continue;
+            }
+            if let Some(o) = &m.outline {
                 paint.image(o.id(), r, whole, rgb(st.outline_color));
             }
-            paint.image(tex.id(), r, whole, tint);
-            if let (false, Some(e)) = (shadow, &m.emoji) {
+            paint.image(m.text.id(), r, whole, rgb(p.color));
+            if let Some(e) = &m.emoji {
                 paint.image(e.id(), r, whole, Color32::WHITE);
             }
         }
+    }
+    if vh > vw && (app.settings.guide || app.drag.is_some()) {
+        phone_guide(&paint, view, app.settings.guide);
     }
     if !enabled || app.tap.is_some() {
         return;
@@ -219,11 +237,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         let origin = ui.input(|i| i.pointer.press_origin());
         let hit = origin.and_then(|m| now.iter().rev().find(|p| area(p).contains(m)).map(|p| (m, p)));
         if let Some((grab, p)) = hit {
+            end_typing(ui);
             app.stop();
             let c = &app.doc.captions[p.index];
             // Captions that were chosen together move together, and only those.
             let several = chosen.len() > 1 && chosen.contains(&c.id);
-            let scope = if several { Scope::Caption } else { app.scope };
+            let scope = if several { Scope::Caption } else if app.selected == Some(c.id) { app.scope } else { app.scope_of(c.id) };
             let from = match scope {
                 Scope::Caption => [p.x / vw, p.y / vh],
                 _ if c.pos.is_some() => [p.x / vw, (p.y + (p.height() - p.fs) / 2.0) / vh],
@@ -238,24 +257,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
             } else {
                 app.group.clear();
             }
+            // As far as it can go before the edge would cut it off. Several
+            // lines grow upwards from the place of all captions.
+            let tall = if scope == Scope::Caption { p.height() } else { p.fs };
+            let half = (tall / 2.0 + crate::layout::back_pad(&st).map_or(0.0, |b| b.1) * p.fs) / vh;
+            let room = if half < 0.5 { (half, 1.0 - half) } else { (0.0, 1.0) };
+            let from = [from[0], from[1].clamp(room.0, room.1)];
             app.selected = Some(id);
             app.reveal = true;
-            app.drag = Some(Drag { id, grab, scope, from, rest });
+            app.drag = Some(Drag { id, grab, scope, from, room, rest, moved: false });
         }
     }
-    if let (Some(d), Some(m)) = (&app.drag, ui.input(|i| i.pointer.interact_pos())) {
+    if let (Some(d), Some(m)) = (&mut app.drag, ui.input(|i| i.pointer.interact_pos())) {
         let by = (m - d.grab) / k;
         let mut x = (d.from[0] + by.x / vw).clamp(0.0, 1.0);
-        let y = (d.from[1] + by.y / vh).clamp(0.0, 1.0);
+        let y = (d.from[1] + by.y / vh).clamp(d.room.0, d.room.1);
         if (x - 0.5).abs() < 0.012 {
             x = 0.5;
             let line = [pos2(view.center().x, view.top()), pos2(view.center().x, view.bottom())];
             paint.line_segment(line, Stroke::new(1.0, accent()));
         }
-        if vh > vw {
-            phone_guide(&paint, view);
-        }
         let (id, scope) = (d.id, d.scope);
+        d.moved |= by.length() > 0.0;
         if by.length() > 0.0 {
             let (dx, dy) = (x - d.from[0], y - d.from[1]);
             let rest: Vec<_> = d.rest.iter().map(|&(id, [x, y])| (id, [(x + dx).clamp(0.0, 1.0), (y + dy).clamp(0.0, 1.0)])).collect();
@@ -267,7 +290,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     }
     if !ui.input(|i| i.pointer.any_down()) {
-        app.drag = None;
+        if let Some(d) = app.drag.take().filter(|d| d.moved && d.rest.is_empty()) {
+            app.say_scope(d.id, d.scope, true);
+        }
     }
     if let Some((r, id, still, size)) = one {
         corners(app, ui, r, id, still, size);
@@ -289,18 +314,22 @@ fn corners(app: &mut App, ui: &mut egui::Ui, r: Rect, id: u64, still: egui::Pos2
             ui.ctx().set_cursor_icon(icon);
         }
         if let (true, Some(grab)) = (resp.drag_started(), ui.input(|i| i.pointer.press_origin())) {
-            app.resize = Some(Resize { id, grab, arm: at - still, from: size });
+            end_typing(ui);
+            app.resize = Some(Resize { id, grab, arm: at - still, from: size, changed: false });
         }
     }
     if !ui.input(|i| i.pointer.any_down()) {
-        app.resize = None;
+        if let Some(d) = app.resize.take().filter(|d| d.changed) {
+            app.say_scope(d.id, app.scope, false);
+        }
     }
-    let (Some(d), Some(m)) = (&app.resize, ui.input(|i| i.pointer.interact_pos())) else { return };
+    let (Some(d), Some(m)) = (&mut app.resize, ui.input(|i| i.pointer.interact_pos())) else { return };
     // As far as the mouse went along the line from the still point to the corner.
     let part = 1.0 + (m - d.grab).dot(d.arm) / d.arm.length_sq().max(1.0);
     // The same steps and limits as the slider.
     let new = (d.from * part * 1000.0).round().clamp(30.0, 300.0) / 1000.0;
     if d.id == id && (new - size).abs() > 1e-4 && m != d.grab {
+        d.changed = true;
         set_size(app, id, app.scope, new);
         ui.ctx().request_repaint();
     }
@@ -325,7 +354,8 @@ pub fn set_size(app: &mut App, id: u64, scope: Scope, size: f32) {
 }
 
 /// Shades what TikTok, Shorts and Reels cover with their own buttons and text.
-fn phone_guide(paint: &egui::Painter, view: Rect) {
+/// `stays` when it was asked for, and not only while a caption is moved.
+fn phone_guide(paint: &egui::Painter, view: Rect, stays: bool) {
     let at = |x: f32, y: f32| view.min + vec2(view.width() * x, view.height() * y);
     let free = Rect::from_min_max(at(0.05, 0.115), at(0.87, 0.78));
     let shade = Color32::from_black_alpha(110);
@@ -339,7 +369,9 @@ fn phone_guide(paint: &egui::Painter, view: Rect) {
     }
     paint.rect_stroke(free, 0.0, Stroke::new(1.0, Color32::from_white_alpha(90)), StrokeKind::Inside);
     let font = egui::FontId::proportional(11.5);
-    paint.text(at(0.5, 0.89), egui::Align2::CENTER_CENTER, "Phone apps cover this", font, Color32::from_white_alpha(200));
+    let text = if stays { "Phone apps cover this" } else { "Phone apps cover this\nG keeps this in view" };
+    let galley = paint.layout_no_wrap(text.into(), font, Color32::from_white_alpha(200));
+    paint.galley(at(0.5, 0.89) - galley.size() / 2.0, galley, Color32::WHITE);
 }
 
 /// Moves a caption, its speaker, or everyone, clearing any narrower setting

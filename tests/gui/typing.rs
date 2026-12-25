@@ -173,6 +173,7 @@ fn the_corners_make_a_caption_larger_or_smaller() {
     let (mut h, _d, _v) = ready(5, TWO);
     let id = app_id(&mut h, 0);
     app(&mut h).select(id, true);
+    h.run_steps(2);
     app(&mut h).scope = Scope::Caption;
     h.run_steps(3);
     let size = |h: &mut H| app(h).layout().iter().map(|p| p.fs).collect::<Vec<_>>();

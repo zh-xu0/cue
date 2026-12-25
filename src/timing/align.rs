@@ -232,6 +232,19 @@ mod tests {
     }
 
     #[test]
+    fn a_caption_is_only_placed_if_enough_of_it_was_heard() {
+        let mut d = doc("A: purple elephants dance tonight quietly\n");
+        let o = align(&mut d, &heard("tonight we will talk about something else entirely"), false);
+        assert_eq!((o.timed, o.unsure), (0, 1), "one word of five: {:?}", d.captions[0].span());
+        // A little alike is not the same.
+        assert_eq!(align(&mut doc("A: window\n"), &heard("winter"), false).timed, 0);
+        // Stretched letters are pressed together, but 100 is not 10.
+        let mut d = doc("A: 100\n");
+        assert_eq!(align(&mut d, &heard("10 100"), false).timed, 1);
+        assert_eq!(d.captions[0].start, Some(0.5));
+    }
+
+    #[test]
     fn an_hour_of_speech_is_matched_quickly() {
         // A build without optimisation is many times slower, so it gets less.
         let words = if cfg!(debug_assertions) { 1500 } else { 6000 };

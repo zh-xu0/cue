@@ -37,6 +37,8 @@ pub struct Settings {
     pub places: Vec<(PathBuf, f64)>,
     /// The kind of finished video made last.
     pub export: crate::export::Video,
+    /// What was exported last: the video, only the captions, or a transcript.
+    pub export_as: crate::app::ExportAs,
     /// Whether to export with the graphics card.
     pub use_card: bool,
     /// Play large videos with the processor alone.
@@ -44,6 +46,10 @@ pub struct Settings {
     /// The kind of transcript exported last, and whether it leaves out who is speaking.
     pub words: crate::transcript::Form,
     pub hide_names: bool,
+    /// Write captions of about three words.
+    pub short_lines: bool,
+    /// Always show what phone apps cover on a tall video.
+    pub guide: bool,
     /// Do not look for a newer CUE when it opens.
     pub no_update_check: bool,
     /// The newer version that was shown already, so it does not pop up again.
@@ -83,7 +89,7 @@ pub fn made_up(name: &str) -> bool {
     let name = name.trim().to_lowercase();
     name.is_empty()
         || name == crate::transcript::UNKNOWN.to_lowercase()
-        || name.strip_prefix("speaker").is_some_and(|n| n.trim().bytes().all(|b| b.is_ascii_digit()))
+        || ["person", "speaker"].iter().filter_map(|w| name.strip_prefix(w)).any(|n| n.trim().bytes().all(|b| b.is_ascii_digit()))
 }
 
 impl Settings {
@@ -255,6 +261,19 @@ mod tests {
         assert_eq!(Settings::load(&file), s);
         std::fs::remove_file(&file).unwrap();
         assert_eq!(Settings::load(&file), Settings::default(), "starting afresh forgets everything");
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_are_not_written_over() {
+        let dir = tools::TempDir::new().unwrap();
+        let file = dir.path().join("settings.json");
+        std::fs::create_dir(&file).unwrap(); // there, but cannot be read
+        let s = Settings::load(&file);
+        assert!(s.keep_file);
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, "mine").unwrap();
+        s.save(&file);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
     }
 
     #[test]

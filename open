@@ -3,6 +3,12 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export CARGO_TARGET_DIR="$here/target"
+# A terminal that was open before Rust was installed does not find it yet.
+command -v cargo >/dev/null || PATH="$HOME/.cargo/bin:$PATH"
+if ! command -v cargo >/dev/null; then
+    echo "CUE needs Rust. Install it from https://rustup.rs, open a new terminal and try again." >&2
+    exit 1
+fi
 # Builds on all processor cores, and only what changed. The settings in Cargo.toml
 # make a smaller program, but take minutes on one core. Releases use those.
 export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_INCREMENTAL=true

@@ -1,6 +1,6 @@
 //! Transport controls and the caption blocks, one row per person.
 use super::icons::Icon;
-use super::{accent, clock, edge, icon_button, icons, ink, is_light, line, mark, muted, name_colour, on_colour, rgb, short_line};
+use super::{accent, clock, edge, end_typing, icon_button, icons, ink, is_light, line, mark, muted, name_colour, on_colour, rgb, short_line};
 use crate::app::App;
 use eframe::egui::emath::GuiRounding;
 use eframe::egui::{self, pos2, vec2, FontId, PointerButton, Rect, Sense, Stroke, StrokeKind};
@@ -89,6 +89,40 @@ impl Default for Timeline {
     }
 }
 
+/// Which part of its row each caption gets: number and count. Usually all of
+/// it, but captions of one person at the same time share it, so that none of
+/// them is hidden behind another.
+fn lanes(spans: &[Option<(usize, f64, f64)>]) -> Vec<(usize, usize)> {
+    let mut place = vec![(0, 1); spans.len()];
+    let mut order: Vec<_> = spans.iter().enumerate().filter_map(|(i, s)| s.map(|(who, a, b)| (who, a, b, i))).collect();
+    order.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)));
+    let mut group: Vec<usize> = Vec::new();
+    let mut ends: Vec<f64> = Vec::new(); // of the last caption in each lane
+    let mut before = usize::MAX;
+    for (who, a, b, i) in order {
+        // A few pictures too many hide nothing.
+        let free = |end: f64| end <= a + 0.05;
+        if who != before || ends.iter().all(|e| free(*e)) {
+            group.clear();
+            ends.clear();
+        }
+        before = who;
+        let lane = match ends.iter().position(|e| free(*e)) {
+            Some(k) => k,
+            None if ends.len() < 3 => ends.len(),
+            None => 2,
+        };
+        ends.resize(ends.len().max(lane + 1), b);
+        ends[lane] = b;
+        place[i].0 = lane;
+        group.push(i);
+        for k in &group {
+            place[*k].1 = ends.len();
+        }
+    }
+    place
+}
+
 /// Puts captions that are being dragged back. Returns false if none are.
 pub fn cancel(app: &mut App) -> bool {
     let Some(d) = app.timeline.drag.take() else { return false };
@@ -114,7 +148,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     transport(app, ui);
     let rows = app.doc.speakers.len().max(1);
     let visible = ui.available_height() - RULER - BAR - 4.0;
-    let row = (visible / rows as f32).clamp(LOW, TALL);
+    // Whole rows, also when there are more of them than fit.
+    let fit = (visible / LOW).floor().max(1.0);
+    let row = (visible / (rows as f32).min(fit)).clamp(LOW, TALL);
     let hidden = (row * rows as f32 - visible).max(0.0);
     let (rect, resp) = ui.allocate_exact_size(ui.available_size() - vec2(0.0, BAR), Sense::CLICK | Sense::DRAG);
     let lane = Rect::from_min_max(pos2(rect.left() + NAMES, rect.bottom() + 4.0), pos2(rect.right(), rect.bottom() + BAR));
@@ -156,7 +192,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     app.timeline.down = app.timeline.down.clamp(0.0, hidden);
     let down = app.timeline.down;
     let span = (track.width() / pps) as f64;
-    let room = (total - span).max(0.0);
+    // Less than one point comes from rounding, and is nothing to scroll.
+    let room = if (total - span) * pps as f64 >= 1.0 { total - span } else { 0.0 };
     (app.timeline.span, app.timeline.width) = (span, track.width());
     app.timeline.scroll = app.timeline.scroll.clamp(0.0, room);
     follow(app, ui, playing, seen);
@@ -193,7 +230,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     app.timeline.top = top;
     let mouse = resp.hover_pos();
     let mut over = None;
-    let blocks = Rect::from_min_max(pos2(track.left(), top), track.max);
+    // No sliver of the next row below the last whole one.
+    let bottom = if hidden > 0.0 { top + visible } else { rect.bottom() };
+    let blocks = Rect::from_min_max(pos2(track.left(), top), pos2(track.right(), bottom));
+    let names = names.with_max_y(bottom);
     let clip = ui.painter_at(blocks);
     let mut all_of = None;
     for (i, s) in app.doc.speakers.iter().enumerate() {
@@ -203,7 +243,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             continue;
         }
         let paint = ui.painter_at(names);
-        let left = rect.left() + if is_light() { 16.0 } else { 12.0 };
+        let left = rect.left() + if is_light() { 18.0 } else { 12.0 };
         short_line(&paint, pos2(left, y + row / 2.0), &s.name, FontId::proportional((row * 0.6).min(13.0)), name_colour(s.color), track.left() - 6.0 - left);
         let name = ui.interact(side, ui.scope_id().with(("name", i)), Sense::CLICK);
         name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Select all of {}", s.name)));
@@ -211,9 +251,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             all_of = Some(i);
         }
         if is_light() {
-            let dot = Rect::from_min_size(pos2(rect.left() + 7.0, y + row * 0.25), vec2(5.0, row * 0.5));
+            let dot = Rect::from_min_size(pos2(rect.left() + 10.0, y + row * 0.25), vec2(5.0, row * 0.5));
             paint.rect_filled(dot, 1.5, rgb(s.color));
-            paint.rect_stroke(dot, 1.5, edge(), StrokeKind::Outside);
+            paint.rect_stroke(dot, 1.5, edge(s.color), StrokeKind::Outside);
         }
     }
     if let Some(i) = all_of {
@@ -221,24 +261,29 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     app.timeline.blocks.clear();
     let chosen = app.chosen();
-    for c in &app.doc.captions {
+    let spans: Vec<_> = app.doc.captions.iter().map(|c| c.span().map(|(a, b)| (c.speaker, a, b))).collect();
+    for (c, (lane, of)) in app.doc.captions.iter().zip(lanes(&spans)) {
         let Some((a, b)) = c.span() else { continue };
-        let y = top + row * c.speaker as f32 - down;
-        let r = Rect::from_min_max(pos2(x_of(a), y + 2.0), pos2(x_of(b).max(x_of(a) + 3.0), y + row - 2.0));
+        let high = (row - 3.0) / of as f32;
+        let y = top + row * c.speaker as f32 - down + 2.0 + high * lane as f32;
+        let r = Rect::from_min_max(pos2(x_of(a), y), pos2(x_of(b).max(x_of(a) + 3.0), y + high - 1.0));
         if !r.intersects(blocks) {
             continue;
         }
         app.timeline.blocks.push((c.id, r));
-        let col = rgb(app.doc.speakers[c.speaker].color);
+        let colour = app.doc.speakers[c.speaker].color;
+        let col = rgb(colour);
         let sel = chosen.contains(&c.id);
-        clip.rect_filled(r, 7.0, col.gamma_multiply(if sel { 1.0 } else { 0.72 }));
-        clip.rect_stroke(r, 7.0, edge(), StrokeKind::Inside);
+        let round = if of > 1 { 4.0 } else { 7.0 };
+        clip.rect_filled(r, round, col.gamma_multiply(if sel { 1.0 } else { 0.72 }));
+        clip.rect_stroke(r, round, edge(colour), StrokeKind::Inside);
         if sel {
-            clip.rect_stroke(r, 7.0, Stroke::new(2.0, mark()), StrokeKind::Outside);
+            clip.rect_stroke(r, round, Stroke::new(2.0, mark()), StrokeKind::Outside);
         }
-        if r.width() > 24.0 {
-            let ink = on_colour(app.doc.speakers[c.speaker].color);
-            let font = FontId::proportional((row * 0.42).clamp(10.5, 15.0));
+        if r.width() > 24.0 && high > 10.0 {
+            let ink = on_colour(colour);
+            let size = if of > 1 { (high * 0.7).min(row * 0.42).clamp(8.0, 13.0) } else { (row * 0.42).clamp(10.5, 15.0) };
+            let font = FontId::proportional(size);
             short_line(&clip, r.left_center() + vec2(8.0, 0.0), &c.text.replace('\n', " "), font, ink, r.width() - 12.0);
         }
         if let Some(m) = mouse.filter(|m| blocks.contains(*m) && r.expand2(vec2(3.0, 0.0)).contains(*m)) {
@@ -301,12 +346,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // Decide on the press itself, before the pointer has moved off a thin edge.
     let pressed = resp.contains_pointer() && ui.input(|i| i.pointer.primary_pressed());
     if pressed {
+        end_typing(ui);
         app.timeline.drag = None;
         if let (Some((id, grip, from)), Some(m)) = (over, mouse) {
             let keys = ui.input(|i| i.modifiers);
             // Pressing one of a group takes hold of all of it.
             let together = chosen.len() > 1 && chosen.contains(&id) && !(keys.shift || keys.command);
             app.reveal = true;
+            app.aim_here();
             if together || !app.choose(id, keys) {
                 app.selected = Some(id);
                 let rest = match grip {
@@ -423,13 +470,18 @@ fn scroll_bar(app: &mut App, ui: &egui::Ui, bar: &egui::Response, room: f64, tot
 /// The loudness of the sound, behind the captions.
 fn wave(app: &App, paint: &egui::Painter, scroll: f64, span: f64) {
     let (Some(w), area) = (&app.wave, paint.clip_rect()) else { return };
-    let n = (area.width() / 2.0).max(1.0) as usize;
+    // Bars and gaps of whole pixels, or they are thick and thin in turn.
+    let dots = paint.pixels_per_point();
+    let step = (2.0 * dots).round().max(2.0);
+    let (wide, step) = ((step * 0.65).round().max(1.0) / dots, step / dots);
+    let left = (area.left() * dots).round() / dots;
+    let n = (area.width() / step).max(1.0) as usize;
     let mut mesh = egui::Mesh::default();
     let col = muted().gamma_multiply(if is_light() { 0.38 } else { 0.28 });
-    for (i, v) in w.shape(scroll, scroll + span, n).into_iter().enumerate() {
+    for (i, v) in w.shape(scroll, scroll + span * (n as f32 * step / area.width()) as f64, n).into_iter().enumerate() {
         let h = (v * (area.height() - 8.0)).max(1.0);
-        let at = pos2(area.left() + i as f32 * 2.0, area.center().y);
-        mesh.add_colored_rect(Rect::from_center_size(at, vec2(1.3, h)), col);
+        let at = pos2(left + i as f32 * step, area.center().y - h / 2.0);
+        mesh.add_colored_rect(Rect::from_min_size(at, vec2(wide, h)), col);
     }
     paint.add(mesh);
 }
@@ -455,7 +507,8 @@ fn drag_block(app: &mut App, d: &Drag, by: f64, reach: f64, total: f64) {
             let shift = snap(a + by).map(|s| s - a).or(snap(b + by).map(|s| s - b)).unwrap_or(by);
             let first = d.rest.iter().fold(a, |m, r| m.min(r.1));
             let last = d.rest.iter().fold(b, |m, r| m.max(r.2));
-            let shift = shift.clamp(-first, (total - last).max(-first));
+            // One that ends after the video can be moved back, but not further.
+            let shift = shift.clamp(-first, (total - last).max(0.0));
             for &(id, a, b) in &d.rest {
                 if let Some(c) = app.caption_mut(id) {
                     (c.start, c.end) = (Some(a + shift), Some(b + shift));
@@ -494,9 +547,9 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new(format!("/ {}", clock(app.duration()))).color(muted()));
         ui.add_space(4.0);
         let now = app.speed;
-        let list = egui::ComboBox::from_id_salt("speed").width(62.0).selected_text(format!("{now}x")).show_ui(ui, |ui| {
+        let list = egui::ComboBox::from_id_salt("speed").width(62.0).selected_text(format!("{now}×")).show_ui(ui, |ui| {
             for s in [0.5, 0.75, 1.0, 1.5, 2.0] {
-                ui.selectable_value(&mut app.speed, s, format!("{s}x"));
+                ui.selectable_value(&mut app.speed, s, format!("{s}×"));
             }
         });
         super::named(list.response, "Speed").on_hover_text("Speed");
@@ -509,7 +562,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
             if icon_button(ui, Icon::Fit, "Show the whole video (Ctrl+0)").clicked() {
                 app.timeline.fit();
             }
-            for (icon, tip, f) in [(Icon::Plus, "Zoom in (Ctrl+plus)", 1.6f32), (Icon::Minus, "Zoom out (Ctrl+minus)", 1.0 / 1.6)] {
+            for (icon, tip, f) in [(Icon::Plus, "Zoom in (Ctrl+Plus)", 1.6f32), (Icon::Minus, "Zoom out (Ctrl+Minus)", 1.0 / 1.6)] {
                 if icon_button(ui, icon, tip).clicked() {
                     zoom(app, f);
                 }
@@ -521,11 +574,13 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
         ui.visuals_mut().selection.bg_fill = accent();
         let v = ui.add(egui::Slider::new(&mut app.volume, 0.0..=1.0).show_value(false));
         let v = super::named(v, "Volume").on_hover_text("Volume");
-        if (v.drag_stopped() || (v.changed() && !v.dragged())) && app.player.is_some() {
-            app.play();
+        if v.changed() {
+            app.set_volume(app.volume);
         }
-        let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-        icons::draw(ui.painter(), r.center(), 18.0, Icon::Sound, muted());
+        let quiet = app.volume <= 0.0;
+        if icon_button(ui, if quiet { Icon::Mute } else { Icon::Sound }, if quiet { "Sound on" } else { "Sound off" }).clicked() {
+            app.mute();
+        }
     });
 }
 

@@ -123,6 +123,10 @@ pub struct Font {
     shaping: Arc<Shaping>,
 }
 
+/// Letters at which a rule of the font may begin: the first 128 characters, and
+/// all glyphs.
+struct Rules([bool; 128], std::collections::HashSet<u16>);
+
 /// What is needed for writing that is more than one letter after another.
 #[derive(Default)]
 struct Shaping {
@@ -130,6 +134,7 @@ struct Shaping {
     /// Lines worked out before, by text and direction. None for ordinary ones.
     lines: Mutex<HashMap<(String, bool), Option<Arc<Line>>>>,
     english: OnceLock<bool>,
+    rules: OnceLock<Rules>,
 }
 
 /// Whether a font has the letters of a text.
@@ -288,6 +293,33 @@ impl Font {
         })
     }
 
+    /// Whether the font may write some of these letters as one sign, such as
+    /// "fi", or change them by their neighbours. Quick, and never wrong if it
+    /// says no.
+    pub fn may_change(&self, text: &str) -> bool {
+        use ttf_parser::opentype_layout::Coverage;
+        // Not "ccmp", which puts letters and marks together: text with marks is
+        // always worked out by `shape`.
+        const RULES: [&[u8; 4]; 4] = [b"liga", b"clig", b"calt", b"rlig"];
+        let face = std::cell::LazyCell::new(|| self.face());
+        let Rules(plain, all) = self.shaping.rules.get_or_init(|| {
+            let mut all = std::collections::HashSet::new();
+            for gsub in face.tables().gsub.iter() {
+                let wanted = gsub.features.into_iter().filter(|f| RULES.contains(&&f.tag.to_bytes()));
+                let lookups: std::collections::BTreeSet<u16> = wanted.flat_map(|f| f.lookup_indices).collect();
+                for table in lookups.into_iter().filter_map(|i| gsub.lookups.get(i)).flat_map(|l| l.subtables.into_iter::<ttf_parser::gsub::SubstitutionSubtable>()) {
+                    match table.coverage() {
+                        Coverage::Format1 { glyphs } => all.extend(glyphs.into_iter().map(|g| g.0)),
+                        Coverage::Format2 { records } => all.extend(records.into_iter().flat_map(|r| r.start.0..=r.end.0)),
+                    }
+                }
+            }
+            let begins = |i: usize| face.glyph_index(i as u8 as char).is_some_and(|g| all.contains(&g.0));
+            Rules(std::array::from_fn(begins), all)
+        });
+        !all.is_empty() && text.chars().any(|c| plain.get(c as usize).copied().unwrap_or_else(|| face.glyph_index(c).is_some_and(|g| all.contains(&g.0))))
+    }
+
     pub fn shaper(&self) -> Option<&harfrust::Font> {
         let open = || {
             let data: Arc<dyn AsRef<[u8]> + Send + Sync> = self.data.clone();
@@ -348,14 +380,14 @@ impl Font {
         let units: f32 = unit
             .text
             .chars()
-            .filter(|&c| !emoji::hidden(c))
+            .filter(|&c| !emoji::hidden(c) && c != '\u{200D}')
             .map(|c| self.plain.get(c as usize).copied().unwrap_or_else(|| wide(face, c, self.ascent + self.descent)))
             .sum();
         units * self.scale(fs)
     }
 
     pub fn width(&self, face: &Face, text: &str, fs: f32) -> f32 {
-        if !(text.is_ascii() && self.has_english()) {
+        if !text.is_ascii() || !self.has_english() || self.may_change(text) {
             if let Some(l) = self.shaped(text, false) {
                 return l.width * fs;
             }

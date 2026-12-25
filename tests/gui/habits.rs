@@ -112,7 +112,7 @@ fn enter_presses_the_main_button_but_not_while_typing() {
     let (mut h, _d, _v) = ready(6, FOUR);
     app(&mut h).dialog = Some(Dialog::Colours);
     h.run_steps(4);
-    let name = h.get_all_by_label("Name").next().unwrap().rect().center();
+    let name = h.get_all_by_label_contains("Name of person").next().unwrap().rect().center();
     h.hover_at(name);
     h.drag_at(name);
     h.drop_at(name);
@@ -277,6 +277,30 @@ fn the_transcript_window_shows_what_is_there() {
 }
 
 #[test]
+fn every_kind_of_transcript_file_is_opened() {
+    let (mut h, d, _v) = ready(6, FOUR);
+    let files = [
+        ("a.txt", "[00:01.00 - 00:02.50] we need money\n"),
+        ("a.srt", "1\n00:00:01,000 --> 00:00:02,500\nwe need money\n"),
+        ("a.vtt", "WEBVTT\n\n00:01.000 --> 00:02.500\nwe need money\n"),
+        ("a.sbv", "0:00:01.000,0:00:02.500\nwe need money\n"),
+        ("a.md", "**Kai:** we need money\n"),
+    ];
+    for (name, words) in files {
+        app(&mut h).dialog = None;
+        app(&mut h).parsed = Default::default();
+        let file = d.path().join(name);
+        std::fs::write(&file, words).unwrap();
+        app(&mut h).open_path(&file);
+        h.run_steps(3);
+        assert_eq!(app(&mut h).dialog, Some(Dialog::Transcript), "{name}");
+        let line = app(&mut h).parsed.lines[0].clone();
+        assert_eq!(line.text, "we need money", "{name}");
+        assert!(line.start == Some(1.0) || name == "a.md", "{name}");
+    }
+}
+
+#[test]
 fn a_transcript_before_its_video_is_not_lost() {
     let (h, d, video) = ready(6, FOUR);
     drop(h);
@@ -323,15 +347,16 @@ fn two_windows_on_one_video_keep_both_versions() {
         let mut theirs = model::load(&project).unwrap();
         theirs.captions[0].text = "from the other window".into();
         std::thread::sleep(Duration::from_millis(20));
-        model::save(&theirs, &project).unwrap();
+        model::save(&theirs, None, &project).unwrap();
+        app(&mut h).start_tap(true);
         app(&mut h).doc.captions[0].text = "from this window".into();
-        h.run_steps(3);
-        assert_eq!(app(&mut h).ask, Some(Ask::Changed));
+        wait(&mut h, "the question", |a| a.ask == Some(Ask::Changed));
         settle(&mut h);
         shot(&mut h, "55-ask-changed");
         click(&mut h, if mine { "Keep mine" } else { "Use the others" });
         let (kept, copy) = if mine { ("from this window", "from the other window") } else { ("from the other window", "from this window") };
         assert_eq!(texts(&mut h)[0], kept);
+        assert_eq!(app(&mut h).tap.is_some(), mine, "the lines of the other version are not the ones that were tapped");
         assert_eq!(model::load(&project).unwrap().captions[0].text, kept);
         let files = std::fs::read_dir(d.path()).unwrap().flatten().map(|e| e.path());
         let others: Vec<_> = files.filter(|p| *p != project).filter_map(|p| model::load(&p).ok()).collect();

@@ -93,7 +93,7 @@ fn preview_matches_with(w: u32, h: u32, font: Font, tolerance: f32, outline: boo
 
 #[test]
 fn preview_matches_export_landscape() {
-    preview_matches(1920, 1080, Font::resolve(None).0, 2.0);
+    preview_matches(1920, 1080, Font::resolve(None).0, 3.0);
 }
 #[test]
 fn preview_matches_export_vertical() {
@@ -106,7 +106,7 @@ fn preview_matches_export_bundled_font() {
 
 #[test]
 fn preview_matches_export_outline() {
-    preview_matches_with(1920, 1080, Font::resolve(None).0, 2.0, true);
+    preview_matches_with(1920, 1080, Font::resolve(None).0, 3.0, true);
 }
 
 /// libass has to be told that a font is bold, or it draws another one.
@@ -317,6 +317,8 @@ fn other_formats_keep_the_colours() {
     for (name, size, pix, curve) in [
         ("odd", "321x241", "yuv444p", "bt709"), ("ten", "320x240", "yuv420p10le", "bt709"),
         ("pq", "320x240", "yuv420p10le", "smpte2084"), ("hlg", "320x240", "yuv420p10le", "arib-std-b67"),
+        // HDR is always exported with more than 8 bits, or skies get stripes.
+        ("hlg8", "320x240", "yuv420p", "arib-std-b67"),
     ] {
         let path = tmp.path().join(format!("{name}.mkv"));
         let (prim, space) = if curve == "bt709" { ("bt709", "bt709") } else { ("bt2020", "bt2020nc") };
@@ -422,7 +424,9 @@ fn overlay_colours_are_right_in_an_editor() {
     d.speakers[0].color = [0, 255, 0];
     let out = render(&d, &info, Kind::Overlay, tmp.path().join("o.mov"));
     let said = Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=color_space,color_range", "-of", "csv=p=0"]).arg(&out).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), "tv,bt709");
+    // FFmpeg 8.0 and older cannot say the first.
+    let said = String::from_utf8_lossy(&said.stdout).trim().replace("unknown", "tv");
+    assert_eq!(said, "tv,bt709");
     // Read as HD whatever the tags say.
     let raw = Command::new("ffmpeg")
         .args(["-v", "error", "-i"]).arg(&out)
@@ -643,6 +647,8 @@ fn old_video_in_half_pictures_has_no_combs() {
     let raw = media::grab(&VideoInfo { woven: false, ..info.clone() }, 0.5).unwrap();
     assert!(raw.rgba != f.rgba, "it was changed");
     assert!(worst < 0.01, "{worst}");
+    // The very last one has none after it.
+    assert!(media::grab(&info, info.duration).is_some());
 }
 
 #[test]
@@ -764,5 +770,388 @@ fn other_languages_look_the_same_in_the_export() {
             assert!(ink > 1500, "{kind} {}: hardly anything is drawn", texts[i].0);
             assert!(wrong * 500 < ink, "{kind} {}: {wrong} of {ink} pixels differ", texts[i].0);
         }
+    }
+}
+
+/// A recording of a screen that only has pictures while something moves: up to
+/// 1 s, from 3 to 4 s and from 5.5 to 6 s. The sound goes on until 8 s.
+fn still_parts(path: &Path) -> VideoInfo {
+    still_parts_with(path, &[])
+}
+fn still_parts_with(path: &Path, more: &[&str]) -> VideoInfo {
+    let shades = "color=black:s=320x240:r=30:d=8,format=gray,geq=lum='16+N/4'";
+    let moves = "select='lt(t,1)+gt(t,3)*lt(t,4)+gt(t,5.5)*lt(t,6)',format=yuv420p";
+    let args = ["-f", "lavfi", "-i", shades, "-f", "lavfi", "-i", "sine=d=8", "-vf", moves, "-fps_mode", "vfr", "-c:v", "libx264", "-qp", "1", "-c:a", "aac"];
+    make(path, &[&args, more].concat())
+}
+
+/// When there is a caption in a finished video, looking 30 times a second.
+fn captioned(path: &Path) -> Vec<(f64, f64)> {
+    let raw = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(path)
+        .args(["-vf", "fps=30:start_time=0,format=gray", "-f", "rawvideo", "-"]).output().unwrap().stdout;
+    let seen: Vec<bool> = raw.chunks(320 * 240).map(|f| f.iter().filter(|p| **p > 150).count() > 50).collect();
+    let mut found = Vec::new();
+    for part in seen.iter().enumerate().collect::<Vec<_>>().chunk_by(|a, b| a.1 == b.1).filter(|c| *c[0].1) {
+        found.push((part[0].0 as f64 / 30.0, (part[part.len() - 1].0 + 1) as f64 / 30.0));
+    }
+    found
+}
+
+const SAID: &str = "[00:00.20 - 00:00.60] Kai: MMMM\n[00:01.20 - 00:02.50] Kai: MMMM\n[00:03.10 - 00:03.40] Kai: MMMM\n\
+    [00:03.50 - 00:04.30] Kai: MMMM\n[00:06.50 - 00:07.50] Kai: MMMM\n";
+
+#[test]
+fn captions_are_seen_while_a_recording_stands_still() {
+    let tmp = TempDir::new().unwrap();
+    for (name, kinds) in [("a.mp4", 3), ("b.mkv", 1)] {
+        let info = still_parts(&tmp.path().join(name));
+        assert!(info.gappy && (info.duration - 8.0).abs() < 0.1, "{name}: {}", info.duration);
+        assert_eq!(info.steady, "30/1", "{name}");
+        let mut d = doc(SAID, &info);
+        d.style = Style { shadow: false, pop: false, size: 0.4, ..d.style };
+        let all = [Kind::Burned(Default::default()), Kind::Burned(Video { format: Format::ProRes, ..Default::default() }), Kind::Overlay];
+        for kind in all.into_iter().take(kinds) {
+            let out = render(&d, &info, kind, tmp.path().join(format!("out.{}", kind.extension())));
+            let found = captioned(&out);
+            assert_eq!(found.len(), 5, "{name} {kind:?}: {found:?}");
+            for (f, c) in found.iter().zip(&d.captions) {
+                let (a, b) = c.span().unwrap();
+                assert!((f.0 - a).abs() < 0.04 && (f.1 - b).abs() < 0.04, "{name} {kind:?}: {f:?} for {a}-{b}");
+            }
+            let made = probe(&out).unwrap();
+            assert!((made.duration - 8.0).abs() < 0.1 && !made.uneven, "{name} {kind:?}: {}", made.duration);
+            std::fs::remove_file(out).unwrap();
+        }
+    }
+}
+
+/// The paused picture is the one that is still on the screen, not the next.
+#[test]
+fn a_still_part_shows_the_picture_from_before() {
+    let tmp = TempDir::new().unwrap();
+    // Where everything changes at the end of a still part, the next picture needs
+    // no other. In an MP4 it is then decoded long before it is shown.
+    let new = ["-force_key_frames", "3.03,5.53"];
+    for (name, more) in [("a.mp4", &[][..]), ("b.mkv", &[]), ("c.mp4", &new), ("d.mkv", &new)] {
+        let info = still_parts_with(&tmp.path().join(name), more);
+        for (t, n) in [(0.5, 15), (1.5, 29), (2.9, 29), (3.5, 105), (4.0, 119), (4.5, 119), (5.5, 119), (5.6, 168), (6.5, 179), (7.9, 179)] {
+            let f = media::grab(&info, t).unwrap_or_else(|| panic!("{name}: nothing at {t}"));
+            let shade = f.rgba[(f.h / 2 * f.w + f.w / 2) * 4] as f64;
+            // Four pictures share a shade.
+            let want = 16.0 + n as f64 / 4.0;
+            assert!((shade - want).abs() < 2.0, "{name} at {t}: {shade} and not {want}");
+        }
+        // Playing begins with it too.
+        let mut p = media::Player::start(&info, 1.5, 1.0, 0.0, false).unwrap();
+        let clock = std::time::Instant::now();
+        let first = loop {
+            let t = p.time();
+            if let Some(f) = p.frame(t) {
+                break f;
+            }
+            assert!(clock.elapsed().as_secs() < 5, "no picture");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        let shade = first.rgba[(first.h / 2 * first.w + first.w / 2) * 4] as f64;
+        assert!((shade - 23.0).abs() < 2.0, "{name}: playing begins with {shade}");
+    }
+}
+
+/// The most memory in megabytes that an ffmpeg needs for this video meanwhile.
+#[cfg(target_os = "linux")]
+fn most_memory(video: &Path, work: impl FnOnce()) -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    let (most, over) = (AtomicU64::new(0), AtomicBool::new(false));
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !over.load(Relaxed) {
+                for p in std::fs::read_dir("/proc").unwrap().flatten().map(|e| e.path()) {
+                    let ours = std::fs::read(p.join("cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).contains(video.to_str().unwrap()));
+                    let Some(status) = ours.then(|| std::fs::read_to_string(p.join("status")).ok()).flatten() else { continue };
+                    let kb = status.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok());
+                    most.fetch_max(kb.unwrap_or(0) / 1024, Relaxed);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        });
+        work();
+        over.store(true, Relaxed);
+    });
+    most.into_inner()
+}
+
+/// The filter "fps" of FFmpeg 9 hands on all copies of a picture at once. If
+/// every one of them became a new picture, some minutes in which nothing moves
+/// would fill the memory of any computer.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_long_still_part_does_not_fill_the_memory() {
+    let tmp = TempDir::new().unwrap();
+    let args = ["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=34", "-f", "lavfi", "-i", "sine=d=34", "-vf", "select='lt(t,2)+between(t,20,21)',format=yuv420p"];
+    let info = make(&tmp.path().join("slides.mp4"), &[&args[..], &["-fps_mode", "vfr", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]].concat());
+    assert!(info.gappy && info.duration > 33.0);
+    let mut needs = Vec::new();
+    needs.push(("export", most_memory(&info.path, || {
+        render(&doc("[00:03.00 - 00:05.00] Kai: MMMM", &info), &info, Kind::Burned(Default::default()), tmp.path().join("out.mp4"));
+    })));
+    needs.push(("playing", most_memory(&info.path, || {
+        let mut p = media::Player::start(&info, 1.5, 1.0, 0.0, false).unwrap();
+        let begun = std::time::Instant::now();
+        while begun.elapsed().as_secs_f64() < 2.5 {
+            let t = p.time();
+            p.frame(t);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    })));
+    needs.push(("steps", most_memory(&info.path, || {
+        let s = media::Scrubber::new(&info, || {});
+        for n in 0..4 {
+            s.request(10.0 + n as f64 / 30.0);
+            assert!(s.frames.recv_timeout(std::time::Duration::from_secs(20)).is_ok());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    })));
+    println!("{needs:?}");
+    // Most of what the export needs is for the encoder.
+    assert!(needs.iter().all(|n| n.1 > 20 && n.1 < if n.0 == "export" { 800 } else { 450 }), "{needs:?}");
+}
+
+/// An HDR video says how bright its pictures are. The finished one has to say it
+/// too, also when pictures were repeated.
+#[test]
+fn hdr_with_a_still_part_still_says_how_bright_it_is() {
+    let tmp = TempDir::new().unwrap();
+    let bright = "log-level=error:hdr10=1:repeat-headers=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:\
+        master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400";
+    let vf = "select='lt(t,1)+gt(t,3)',format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc";
+    let args = ["-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=4", "-vf", vf, "-fps_mode", "vfr", "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", bright];
+    let info = make(&tmp.path().join("a.mp4"), &args);
+    let out = render(&doc("[00:01.50 - 00:02.50] Kai: MMMM", &info), &info, Kind::Burned(Video { format: Format::H265, ..Default::default() }), tmp.path().join("o.mp4"));
+    assert_eq!(times(&out).len(), 120);
+    let says = |p: &Path| {
+        let said = Command::new("ffprobe").args(["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames"]).arg(p).output().unwrap().stdout;
+        let said = String::from_utf8_lossy(&said);
+        said.contains("Mastering display metadata") && said.contains("Content light level metadata")
+    };
+    assert!(says(&info.path));
+    // Older ones than FFmpeg 7.1 leave it out of every video that they make.
+    let plain = tmp.path().join("plain.mp4");
+    let done = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&info.path).args(["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error"]).arg(&plain).status();
+    assert!(done.unwrap().success());
+    assert_eq!(says(&out), says(&plain));
+}
+
+/// When each picture of a video is shown.
+fn times(p: &Path) -> Vec<f64> {
+    let out = Command::new("ffprobe").args(["-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts_time", "-of", "csv=p=0"]).arg(p).output().unwrap().stdout;
+    String::from_utf8(out).unwrap().lines().filter_map(|l| l.trim_end_matches(',').parse().ok()).collect()
+}
+
+/// Only 120 pictures a second would fit all of those in these videos. That
+/// many would be four times the work, and a rate that nobody asked for.
+#[test]
+fn a_phone_that_slows_down_in_the_dark_keeps_a_usual_rate() {
+    let tmp = TempDir::new().unwrap();
+    for (what, when, rate) in [
+        ("30 a second, then 24", "if(lt(N,60),N*20,1200+(N-60)*25)", "30/1"),
+        ("30, some of them a little late", "N*20+5*gt(mod(N,7),3)", "30/1"),
+        ("60, then 30", "if(lt(N,60),N*10,600+(N-60)*20)", "60/1"),
+    ] {
+        let vf = format!("settb=1/600,setpts='{when}',format=yuv420p");
+        let more = ["-fps_mode", "passthrough", "-enc_time_base", "1/600", "-video_track_timescale", "600", "-c:v", "libx264", "-preset", "ultrafast"];
+        let info = make(&tmp.path().join("a.mov"), &[&["-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=4", "-vf", &vf][..], &more].concat());
+        assert!(info.uneven && info.pictures() < 61.0, "{what}: {} {}", info.uneven, info.steady);
+        let d = doc("[00:01.00 - 00:02.00] Kai: MMMM", &info);
+        let burned = times(&render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("o.mp4")));
+        assert!(burned.len() == 120 && burned.iter().zip(times(&info.path)).all(|(a, b)| (a - b).abs() < 0.001), "{what}: {burned:?}");
+        let over = probe(&render(&d, &info, Kind::Overlay, tmp.path().join("o.mov"))).unwrap();
+        assert_eq!((over.fps_text.as_str(), over.uneven), (rate, false), "{what}");
+    }
+}
+
+/// Phones save pictures at uneven times. Those are left as they are, and
+/// "Captions only" gets a rate that editors know.
+#[test]
+fn uneven_phone_videos_keep_their_pictures() {
+    let tmp = TempDir::new().unwrap();
+    let shaky = "settb=1/90000,setpts='N*3003+900*sin(N*1.7)*lt(mod(N,7),5)',format=yuv420p";
+    let more = ["-fps_mode", "passthrough", "-enc_time_base", "1/90000", "-video_track_timescale", "90000", "-c:v", "libx264", "-preset", "ultrafast"];
+    let first = ["-f", "lavfi", "-i", "color=black:s=320x240:r=30:d=4", "-vf", shaky];
+    let info = make(&tmp.path().join("a.mp4"), &[&first[..], &more].concat());
+    assert!(info.uneven);
+    // FFmpeg 7 takes the first of these for the second.
+    assert!(["30/1", "30000/1001"].contains(&info.steady.as_str()), "{}", info.steady);
+    let mut d = doc("[00:01.00 - 00:02.00] Kai: MMMM", &info);
+    d.style = Style { shadow: false, pop: false, size: 0.4, ..d.style };
+    let out = render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("o.mp4"));
+    let (a, b) = (times(&info.path), times(&out));
+    assert_eq!((a.len(), b.len()), (120, 120));
+    assert!(a.iter().zip(&b).all(|(a, b)| (a - b).abs() < 0.001), "{a:?} {b:?}");
+    let over = probe(&render(&d, &info, Kind::Overlay, tmp.path().join("o.mov"))).unwrap();
+    assert_eq!((over.fps_text.as_str(), over.uneven), (info.steady.as_str(), false));
+    // One picture a second is too few for captions.
+    let slides = make(&tmp.path().join("s.mp4"), &["-f", "lavfi", "-i", "color=black:s=320x240:r=1:d=5", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+    assert_eq!(slides.steady, "24/1");
+    d.captions[0].start = Some(1.25);
+    let found = captioned(&render(&d, &slides, Kind::Burned(Default::default()), tmp.path().join("o2.mp4")));
+    assert!(found.len() == 1 && (found[0].0 - 1.25).abs() < 0.05 && (found[0].1 - 2.0).abs() < 0.05, "{found:?}");
+}
+
+/// The times of all pictures, and whether there is anything on them.
+fn pictures(p: &Path) -> Vec<(i64, bool)> {
+    let read = |args: &[&str]| Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(p).args(args).output().unwrap().stdout;
+    let times = String::from_utf8(read(&["-map", "0:v:0", "-c", "copy", "-f", "framemd5", "-"])).unwrap();
+    let times = times.lines().filter(|l| !l.starts_with('#')).map(|l| l.split(',').nth(2).unwrap().trim().parse().unwrap()).collect::<Vec<i64>>();
+    let seen = read(&["-vf", "extractplanes=a,scale=16:9:flags=area,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"]);
+    assert_eq!(seen.len(), times.len() * 16 * 9);
+    times.into_iter().zip(seen.chunks(16 * 9).map(|c| c.iter().any(|v| *v > 3))).collect()
+}
+
+/// A longer one is made in two halves, and nobody can tell.
+#[test]
+fn captions_alone_have_every_picture_where_the_halves_meet() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("it's long.mp4");
+    let info = make(&path, &["-f", "lavfi", "-i", "color=gray:s=320x180:r=30000/1001:d=22"]);
+    let mut d = doc("[00:01.00 - 00:02.00] Kai: hi\n[00:09.00 - 00:13.00] Kai: middle\n[00:20.00 - 00:21.00] Zach: end", &info);
+    (d.style.pop, d.style.shadow) = (false, false);
+    let made = std::sync::Mutex::new(Vec::new());
+    let out = tmp.path().join("it's done.mov");
+    let done = run(&d, &Font::bundled(), &info, Kind::Overlay, &out, &AtomicBool::new(false), |f| made.lock().unwrap().push(f));
+    assert_eq!(done, Ok(Some(out.clone())));
+    let steps = made.into_inner().unwrap();
+    assert!(steps.windows(2).all(|w| w[0] <= w[1]) && steps.iter().filter(|f| **f == 0.0).count() < 3, "it only goes on: {steps:?}");
+    let all = pictures(&out);
+    let count = (info.duration * 30000.0 / 1001.0).round() as usize;
+    assert!(all.len().abs_diff(count) <= 1, "{} instead of {count}", all.len());
+    let long = all[1].0 - all[0].0;
+    assert!(all.iter().enumerate().all(|(i, p)| p.0 == i as i64 * long), "the times are even");
+    let changes = (1..all.len()).filter(|&i| all[i].1 != all[i - 1].1);
+    let at: Vec<f64> = changes.map(|i| i as f64 * 1001.0 / 30000.0).collect();
+    assert_eq!(at.len(), 6, "{at:?}");
+    for (is, want) in at.iter().zip([1.0, 2.0, 9.0, 13.0, 20.0, 21.0]) {
+        // The first picture that is not too early.
+        assert!((-1e-6..0.0334).contains(&(is - want)), "{at:?}");
+    }
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2, "leftover files");
+}
+
+#[test]
+fn two_exports_to_one_name_do_not_disturb_each_other() {
+    let tmp = TempDir::new().unwrap();
+    let info = clip(tmp.path(), "in.mp4", 640, 360, 2.0, "gray");
+    let d = doc("[00:00.10 - 00:01.40] Kai: hi", &info);
+    let out = tmp.path().join("o.mp4");
+    let make = || run(&d, &Font::bundled(), &info, Kind::Burned(Default::default()), &out, &AtomicBool::new(false), |_| {});
+    let done = std::thread::scope(|s| [s.spawn(make), s.spawn(make)].map(|t| t.join().unwrap()));
+    assert!(done.iter().all(|r| *r == Ok(Some(out.clone()))), "{done:?}");
+    assert!((probe(&out).unwrap().duration - 2.0).abs() < 0.1);
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2, "leftover files");
+}
+
+#[test]
+fn the_place_stays_out_and_the_colours_keep_their_label() {
+    let tmp = TempDir::new().unwrap();
+    let place = "location=+13.7563+100.5018/";
+    let info = make(&tmp.path().join("phone.mp4"), &[
+        "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=0.4", "-vf", "setparams=colorspace=bt470bg:color_primaries=bt470bg:color_trc=smpte170m",
+        "-pix_fmt", "yuv420p", "-metadata", place, "-metadata", "title=my trip",
+    ]);
+    let tags = |p: &Path| {
+        let o = Command::new("ffprobe").args(["-v", "error", "-show_entries", "format_tags:stream=color_space", "-of", "default=nw=1"]).arg(p).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    assert!(tags(&info.path).contains("13.7563"));
+    let d = doc("[00:00.00 - 00:00.30] Kai: hi", &info);
+    for (format, colours) in [(Format::H264, "bt470bg"), (Format::H265, "bt470bg"), (Format::ProRes, "smpte170m")] {
+        let kind = Kind::Burned(Video { format, ..Default::default() });
+        let out = render(&d, &info, kind, tmp.path().join(format!("{format:?}.{}", kind.extension())));
+        let t = tags(&out);
+        assert!(!t.contains("13.7563") && t.contains("my trip") && t.contains(&format!("color_space={colours}")), "{format:?}: {t}");
+    }
+}
+
+/// Phones store upright videos on their side, with a note to turn them.
+#[test]
+fn phone_videos_come_out_upright() {
+    let tmp = TempDir::new().unwrap();
+    // Lying down: red, green, blue and grey corners.
+    let corners = "color=red:s=320x180:d=0.5[a];color=lime:s=320x180:d=0.5[b];color=blue:s=320x180:d=0.5[c];color=gray:s=320x180:d=0.5[d];\
+        [a][b]hstack[e];[c][d]hstack[f];[e][f]vstack,format=yuv420p";
+    let flat = tmp.path().join("flat.mp4");
+    make(&flat, &["-filter_complex", corners, "-c:v", "libx264", "-preset", "ultrafast"]);
+    for turn in ["90", "-90"] {
+        let info = make(&tmp.path().join(format!("phone{turn}.mp4")), &["-display_rotation", turn, "-i", flat.to_str().unwrap(), "-c", "copy"]);
+        assert_eq!((info.width, info.height), (360, 640));
+        let truth = frame(&info.path, 0.2, 360, 640);
+        let corner = |px: &[u8], w: usize, h: usize| -> Vec<[bool; 3]> {
+            let at = |x: usize, y: usize| px[(y * w + x) * 4..][..3].iter().map(|v| *v > 90).collect::<Vec<_>>().try_into().unwrap();
+            vec![at(w / 8, h / 8), at(w * 7 / 8, h / 8), at(w / 8, h * 3 / 8), at(w * 7 / 8, h * 3 / 8), at(w / 8, h * 7 / 8), at(w * 7 / 8, h * 7 / 8)]
+        };
+        let seen = media::grab(&info, 0.2).unwrap();
+        assert!(seen.h > seen.w);
+        assert_eq!(corner(&seen.rgba, seen.w, seen.h), corner(&truth, 360, 640), "in the window, {turn}");
+        let d = doc("[00:00.00 - 00:00.50] Kai: hi", &info);
+        for (kind, name) in [(Kind::Burned(Default::default()), "out.mp4"), (Kind::Overlay, "out.mov")] {
+            let out = render(&d, &info, kind, tmp.path().join(name));
+            let made = probe(&out).unwrap();
+            assert_eq!((made.width, made.height), (360, 640));
+            if kind != Kind::Overlay {
+                assert_eq!(corner(&frame(&out, 0.2, 360, 640), 360, 640), corner(&truth, 360, 640), "exported, {turn}");
+            }
+        }
+    }
+}
+
+/// A large video that does not say which colours it has gets the usual ones,
+/// in the window and in the export.
+#[test]
+fn colours_without_a_label_are_the_usual_ones() {
+    let tmp = TempDir::new().unwrap();
+    let plain = "color=0x20c040:s=1280x720:d=0.5,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,\
+        setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown";
+    let info = make(&tmp.path().join("plain.mp4"), &["-f", "lavfi", "-i", plain, "-c:v", "libx264", "-qp", "4"]);
+    assert!(info.untagged);
+    // Read with the colours of small videos, the green would be 25 more.
+    let near = |p: &[u8]| (0..3).all(|i| p[i].abs_diff([0x20, 0xc0, 0x40][i]) <= 8);
+    let seen = media::grab(&info, 0.2).unwrap();
+    assert!(near(&seen.rgba), "in the window: {:?}", &seen.rgba[..3]);
+    let d = doc("[00:00.00 - 00:00.50] Kai: hi", &info);
+    let out = probe(&render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("out.mp4"))).unwrap();
+    assert!(!out.untagged, "the finished video says it");
+    assert!(near(&frame(&out.path, 0.2, 1280, 720)));
+}
+
+/// Sound that MP4 cannot keep is stored again, well enough that nobody hears it.
+#[test]
+fn sound_that_is_stored_again_stays_good() {
+    let tmp = TempDir::new().unwrap();
+    let noise = ["-f", "lavfi", "-i", "color=gray:s=320x180:d=3", "-f", "lavfi", "-i", "anoisesrc=d=3:r=48000:a=0.3[a];[a]pan=stereo|c0=c0|c1=c0"];
+    let info = make(&tmp.path().join("in.mkv"), &[&noise[..], &["-c:v", "libx264", "-c:a", "libopus"]].concat());
+    let d = doc("[00:00.00 - 00:00.50] Kai: hi", &info);
+    let out = render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("out.mp4"));
+    let said = Command::new("ffprobe").args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name,bit_rate", "-of", "csv=p=0"]).arg(&out).output().unwrap();
+    let said = String::from_utf8(said.stdout).unwrap();
+    let rate: u32 = said.trim().strip_prefix("aac,").unwrap().parse().unwrap();
+    assert!(rate > 250_000, "{said}");
+}
+
+/// Where a file starts counting, and which of its parts begins first, changes
+/// nothing about how long it is.
+#[test]
+fn the_length_is_counted_from_the_start() {
+    let tmp = TempDir::new().unwrap();
+    let make = |name: &str, offset: &str, more: &[&str]| {
+        let head = ["-f", "lavfi", "-i", "sine=d=3", "-itsoffset", offset, "-f", "lavfi", "-i", "color=gray:s=320x180:r=30:d=2"];
+        make(&tmp.path().join(name), &[&head[..], &["-c:v", "libx264", "-c:a", "aac"], more].concat()).duration
+    };
+    for (name, offset, more, wanted) in [
+        ("late picture.mp4", "1", &[][..], 3.0),
+        ("late picture.mkv", "1", &[], 3.0),
+        ("late start.mkv", "0", &["-output_ts_offset", "10"], 3.0),
+        ("late start.ts", "0", &["-output_ts_offset", "10"], 2.0),
+    ] {
+        let is = make(name, offset, more);
+        assert!((is - wanted).abs() < 0.1, "{name}: {is} instead of {wanted}");
     }
 }

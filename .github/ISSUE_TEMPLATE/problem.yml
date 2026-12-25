@@ -1,0 +1,38 @@
+name: Something went wrong
+description: CUE closed, looked wrong, or did not do what you expected
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, and what did you expect? A picture of the window helps a lot.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of CUE
+      description: It is at the bottom of the menu.
+      placeholder: "1.4.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Computer
+      options: [Windows 11, Windows 10, Linux]
+    validations:
+      required: true
+  - type: input
+    id: card
+    attributes:
+      label: Graphics card, if you know it
+      placeholder: AMD, NVIDIA or Intel
+  - type: textarea
+    id: crash
+    attributes:
+      label: What crash.txt says, if there is one
+      description: |
+        Windows: paste `%LOCALAPPDATA%\CUE` into the address bar of File Explorer. Linux: `~/.local/share/CUE`.
+        This page is public, so take out anything private, such as names in folders.
+      render: text

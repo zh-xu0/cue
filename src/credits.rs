@@ -1,4 +1,5 @@
 //! Everyone whose work CUE uses. Shown in the app; CREDITS.md lists the same.
+use std::sync::LazyLock;
 
 pub struct Credit {
     pub name: &'static str,
@@ -14,13 +15,16 @@ const fn c(
     Credit { name, by, used_for, licence, url }
 }
 
+pub const SOURCE: &str = "https://github.com/zh-xu0/CUE";
+
 pub const CREDITS: &[(&str, &[Credit])] = &[
     ("Theme", &[
         c("Catppuccin", "Catppuccin", "the colours of the interface: Macchiato (dark) and Latte (light)", "MIT", "https://github.com/catppuccin/catppuccin"),
     ]),
     ("Speech recognition", &[
         c("Cohere Transcribe 2.0 nano", "Cohere", "the speech model for English", "Apache 2.0", "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano"),
-        c("transcribe.cpp", "the transcribe.cpp authors", "running that model on your computer, and the converted model", "MIT", "https://github.com/handy-computer/transcribe.cpp"),
+        c("transcribe.cpp", "the transcribe.cpp authors", "running that model on your computer", "MIT", "https://github.com/handy-computer/transcribe.cpp"),
+        c("Cohere Transcribe 2.0 nano for transcribe.cpp", "handy-computer", "the converted copy of that model, which CUE downloads", "Apache 2.0", "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf"),
         c("Whisper", "OpenAI", "the speech models for other languages", "MIT", "https://github.com/openai/whisper"),
         c("whisper.cpp", "the ggml authors", "running Whisper on your computer, and the converted models", "MIT", "https://github.com/ggml-org/whisper.cpp"),
     ]),
@@ -38,7 +42,7 @@ pub const CREDITS: &[(&str, &[Credit])] = &[
         c("libass", "the libass contributors", "drawing captions in exports, inside FFmpeg", "ISC", "https://github.com/libass/libass"),
         c("x264", "the x264 project", "encoding exported videos, inside FFmpeg", "GPL 2 or later", "https://www.videolan.org/developers/x264.html"),
         c("x265", "MulticoreWare and the x265 contributors", "encoding exported videos in H.265, inside FFmpeg", "GPL 2 or later", "https://github.com/Multicorewareinc/x265"),
-        c("FFmpeg-Builds", "BtbN and contributors", "the ready-made Windows build of FFmpeg", "MIT (build scripts)", "https://github.com/BtbN/FFmpeg-Builds"),
+        c("FFmpeg-Builds", "BtbN and contributors", "the ready-made Windows build of FFmpeg", "MIT (build scripts)", "https://github.com/FFmpeg-Builds/FFmpeg-Builds"),
     ]),
     ("App", &[
         c("egui and eframe", "Emil Ernerfeldt and contributors", "the interface", "MIT or Apache 2.0", "https://github.com/emilk/egui"),
@@ -55,8 +59,11 @@ pub const CREDITS: &[(&str, &[Credit])] = &[
     ]),
 ];
 
-/// Full licence texts of everything compiled into CUE. Made by scripts/third-party.py.
-pub const LICENCES: &str = include_str!("../licences/THIRD-PARTY-LICENCES.txt");
+/// The licence of CUE, then those of everything compiled into it, which scripts/third-party.py collects.
+pub static LICENCES: LazyLock<Vec<&str>> = LazyLock::new(|| {
+    let others = include_str!("../licences/THIRD-PARTY-LICENCES.txt");
+    include_str!("../LICENSE").lines().chain(["", ""]).chain(others.lines()).collect()
+});
 
 #[cfg(test)]
 mod tests {
@@ -76,10 +83,13 @@ mod tests {
 
     #[test]
     fn licence_file_covers_the_named_parts() {
+        let all = LICENCES.join("\n");
+        assert!(all.trim_start().starts_with("GNU GENERAL PUBLIC LICENSE"), "CUE's own licence comes first");
         for s in ["Copyright (c) 2021 Catppuccin", "Copyright (c) 2022 OpenAI", "The transcribe.cpp authors", "Silero", "miniz", "The ggml authors", "The Anton Project Authors",
             "UBUNTU FONT LICENCE", "Source Foundry Authors", "John Slegers", "Twitter, Inc", "egui 0.38", "cpal 0.18",
-            "The Chromium Authors", "Copyright 2024 Mozilla Foundation", "Jeffrey Quesnelle and Bowen Peng", "Sean Barrett", "miniaudio"] {
-            assert!(LICENCES.contains(s), "missing: {s}");
+            "The Chromium Authors", "Copyright 2024 Mozilla Foundation", "Jeffrey Quesnelle and Bowen Peng", "Sean Barrett", "miniaudio",
+            "Lockless Inc.", "Copyright 2011 Canonical Ltd.", "The Crossbeam Project Developers", "used under Apache-2.0"] {
+            assert!(all.contains(s), "missing: {s}");
         }
     }
 }

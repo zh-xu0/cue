@@ -15,7 +15,7 @@ fn run(c: std::process::Command, cancel: &AtomicBool, name: &str) -> Result<(), 
 fn run_into(mut c: std::process::Command, cancel: &AtomicBool, name: &str, output: Stdio) -> Result<(), String> {
     c.stdin(Stdio::null()).stdout(output).stderr(Stdio::piped());
     tools::bind(&mut c);
-    let mut child = c.spawn().map_err(|e| format!("Could not start {name}: {e}"))?;
+    let mut child = c.spawn().map_err(|e| tools::no_start(name, &e))?;
     tools::tie(&child);
     let mut err = child.stderr.take().unwrap();
     let log = std::thread::spawn(move || {
@@ -74,7 +74,7 @@ pub fn transcribe(
         .arg(tools::absolute(video))
         .args(["-map", &format!("0:a:{sound}"), "-af", &format!("{},{HISS}", crate::media::IN_STEP), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "audio.wav"]);
     run(c, cancel, "ffmpeg")?;
-    say(&format!("Listening to {} of speech", crate::ui::clock(duration)));
+    say(&format!("Listening to {} of sound", crate::ui::short_clock(duration)));
     // One for each real core. Using the second half of every core as well makes
     // both programs two to four times slower.
     let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 8)).to_string();
@@ -92,7 +92,7 @@ pub fn transcribe(
         // Aligned word times; Whisper's ordinary ones can be a second or more early.
         .args(["--dtw", preset, "-nfa"]);
     run(c, cancel, model.program())?;
-    let json = std::fs::read(tmp.path().join("words.json")).map_err(|e| format!("Whisper gave no result: {e}"))?;
+    let json = std::fs::read(tmp.path().join("words.json")).map_err(|e| format!("CUE could not hear any words in this video. Try again, or tap along instead.\n\nWhisper gave no result: {e}"))?;
     parse_words(&json)
 }
 
@@ -205,7 +205,7 @@ mod tests {
         let (w, _) = parse_words(&j).unwrap();
         let all: String = w.iter().map(|w| w.text.as_str()).collect();
         assert_eq!(all, "你好");
-        assert_eq!(phrases(&w)[0].0, "你好");
+        assert_eq!(phrases(&w, false)[0].0, "你好");
     }
 
     /// Listens to a real video in English. Needs both helper programs and models:
@@ -219,7 +219,7 @@ mod tests {
             let clock = std::time::Instant::now();
             let (words, found) = transcribe(Path::new(&video), 0, model, language, 0.0, &AtomicBool::new(false), |_| ()).unwrap();
             println!("{model:?}: {} words in {:?}", words.len(), clock.elapsed());
-            phrases(&words).iter().for_each(|(t, a, b)| println!("{a:.2} {b:.2} {t}"));
+            phrases(&words, false).iter().for_each(|(t, a, b)| println!("{a:.2} {b:.2} {t}"));
             assert!(!words.is_empty() && found == "en");
         }
     }

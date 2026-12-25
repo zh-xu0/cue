@@ -117,6 +117,46 @@ impl Home {
     fn staged(&self, version: &str) -> PathBuf {
         self.update().join(format!("CUE-{version}"))
     }
+    /// The size and name of every file of that version, written last.
+    fn list(&self, version: &str) -> PathBuf {
+        self.update().join(format!("CUE-{version}.list"))
+    }
+    /// Whether every file of the waiting version is still there. It may have
+    /// waited for days, and virus scanners like to take new files away.
+    fn complete(&self, version: &str) -> bool {
+        let Ok(list) = std::fs::read_to_string(self.list(version)) else { return false };
+        let there = |line: &str| {
+            let (size, name) = line.split_once(' ')?;
+            let file = std::fs::metadata(self.staged(version).join(name)).ok()?;
+            (file.is_file() && file.len() == size.parse::<u64>().ok()?).then_some(())
+        };
+        !list.is_empty() && list.lines().all(|l| there(l).is_some())
+    }
+    /// Removes a waiting version, so that it can be fetched again.
+    fn discard(&self, version: &str) {
+        let _ = std::fs::remove_file(self.list(version));
+        let _ = std::fs::remove_dir_all(self.staged(version));
+    }
+    /// Another CUE is putting a version in place right now, so some of its
+    /// files are not here any more. The old ones are in a new folder then.
+    fn installing(&self) -> bool {
+        let fresh = |e: &std::fs::DirEntry| age(e).is_some_and(|a| a < Duration::from_secs(60));
+        std::fs::read_dir(self.update()).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("old-") && fresh(&e))
+    }
+    /// Whether that version waits for CUE to restart. One with missing files
+    /// does not.
+    fn waits(&self, version: &str) -> bool {
+        let there = || self.staged(version).is_dir();
+        if there() && !self.complete(version) && !self.installing() {
+            self.discard(version);
+        }
+        there()
+    }
+}
+
+/// How long ago it was changed.
+fn age(e: &std::fs::DirEntry) -> Option<Duration> {
+    e.metadata().and_then(|m| m.modified()).ok()?.elapsed().ok()
 }
 
 pub struct Updater {
@@ -159,7 +199,7 @@ impl Updater {
         std::thread::spawn(move || {
             let found = match download::read(&source).and_then(|text| parse(&text)) {
                 Ok(r) if !newer(&r.version, VERSION) => State::Newest,
-                Ok(r) if home.is_some_and(|h| h.staged(&r.version).is_dir()) => State::Ready(r),
+                Ok(r) if home.is_some_and(|h| h.waits(&r.version)) => State::Ready(r),
                 Ok(r) => State::Found(r),
                 Err(_) => State::NoAnswer,
             };
@@ -188,7 +228,7 @@ impl Updater {
             let work = || {
                 // Better to find out now than after a long download.
                 std::fs::create_dir_all(home.update()).and_then(|()| tools::TempDir::inside(&home.update())).map_err(|e| {
-                    format!("CUE may not change its own folder. Move the CUE folder somewhere else, such as Documents, and try again.\n\n{e}")
+                    format!("CUE is not allowed to change its own folder. Move the CUE folder somewhere else, such as Documents, and try again.\n\n{e}")
                 })?;
                 let zip = tools::data_dir().join("updates").join(format!("CUE-{}.zip", release.version));
                 download::download("The update", &file.url, &zip, &file.sha, &cancel, |d| set(State::Fetching(release.clone(), Some(d))))?;
@@ -230,16 +270,39 @@ impl Drop for Updater {
 static PLAN: Mutex<Option<(Home, String, Option<PathBuf>)>> = Mutex::new(None);
 
 /// Called when the window is gone. Installs the update if somebody asked for
-/// it, and starts CUE again. Returns what went wrong.
-pub fn finish() -> Option<String> {
-    let (home, version, open) = PLAN.lock().unwrap().take()?;
-    let mut problem = install(&home, &version, Duration::from_secs(8)).err().map(|e| {
-        format!("CUE {version} could not be installed, so you still have CUE {}. Close other CUE windows and try again.\n\n{e}", label())
-    });
-    if let Err(e) = std::process::Command::new(home.folder.join(&home.program)).args(open).spawn() {
-        problem.get_or_insert(format!("CUE could not start again by itself. Please open it.\n\n{e}"));
+/// it, and starts CUE again. What went wrong is told before that, or the new
+/// window would hide it.
+pub fn finish(tell: impl Fn(&str)) {
+    let Some((home, version, open)) = PLAN.lock().unwrap().take() else { return };
+    if let Err(e) = put_in_place(&home, &version, Duration::from_secs(8)) {
+        tell(&e);
     }
-    problem
+    if let Err(e) = std::process::Command::new(home.folder.join(&home.program)).args(open).spawn() {
+        tell(&format!("CUE could not start again by itself. Please open it.\n\n{e}"));
+    }
+}
+
+fn put_in_place(home: &Home, version: &str, wait: Duration) -> Result<(), String> {
+    let start = std::time::Instant::now();
+    while home.installing() && start.elapsed() < wait {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if !home.staged(version).is_dir() {
+        return Ok(()); // another CUE window has installed it already
+    }
+    if !home.complete(version) {
+        if !home.installing() {
+            home.discard(version);
+        }
+        return Err(format!(
+            "Some files of CUE {version} are gone, so it was not installed and you still have CUE {}. Perhaps a virus scanner took them away. \
+             You can download it again: click \"Update\" at the top of the window.",
+            label()
+        ));
+    }
+    install(home, version, wait).map_err(|e| {
+        format!("CUE {version} could not be installed, so you still have CUE {}. Close other CUE windows and try again.\n\n{e}", label())
+    })
 }
 
 /// Removes what earlier updates left behind.
@@ -259,12 +322,13 @@ fn tidy(home: &Home, version: &str) -> bool {
     let mut done = true;
     for e in std::fs::read_dir(home.update()).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        let used = name.strip_prefix("CUE-").is_some_and(|v| number(v).is_some() && !newer(v, version));
-        // Another window may be unpacking right now.
-        let age = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-        let stale = name.starts_with("cue-") && age.is_some_and(|a| a > Duration::from_secs(86_400));
-        if name.starts_with("old-") || used || stale {
-            done &= std::fs::remove_dir_all(e.path()).is_ok();
+        let used = name.strip_prefix("CUE-").map(|v| v.trim_end_matches(".list")).is_some_and(|v| number(v).is_some() && !newer(v, version));
+        // Another window may be unpacking or installing right now. It may still
+        // need the old files, to put them back.
+        let stale = (name.starts_with("cue-") || name.starts_with("old-")) && age(&e).is_some_and(|a| a > Duration::from_secs(86_400));
+        if name.starts_with("done-") || used || stale {
+            let gone = if e.path().is_dir() { std::fs::remove_dir_all(e.path()) } else { std::fs::remove_file(e.path()) };
+            done &= gone.is_ok();
         }
     }
     // Only goes if it is empty.
@@ -359,6 +423,7 @@ fn unpack(zip: &Path, home: &Home, version: &str) -> Result<(), String> {
     let tmp = tools::TempDir::inside(&home.update()).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(std::fs::File::open(zip).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let new = tmp.path().join(FOLDER);
+    let mut list = String::new();
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).map_err(|e| e.to_string())?;
         // Nothing may land outside the folder.
@@ -372,14 +437,20 @@ fn unpack(zip: &Path, home: &Home, version: &str) -> Result<(), String> {
         }
         std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| e.to_string())?;
         let mut out = std::fs::File::create(&to).map_err(|e| e.to_string())?;
-        std::io::copy(&mut f, &mut out).and_then(|_| out.sync_all()).map_err(|e| e.to_string())?;
+        let size = std::io::copy(&mut f, &mut out).and_then(|n| out.sync_all().map(|()| n)).map_err(|e| e.to_string())?;
+        if let Some(name) = to.strip_prefix(&new).ok().and_then(Path::to_str) {
+            list += &format!("{size} {name}\n");
+        }
     }
     if !new.join(PROGRAM).is_file() || !new.join("tools").is_dir() {
         return Err("the zip is not complete".into());
     }
-    let staged = home.staged(version);
-    let _ = std::fs::remove_dir_all(&staged);
-    patient(Duration::from_secs(5), || std::fs::rename(&new, &staged)).map_err(|e| e.to_string())
+    home.discard(version);
+    std::fs::write(home.list(version), list).map_err(|e| e.to_string())?;
+    patient(Duration::from_secs(5), || std::fs::rename(&new, home.staged(version))).map_err(|e| {
+        home.discard(version);
+        e.to_string()
+    })
 }
 
 /// Tries again for a while: a virus scanner, or a helper that is just closing,
@@ -433,6 +504,9 @@ fn install(home: &Home, version: &str, wait: Duration) -> Result<(), String> {
         let _ = std::fs::remove_dir(&old);
     } else {
         let _ = std::fs::remove_dir(&staged);
+        let _ = std::fs::remove_file(home.list(version));
+        // Only now does nobody need the old files any more.
+        let _ = std::fs::rename(&old, home.update().join(format!("done-{nanos}")));
     }
     result
 }
@@ -536,6 +610,74 @@ mod tests {
         assert_eq!((get(&home.folder, "Captions.exe"), get(&home.folder, "tools/a.dll")), ("new".into(), "new".into()));
         assert!(install(&home, "9.0.0", Duration::ZERO).is_err(), "nothing is waiting any more");
         assert_eq!(get(&home.folder, "Captions.exe"), "new");
+        // The second of two windows that both offered it says nothing.
+        assert_eq!(put_in_place(&home, "9.0.0", Duration::ZERO), Ok(()));
+    }
+
+    #[test]
+    fn a_waiting_update_that_lost_a_file_is_not_installed() {
+        let tmp = TempDir::new().unwrap();
+        let zip = tmp.path().join("u.zip");
+        make_zip(&zip, &[("CUE/CUE.exe", "new"), ("CUE/tools/a.dll", "new"), ("CUE/tools/sub/b.dll", "new")]);
+        for lost in ["CUE.exe", "tools/sub/b.dll"] {
+            let home = old_copy(&tmp.path().join(lost.replace('/', "-")));
+            std::fs::create_dir(home.update()).unwrap();
+            unpack(&zip, &home, "9.0.0").unwrap();
+            assert!(home.complete("9.0.0"));
+            std::fs::remove_file(home.staged("9.0.0").join(lost)).unwrap();
+            assert!(!home.complete("9.0.0"));
+            assert!(put_in_place(&home, "9.0.0", Duration::ZERO).unwrap_err().contains("download it again"));
+            assert_eq!((get(&home.folder, "Captions.exe"), get(&home.folder, "tools/a.dll")), ("old".into(), "old".into()));
+            assert!(!home.staged("9.0.0").exists(), "it can be fetched again");
+            unpack(&zip, &home, "9.0.0").unwrap();
+            assert_eq!(put_in_place(&home, "9.0.0", Duration::ZERO), Ok(()));
+            assert_eq!(get(&home.folder, "Captions.exe"), "new");
+        }
+    }
+
+    /// The first window has moved some of the files, and waits for the next one.
+    #[test]
+    fn a_second_window_leaves_an_update_alone_that_is_being_installed() {
+        let tmp = TempDir::new().unwrap();
+        let home = old_copy(&tmp.path().join("CUE"));
+        std::fs::create_dir(home.update()).unwrap();
+        let zip = tmp.path().join("u.zip");
+        make_zip(&zip, &[("CUE/CUE.exe", "new"), ("CUE/READ ME.txt", "new"), ("CUE/tools/a.dll", "new")]);
+        unpack(&zip, &home, "9.0.0").unwrap();
+        let old = home.update().join("old-1");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::rename(home.staged("9.0.0").join("READ ME.txt"), home.folder.join("READ ME.txt")).unwrap();
+        assert!(home.waits("9.0.0") && home.staged("9.0.0").join("CUE.exe").is_file());
+        assert!(put_in_place(&home, "9.0.0", Duration::ZERO).is_err() && home.staged("9.0.0").join("CUE.exe").is_file());
+        // The second one is closed as well, and installs nothing before the first is done.
+        let first = std::thread::spawn({
+            let (home, old) = (home.clone(), old.clone());
+            move || {
+                std::thread::sleep(Duration::from_millis(300));
+                home.discard("9.0.0");
+                std::fs::rename(old, home.update().join("done-1")).unwrap();
+            }
+        });
+        assert_eq!(put_in_place(&home, "9.0.0", Duration::from_secs(20)), Ok(()));
+        first.join().unwrap();
+        // One that was given up long ago is fetched again.
+        unpack(&zip, &home, "9.0.0").unwrap();
+        std::fs::create_dir(&old).unwrap();
+        std::fs::remove_file(home.staged("9.0.0").join("READ ME.txt")).unwrap();
+        tools::age(&old, 1);
+        assert!(!home.waits("9.0.0") && !home.staged("9.0.0").exists());
+    }
+
+    /// Somebody opens CUE again while the update still waits for a file.
+    #[test]
+    fn cleaning_up_leaves_the_old_files_of_an_unfinished_update() {
+        let tmp = TempDir::new().unwrap();
+        let home = old_copy(&tmp.path().join("CUE"));
+        put(&home.update(), &[("old-1/tools/ffmpeg.exe", "old"), ("done-2/tools/ffmpeg.exe", "old")]);
+        assert!(tidy(&home, "1.0.0"));
+        assert!(home.update().join("old-1/tools/ffmpeg.exe").is_file() && !home.update().join("done-2").exists());
+        tools::age(&home.update().join("old-1"), 7);
+        assert!(tidy(&home, "1.0.0") && !home.update().exists());
     }
 
     #[test]

@@ -26,6 +26,11 @@ impl Typing {
     }
 }
 
+/// The text box that lies over a caption.
+pub fn field(id: u64) -> egui::Id {
+    egui::Id::unique("typing on the video").with(id)
+}
+
 /// Where a caption goes that is not on the screen now, or that has no words yet.
 pub fn place(app: &mut App, id: u64) -> Option<Placed> {
     let c = app.caption(id)?;
@@ -172,7 +177,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, view: Rect, k: f32, p: &Placed) ->
     let size = galley.size() + vec2(3.0 * fs.max(16.0), 0.0);
     let area = Rect::from_min_size(pos2(view.left() + p.x * k - size.x / 2.0, top), size);
 
-    let field = egui::Id::unique("typing on the video").with(id);
+    let field = field(id);
     let first = !std::mem::replace(&mut typing.begun, true);
     if first {
         let origin = pos2(area.center().x - galley.size().x / 2.0, top);

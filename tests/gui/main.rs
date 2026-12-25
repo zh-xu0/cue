@@ -1,8 +1,13 @@
 //! Drives the real interface headlessly. Set CUE_SHOTS to a folder to keep
 //! screenshots, and CUE_CLIP to use a particular landscape video.
+mod daily;
 mod features;
 mod fixes;
+mod gaps;
 mod habits;
+mod keys;
+mod looks;
+mod losses;
 mod repairs;
 mod typing;
 mod updates;
@@ -20,13 +25,31 @@ use std::time::{Duration, Instant};
 type H = Harness<'static, Option<App>>;
 
 fn setup() {
-    // Keep the tests away from the real settings folder.
+    // Keep the tests away from the real settings folder. CUE itself removes
+    // folders with such a name after two days, so none is left behind.
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let d = std::env::temp_dir().join(format!("cue-gui-test-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("cue-{}-0-0", std::process::id()));
+        // An earlier run may have had the same number.
+        let _ = std::fs::remove_dir_all(&d);
         std::env::set_var("XDG_DATA_HOME", &d);
         std::env::set_var("LOCALAPPDATA", &d);
+        choose_driver();
     });
+}
+
+/// Many windows at once lock up the NVIDIA driver for Linux, and the tests would
+/// never end. So they use another one if there is one. CUE itself does not draw this way.
+fn choose_driver() {
+    if !cfg!(target_os = "linux") || std::env::var_os("VK_DRIVER_FILES").is_some() {
+        return;
+    }
+    let folders = ["/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d"];
+    let all = folders.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).map(|e| e.path());
+    let others: Vec<PathBuf> = all.filter(|p| !p.to_string_lossy().contains("nvidia")).collect();
+    if !others.is_empty() {
+        std::env::set_var("VK_DRIVER_FILES", std::env::join_paths(others).unwrap());
+    }
 }
 
 fn clip(dir: &Path, name: &str, size: &str, secs: u32) -> PathBuf {
@@ -279,7 +302,7 @@ fn landscape_flow() {
     shot(&mut h, "7-export-prores");
     click(&mut h, "MP4 (H.265)");
     click(&mut h, "Smaller file");
-    click(&mut h, "Use the AMD card");
+    click(&mut h, "Use the AMD card (much faster, larger file)");
     assert!(app(&mut h).settings.use_card);
     shot(&mut h, "7-export-h265");
     let v = app(&mut h).settings.export;
@@ -376,7 +399,7 @@ fn written_captions_and_number_keys() {
         h.run_steps(4);
     }
     shot(&mut h, "17-people");
-    h.get_all_by_label("Remove").last().unwrap().click();
+    h.get_all_by_label_contains("Remove ").last().unwrap().click();
     h.run_steps(4);
     assert_eq!(app(&mut h).doc.speakers.len(), 2);
     click(&mut h, "Continue");
@@ -468,7 +491,7 @@ fn shortcuts_are_listed() {
     h.run_steps(3);
     click(&mut h, "Shortcuts");
     assert_eq!(app(&mut h).dialog, Some(Dialog::Shortcuts));
-    h.get_by_label("Set who said it, then play the next");
+    h.get_by_label("Who said it, also while it plays");
     settle(&mut h);
     shot(&mut h, "22-shortcuts");
     click(&mut h, "Close");
@@ -509,14 +532,15 @@ fn panels_can_be_resized() {
     h.set_size(vec2(960.0, 480.0));
     h.run_steps(4);
     shot(&mut h, "27-menu-small-window");
-    assert!(h.get_by_label_contains("Version ").rect().bottom() < 476.0, "all of it fits in the smallest window");
+    let end = h.get_by_label_contains("Version ").rect().bottom();
+    assert!(end < 476.0, "all of it fits in the smallest window: {end}");
     h.set_size(vec2(1360.0, 860.0));
     app(&mut h).info = small;
     h.run_steps(3);
     h.key_press(Key::Escape);
     click(&mut h, "People");
     shot(&mut h, "28-people");
-    h.get_all_by_label("Change colour").next().unwrap().click();
+    h.get_all_by_label_contains("Colour of ").next().unwrap().click();
     settle(&mut h);
     shot(&mut h, "29-colour");
     h.key_press(Key::Escape);

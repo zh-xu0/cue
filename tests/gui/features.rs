@@ -121,7 +121,7 @@ fn find_and_replace() {
     shot(&mut h, "43-find");
     app(&mut h).find.as_mut().unwrap().with = "cash".into();
     h.run_steps(2);
-    click(&mut h, "All");
+    click(&mut h, "Replace all");
     let texts: Vec<_> = app(&mut h).doc.captions.iter().map(|c| c.text.clone()).collect();
     assert_eq!(texts, ["we need cash right now", "no cash", "give it", "monkey cash"]);
     app(&mut h).undo(false);
@@ -293,7 +293,7 @@ fn any_installed_font_can_be_chosen() {
     assert!(app(&mut h).font.bold && app(&mut h).font_note.is_none());
     shot(&mut h, "35-font-chosen");
     // An installed one with several weights, found by typing.
-    let family = app(&mut h).fonts.families.as_ref().unwrap().iter().find(|f| f.faces.len() > 2 && f.name.is_ascii()).cloned();
+    let family = app(&mut h).fonts.families.as_ref().unwrap().iter().find(|f| f.faces.len() > 2 && f.name.is_ascii() && f.letters & cue::fonts::ENGLISH != 0).cloned();
     if let Some(f) = family {
         app(&mut h).fonts.search = f.name.clone();
         settle(&mut h);
@@ -334,7 +334,7 @@ fn transcripts_are_exported() {
     let ok = Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0"]).arg(&out).output().unwrap();
     assert_eq!(ok.stdout.trim_ascii(), b"subrip");
     click(&mut h, "Export");
-    click(&mut h, "Include names");
+    click(&mut h, "Include who is speaking");
     app(&mut h).export_words(cue::transcript::Form::Vtt, &d.path().join("out.vtt"));
     assert!(!std::fs::read_to_string(d.path().join("out.vtt")).unwrap().contains("Kai"));
     app(&mut h).export_words(cue::transcript::Form::Srt, &d.path().join("missing/out.srt"));
@@ -360,7 +360,7 @@ fn all_settings_can_be_reset() {
     app(&mut h).remember_people();
     let a = app(&mut h);
     (a.doc.style.size, a.doc.style.back, a.doc.speakers[0].color) = (0.2, true, [9, 8, 7]);
-    (a.volume, a.speed, a.scope, a.export_as, a.language) = (0.1, 2.0, Scope::Caption, ExportAs::Transcript, "th");
+    (a.volume, a.speed, a.scope, a.settings.export_as, a.language) = (0.1, 2.0, Scope::Caption, ExportAs::Transcript, "th");
     (a.settings.sizes.left, a.settings.use_card, a.settings.export.small) = (Some(300.0), true, true);
     a.settings.no_update_check = true;
     a.set_light(true);
@@ -382,10 +382,10 @@ fn all_settings_can_be_reset() {
     let a = app(&mut h);
     assert!(!cue::ui::is_light() && a.settings.sizes == fresh.settings.sizes && a.settings.export == fresh.settings.export);
     assert!(!a.settings.light && !a.settings.use_card && !a.settings.no_update_check);
-    assert_eq!((a.volume, a.speed, a.scope, a.export_as, a.language), (fresh.volume, fresh.speed, fresh.scope, fresh.export_as, fresh.language));
+    assert_eq!((a.volume, a.speed, a.scope, a.settings.export_as, a.language), (fresh.volume, fresh.speed, fresh.scope, fresh.settings.export_as, fresh.language));
     // Work stays, and the look of this video can be brought back.
     assert_eq!((&a.doc.captions, &a.doc.speakers), (&before.captions, &before.speakers));
-    assert!(a.settings.friends.len() == 3 && a.settings.recent.len() == 1);
+    assert_eq!((a.settings.friends.len(), a.settings.recent.len()), (3, 1), "{:?} {:?}", a.settings.friends, a.settings.recent);
     assert_eq!(a.doc.style, Style::default());
     a.undo(false);
     assert_eq!(a.doc.style, before.style);

@@ -13,7 +13,8 @@ CUE is made by Zachary Xu and is under the [GNU GPL, version 3 or later](LICENSE
 | Name | By | Used for | Licence |
 |---|---|---|---|
 | [Cohere Transcribe 2.0 nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | Cohere | the speech model for English | Apache 2.0 |
-| [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) | the transcribe.cpp authors | running that model on your computer, and the converted model | MIT |
+| [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) | the transcribe.cpp authors | running that model on your computer | MIT |
+| [Cohere Transcribe 2.0 nano for transcribe.cpp](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) | handy-computer | the converted copy of that model, which CUE downloads | Apache 2.0 |
 | [Whisper](https://github.com/openai/whisper) | OpenAI | the speech models for other languages | MIT |
 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | the ggml authors | running Whisper on your computer, and the converted models | MIT |
 
@@ -37,7 +38,7 @@ CUE is made by Zachary Xu and is under the [GNU GPL, version 3 or later](LICENSE
 | [libass](https://github.com/libass/libass) | the libass contributors | drawing captions in exports, inside FFmpeg | ISC |
 | [x264](https://www.videolan.org/developers/x264.html) | the x264 project | encoding exported videos, inside FFmpeg | GPL 2 or later |
 | [x265](https://github.com/Multicorewareinc/x265) | MulticoreWare and the x265 contributors | encoding exported videos in H.265, inside FFmpeg | GPL 2 or later |
-| [FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) | BtbN and contributors | the ready-made Windows build of FFmpeg | MIT (build scripts) |
+| [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds) | BtbN and contributors | the ready-made Windows build of FFmpeg | MIT (build scripts) |
 
 ## App
 

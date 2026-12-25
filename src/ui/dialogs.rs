@@ -1,7 +1,7 @@
 //! Transcript, colours, timing, export and error windows.
-use super::{accent, card, clock, heading, muted, named, note, plain, primary, small_heading, switch, tabs, warn};
+use super::{accent, card, clock, heading, muted, named, note, plain, primary, small_heading, switch_row, tabs, warn};
 use crate::app::{App, Ask, Dialog, ExportAs, Tab};
-use crate::credits::{CREDITS, LICENCES};
+use crate::credits::{CREDITS, LICENCES, SOURCE};
 use crate::export::{Format, Kind, State, Video};
 use crate::timing::{Model, Status, LANGUAGES};
 use crate::transcript::Form;
@@ -16,6 +16,19 @@ fn modal(id: Id) -> egui::Modal {
     egui::Modal::new(id).frame(frame.stroke(egui::Stroke::new(1.0, super::line())))
 }
 
+/// Whether this window has been open for a moment. The second click of a
+/// double-click on the button that opened it is not meant for it.
+fn settled(ctx: &egui::Context, window: Id) -> bool {
+    let (id, now) = (Id::unique("opened"), ctx.input(|i| i.time));
+    ctx.data_mut(|d| {
+        let old = d.get_temp_mut_or(id, (window, now));
+        if old.0 != window {
+            *old = (window, now);
+        }
+        now - old.1 > 0.5
+    })
+}
+
 /// The part of a window that scrolls if the screen is too low for all of it.
 /// `other` is the height of everything above and below, with the margins.
 fn middle<R>(ui: &mut egui::Ui, other: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -25,7 +38,9 @@ fn middle<R>(ui: &mut egui::Ui, other: f32, add: impl FnOnce(&mut egui::Ui) -> R
     let area = egui::ScrollArea::vertical().id_salt("middle").max_height(room).min_scrolled_height(room);
     let r = area.show(ui, |ui| {
         ui.spacing_mut().scroll.floating_allocated_width = gap;
-        add(ui)
+        let r = add(ui);
+        super::follow_focus(ui);
+        r
     });
     ui.spacing_mut().scroll.floating_allocated_width = gap;
     r.inner
@@ -63,7 +78,7 @@ fn problem(ui: &mut egui::Ui, text: &str) {
 }
 
 /// A question with two answers. Esc and clicks outside mean the safe one.
-fn question(app: &mut App, ctx: &egui::Context, ask: &Ask) {
+fn question(app: &mut App, ctx: &egui::Context, ask: &Ask, esc: bool) {
     let lost = || format!("CUE could not save them. If you go on, the latest changes are lost.\n\n{}", app.unsaved.clone().unwrap_or_default());
     // The first button, and what it answers, is the safe one.
     let (title, text, safe, other) = match ask {
@@ -84,7 +99,16 @@ fn question(app: &mut App, ctx: &egui::Context, ask: &Ask) {
             ("Go back", false),
             "Reset",
         ),
-        Ask::Script => ("Throw away your changes?", "You changed the transcript, but did not use it yet.".into(), ("Go back", false), "Throw them away"),
+        Ask::Script(_) => ("Throw away your changes?", "You changed the transcript, but did not use it yet.".into(), ("Go back", false), "Throw them away"),
+        Ask::Renamed(p) => {
+            let name = p.file_name().unwrap_or_default().to_string_lossy().replace(".cue.json", "");
+            (
+                "Did you rename this video?",
+                format!("It has no captions yet. But there are captions of \"{name}\", and that video is not in this folder any more."),
+                ("Use these captions", true),
+                "No",
+            )
+        }
     };
     let m = modal(Id::unique("ask")).show(ctx, |ui| {
         ui.set_width(440.0);
@@ -99,20 +123,24 @@ fn question(app: &mut App, ctx: &egui::Context, ask: &Ask) {
         })
         .inner
     });
-    let away = m.should_close() && *ask != Ask::Changed;
+    let settled = settled(ctx, Id::unique(title));
+    let away = m.should_close() && (esc || settled) && *ask != Ask::Changed;
     if let Some(yes) = m.inner.or(away.then_some(false)) {
         app.answer(yes);
     }
 }
 
+/// Whether something was typed in as of the last frame. The first Esc only
+/// leaves that box, and by the time anybody asks it is left.
+pub fn was_typing(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(Id::unique("typed"))).unwrap_or(false)
+}
+
 pub fn show(app: &mut App, root: &mut egui::Ui) {
     let ctx = root.ctx().clone();
-    // The first Esc only leaves the box that is typed in, so remember whether
-    // there was one: by now it is left.
-    let typed = Id::unique("typed");
-    let typing = ctx.data(|d| d.get_temp::<bool>(typed)).unwrap_or(false);
+    let typing = was_typing(&ctx);
     let now = ctx.text_edit_focused();
-    ctx.data_mut(|d| d.insert_temp(typed, now));
+    ctx.data_mut(|d| d.insert_temp(Id::unique("typed"), now));
     let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     // Decided before anything is drawn: Enter that ends typing must not also
     // press a button.
@@ -126,16 +154,18 @@ pub fn show(app: &mut App, root: &mut egui::Ui) {
             ui.add_space(6.0);
             main_button(ui, "OK", true, "")
         });
-        if m.inner || m.should_close() {
+        let settled = settled(&ctx, Id::unique(&e));
+        if m.inner || m.should_close() && (esc || settled) {
             app.next_error();
         }
         return;
     }
     if let Some(ask) = app.ask.clone() {
-        return question(app, &ctx, &ask);
+        return question(app, &ctx, &ask, esc);
     }
-    let Some(d) = app.dialog else { return };
+    let Some(d) = app.dialog else { return ctx.data_mut(|d| d.remove::<(Id, f64)>(Id::unique("opened"))) };
     let busy = app.locked();
+    let settled = settled(&ctx, Id::unique("dialog").with(d as u8));
     // Esc and clicks outside belong to an open menu first.
     let popup = egui::Popup::is_any_open(&ctx);
     let m = modal(Id::unique("dialog").with(d as u8)).show(&ctx, |ui| match d {
@@ -144,18 +174,18 @@ pub fn show(app: &mut App, root: &mut egui::Ui) {
         Dialog::Timing => timing(app, ui),
         Dialog::Export => export(app, ui),
         Dialog::Credits => credits(app, ui),
-        Dialog::Shortcuts => shortcuts(ui),
+        Dialog::Shortcuts => shortcuts(ui, app.drops),
         Dialog::Update => updates(app, ui),
     });
     // A long job must be stopped with its own button, not a stray click.
-    let outside = m.should_close() && !esc && !busy && !popup && d != Dialog::Transcript;
+    let outside = m.should_close() && settled && !esc && !busy && !popup && d != Dialog::Transcript;
     let escape = esc && !typing && !busy && !popup;
     if (m.inner || outside || escape) && app.dialog == Some(d) {
         if d == Dialog::Transcript {
             return app.close_script();
         }
         if d == Dialog::Colours {
-            app.remember_people();
+            return app.people_done();
         }
         app.dialog = None;
     }
@@ -163,10 +193,16 @@ pub fn show(app: &mut App, root: &mut egui::Ui) {
 
 fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
     ui.set_width(680.0);
-    heading(ui, if app.doc.captions.is_empty() { "Add the transcript" } else { "Change the transcript" });
-    note(ui, "Paste who said what, or open a file. Times are optional.");
+    let new = app.doc.captions.is_empty();
+    heading(ui, if new { "Add captions" } else { "Change the transcript" });
     let mut close = false;
     middle(ui, 210.0, |ui| {
+    if new {
+        // Most people have no transcript, so this comes first.
+        write(app, ui, "Let CUE write them");
+        small_heading(ui, "Or use a transcript you already have");
+    }
+    note(ui, "Paste who said what, or open a file. Times are optional.");
     ui.horizontal(|ui| {
         if ui.add(plain("Open file")).clicked() {
             app.pick_transcript();
@@ -188,19 +224,27 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
     let warned = if app.parsed.warnings.is_empty() { 0.0 } else { 98.0 };
     let tall = (ui.ctx().content_rect().height() - 440.0 - warned).clamp(80.0, 220.0);
     let gap = std::mem::replace(&mut ui.spacing_mut().scroll.floating_allocated_width, 0.0);
-    let edit = egui::ScrollArea::vertical().id_salt("draft").max_height(tall).show(ui, |ui| {
-        ui.add(
-            egui::TextEdit::multiline(&mut app.draft)
-                .desired_rows((tall / 20.0) as usize)
-                .desired_width(f32::INFINITY)
-                .hint_text("[00:13.50 - 00:14.40] Kai: guys we haven't-\nZach: no such thing"),
-        )
+    // The box stands still, and only the words in it scroll.
+    let frame = egui::Frame::new().fill(super::ink()).corner_radius(10).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("draft").max_height(tall).show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(&mut app.draft)
+                    .id(Id::unique("draft").with(app.drafts))
+                    .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 6)))
+                    .desired_rows((tall / 20.0) as usize)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("[00:13.50 - 00:14.40] Kai: guys we haven't-\nZach: no such thing"),
+            )
+        })
     });
     ui.spacing_mut().scroll.floating_allocated_width = gap;
-    if edit.inner.changed() {
+    let edit = frame.inner.inner;
+    let line = if edit.has_focus() { egui::Stroke::new(1.0, super::accent_text()) } else { egui::Stroke::new(1.0, super::line()) };
+    ui.painter().rect_stroke(frame.response.rect, 10.0, line, egui::StrokeKind::Inside);
+    if edit.changed() {
         app.read_draft();
     }
-    named(edit.inner, "Transcript");
+    named(edit, "Transcript");
     let p = &app.parsed;
     if !p.lines.is_empty() {
         let mut names: Vec<String> = p.lines.iter().map(|l| l.speaker.to_lowercase()).collect();
@@ -227,24 +271,12 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
             }
         });
     }
-    card(ui, |ui| {
-        small_heading(ui, "No transcript?");
-        note(ui, "CUE can listen and write the captions for you. Expect to fix some words and to mark who said each line.");
-        ui.horizontal(|ui| {
-            if ui.add_enabled(can_listen(app), plain("Write captions from the video")).clicked() {
-                app.start_listening(true);
-            }
-            language(app, ui);
-        });
-        let m = app.speech_model();
-        if !m.ready() {
-            note(ui, format!("Downloads a speech model the first time ({} MB).", m.megabytes()));
-        }
-        why_not(app, ui);
-    });
+    if !new {
+        write(app, ui, "Or let CUE write them again");
+    }
     });
     ui.add_space(2.0);
-    if !app.doc.captions.is_empty() {
+    if !new {
         note(ui, "This replaces the captions you have now. Undo brings them back.");
     }
     ui.horizontal(|ui| {
@@ -257,6 +289,40 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
     close
 }
 
+/// CUE listens to the video and writes its captions.
+fn write(app: &mut App, ui: &mut egui::Ui, title: &str) {
+    card(ui, |ui| {
+        small_heading(ui, title);
+        note(ui, "CUE listens and writes down what is said. You then fix some words, and mark who said each line.");
+        ui.horizontal(|ui| {
+            let (text, can) = ("Write captions from the video", can_listen(app));
+            // Only one button of a window is pink, and Enter presses that one.
+            let go = if app.doc.captions.is_empty() && app.draft.trim().is_empty() {
+                main_button(ui, text, can, "")
+            } else {
+                ui.add_enabled(can, plain(text)).clicked()
+            };
+            if go {
+                app.write_from_video();
+            }
+            language(app, ui);
+            let kinds = [(false, "Usual captions"), (true, "Short captions")];
+            let brief = &mut app.settings.short_lines;
+            let list = egui::ComboBox::from_id_salt("lines").selected_text(kinds[*brief as usize].1).show_ui(ui, |ui| {
+                for (is, name) in kinds {
+                    ui.selectable_value(brief, is, name);
+                }
+            });
+            named(list.response, "Length of the captions").on_hover_text("Short ones have about 3 words, as on phones. Usual ones have about 6.");
+        });
+        let m = app.speech_model();
+        if !m.ready() {
+            note(ui, format!("Downloads a speech model the first time ({} MB).", m.megabytes()));
+        }
+        why_not(app, ui);
+    });
+}
+
 fn can_listen(app: &App) -> bool {
     reason(app).is_none()
 }
@@ -265,7 +331,7 @@ fn can_listen(app: &App) -> bool {
 fn reason(app: &App) -> Option<String> {
     let program = app.speech_model().program();
     if !tools::available(program) {
-        return Some(format!("{program} was not found next to CUE, so this is switched off."));
+        return Some(tools::missing(program));
     }
     let Some(info) = &app.info else { return Some("Open a video first.".into()) };
     match (&info.audio_codec, info.tracks.is_empty()) {
@@ -295,29 +361,17 @@ fn colours(app: &mut App, ui: &mut egui::Ui) -> bool {
     ui.set_width(520.0);
     heading(ui, "Pick a colour for each person");
     if app.writing {
-        note(ui, "Add everyone who speaks. Then select a caption and press a person's number to say who said it.");
+        note(ui, "Add everyone who speaks. Then say who said what: play the video, and press each person's number while they talk.");
     }
     ui.add_space(4.0);
     let tall = (ui.ctx().content_rect().height() - 290.0).clamp(90.0, 360.0);
-    egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, |ui| super::panels::speakers(app, ui, true));
-    super::panels::add_person(app, ui);
+    egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
+        super::panels::speakers(app, ui, true);
+        super::follow_focus(ui);
+    });
+    super::panels::add_person(app, ui, true);
     ui.add_space(6.0);
-    if main_button(ui, "Continue", true, "") {
-        app.writing = false;
-        app.remember_people();
-        if app.info.is_none() {
-            return true;
-        }
-        if app.doc.untimed() > 0 {
-            app.dialog = Some(Dialog::Timing);
-            return false;
-        }
-        if let Some(id) = app.doc.captions.iter().find(|c| c.span().is_some()).map(|c| c.id) {
-            app.select(id, true);
-        }
-        return true;
-    }
-    false
+    main_button(ui, "Continue", true, "")
 }
 
 fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
@@ -371,10 +425,7 @@ fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
 
 /// The two ways to find times. Returns whether tapping has begun.
 fn ways(app: &mut App, ui: &mut egui::Ui, left: usize) -> bool {
-    ui.horizontal(|ui| {
-        switch(ui, &mut app.retime_all, "Redo the ones that have a time too");
-        ui.label("Redo the ones that have a time too");
-    });
+    switch_row(ui, &mut app.retime_all, "Redo the ones that have a time too");
     let any = left > 0 || app.retime_all;
     let who = app.tap_who;
     let mine = app.doc.captions.iter().filter(|c| who.is_none_or(|w| w == c.speaker));
@@ -440,6 +491,9 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
                 heading(ui, "Exporting");
                 ui.label(name);
                 ui.add(egui::ProgressBar::new(f).fill(accent()));
+                ui.label(RichText::new(job.progress().unwrap_or_default()).color(muted()));
+                // The time that is left goes on, also while the video is slow.
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
                 if job.without_card.load(Ordering::Relaxed) {
                     note(ui, "The graphics card could not make this video, so your processor is doing it. This takes longer.");
                 }
@@ -476,7 +530,7 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
         }
     }
     heading(ui, "Export");
-    let words = app.export_as == ExportAs::Transcript;
+    let words = app.settings.export_as == ExportAs::Transcript;
     let mut hidden = app.hidden();
     // A text file has every caption in it.
     hidden.retain(|h| !words || app.settings.words != Form::Text && !h.1.starts_with("after"));
@@ -499,10 +553,10 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
             return true;
         }
     }
-    tabs(ui, &mut app.export_as, &[(ExportAs::Video, "Video"), (ExportAs::Captions, "Captions only"), (ExportAs::Transcript, "Transcript")]);
+    tabs(ui, &mut app.settings.export_as, &[(ExportAs::Video, "Video"), (ExportAs::Captions, "Captions only"), (ExportAs::Transcript, "Transcript")]);
     ui.add_space(4.0);
     let mut pick = None;
-    middle(ui, 215.0 + if hidden.is_empty() { 0.0 } else { 42.0 }, |ui| match app.export_as {
+    middle(ui, 215.0 + if hidden.is_empty() { 0.0 } else { 42.0 }, |ui| match app.settings.export_as {
     ExportAs::Video => card(ui, |ui| {
         let hdr = app.info.as_ref().is_some_and(|i| i.hdr.is_some());
         let v = &mut app.settings.export;
@@ -517,11 +571,7 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
         if v.format != Format::ProRes {
             tabs(ui, &mut v.small, &[(false, "Best quality"), (true, "Smaller file")]);
             if let Some(card) = card {
-                ui.horizontal(|ui| {
-                    let label = format!("Use the {} card", card.name());
-                    switch(ui, &mut app.settings.use_card, &label);
-                    ui.label(format!("{label} (much faster, larger file)"));
-                });
+                switch_row(ui, &mut app.settings.use_card, &format!("Use the {} card (much faster, larger file)", card.name()));
             }
         }
         let v = Video { card: card.filter(|_| app.settings.use_card), ..*v };
@@ -530,7 +580,8 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
         }
     }),
     ExportAs::Captions => card(ui, |ui| {
-        note(ui, "A see-through .mov for DaVinci Resolve. Put it on the track above your edit. The file is large.");
+        let size = app.info.as_ref().map_or(0, Kind::overlay_bytes);
+        note(ui, format!("A see-through .mov for DaVinci Resolve. Put it on the track above your edit. It takes about {}.", tools::size(size)));
         if main_button(ui, "Export captions", true, "") {
             pick = Some(Kind::Overlay);
         }
@@ -543,12 +594,9 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
             Form::Vtt => "Subtitles for websites.",
             Form::Text => "Easy to read and change. CUE can open it again.",
         });
-        ui.horizontal(|ui| {
-            let mut names = !s.hide_names;
-            switch(ui, &mut names, "Include names");
-            ui.label("Include who is speaking");
-            s.hide_names = !names;
-        });
+        let mut names = !s.hide_names;
+        switch_row(ui, &mut names, "Include who is speaking");
+        s.hide_names = !names;
         if main_button(ui, "Export transcript", true, "") {
             app.pick_words(app.settings.words);
         }
@@ -557,123 +605,132 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
     if let Some(kind) = pick {
         app.pick_export(kind);
     }
-    if let Some(i) = app.info.as_ref().filter(|_| app.export_as != ExportAs::Transcript) {
-        note(ui, format!("{}x{}, {:.2} frames per second, {}", i.width, i.height, i.fps, clock(i.duration)));
+    if let Some(i) = app.info.as_ref().filter(|_| app.settings.export_as != ExportAs::Transcript) {
+        note(ui, format!("{}×{}, {:.2} frames per second, {}", i.width, i.height, i.fps, clock(i.duration)));
     }
     ui.add(plain("Close")).clicked()
 }
 
 type Group = (&'static str, &'static [(&'static [&'static str], &'static str)]);
 
-/// Every shortcut, as (keys, what they do), in the left and the right column.
-/// `app.rs` and `timeline.rs` act on them.
-const SHORTCUTS: [&[Group]; 2] = [&[
-    ("Write and say who", &[
+/// Every shortcut, as (keys, what they do), by task. `app.rs` and
+/// `timeline.rs` act on them.
+const SHORTCUTS: [Group; 8] = [
+    ("Play and listen", &[
+        (&["Space", "K"], "Play or pause"),
+        (&["R"], "Hear this caption once"),
+        (&["L"], "Repeat this caption, or stop"),
+        (&["Left", "Right"], "One frame back or forward"),
+        (&["Shift", "+", "Left", "Right"], "One second back or forward"),
+        (&["Home", "End"], "Start or end of the video"),
+    ]),
+    ("Fix the words", &[
         (&["Enter"], "Start or finish typing"),
-        (&["Ctrl", "+", "Enter"], "Finish, and type in the next one"),
-        (&["Shift", "+", "Enter"], "New line while typing"),
-        (&["1", "to", "9"], "Set who said it, then play the next"),
+        (&["Ctrl", "+", "Enter"], "Finish, and go to the next"),
+        (&["Shift", "+", "Enter"], "New line"),
+        (&["Ctrl", "+", "Space"], "Hear it while you type"),
+        (&["Ctrl", "+", "B"], "Split it at the text cursor"),
+        (&["Ctrl", "+", "F"], "Find and replace"),
+        (&["F3", "Shift", "+", "F3"], "Next one found, or before"),
+        (&["Ctrl", "+", "Up", "Down"], "Previous or next one to fix"),
+    ]),
+    ("Say who, and change captions", &[
+        (&["1", "to", "9"], "Who said it, also while it plays"),
         (&["N"], "Add a caption here"),
-        (&["S"], "Split the caption here"),
-        (&["M"], "Join it with that person's next one"),
-        (&["Delete", "Backspace"], "Delete the caption"),
+        (&["S"], "Split it at the playhead"),
+        (&["M"], "Join it with their next one"),
+        (&["H"], "Bigger, for shouting"),
+        (&["Delete"], "Delete (also Backspace)"),
     ]),
     ("Time", &[
-        (&["I"], "Start the caption here"),
-        (&["O"], "End the caption here"),
-        (&["Shift", "+", "I"], "Go to where it starts"),
-        (&["Shift", "+", "O"], "Go to where it ends"),
-        (&["Alt", "+", "Left", "Right"], "Move it by one frame"),
-        (&["Alt", "+", "Shift", "+", "Left"], "Move it ten frames back"),
-        (&["Alt", "+", "Shift", "+", "Right"], "Move it ten frames ahead"),
+        (&["I", "O"], "Start or end it here"),
+        (&["Shift", "+", "I", "O"], "Go to its start or end"),
+        (&["Alt", "+", "Left", "Right"], "Move it one frame (Shift: ten)"),
     ]),
-    ("Select", &[
-        (&["Up", "Down"], "Go to the previous or next caption"),
-        (&["Ctrl", "+", "Up", "Down"], "The previous or next one to fix"),
-        (&["Shift", "+", "Up", "Down"], "Select more, or less"),
-        (&["Shift", "+", "Click"], "Select all up to this one"),
-        (&["Ctrl", "+", "Click"], "Select one more, or one less"),
-        (&["Ctrl", "+", "A"], "Select every caption"),
-        (&["Click", "a name"], "Select all of that person's captions"),
-        (&["Double-click"], "Type in it, also on the video itself"),
-        (&["Right-click"], "Show what you can do with a caption"),
-    ]),
-], &[
-    ("Play", &[
-        (&["Space"], "Play or pause"),
-        (&["Left", "Right"], "Go back or forward one frame"),
-        (&["Shift", "+", "Left", "Right"], "Go back or forward one second"),
-        (&["Home", "End"], "Go to the start or end"),
-        (&["L"], "Repeat the selected caption, or stop"),
-    ]),
-    ("Tapping along", &[
-        (&["Space"], "Hold while the caption is spoken"),
-        (&["Backspace"], "Redo the last caption"),
-        (&["Down"], "Skip this caption"),
+    ("Tap along (begins in \"Timing\")", &[
+        (&["Space"], "Hold while it is said"),
+        (&["Backspace"], "Do the last one again"),
+        (&["Down"], "Skip this one"),
+        (&["Left"], "2 seconds back"),
         (&["P"], "Play or pause"),
-        (&["Esc"], "Stop tapping"),
+        (&["Esc"], "Stop"),
     ]),
-    ("Find, view and file", &[
-        (&["Ctrl", "+", "F"], "Find and replace words (also Ctrl+H)"),
-        (&["F3"], "Go to the next one found"),
-        (&["Shift", "+", "F3"], "Go to the one before"),
-        (&["Esc"], "Clear the selection, or close"),
-        (&["Scroll"], "Move along the timeline"),
-        (&["Middle-drag"], "Move along the timeline"),
+    ("Mouse", &[
+        (&["Double-click"], "Type in it, on the video too"),
+        (&["Right-click"], "Everything you can do with it"),
+        (&["Drag", "on the video"], "Move it. Its corners resize it"),
+        (&["Drag", "on the timeline"], "Move it. Its ends resize it"),
+        (&["Shift", "Ctrl", "+", "Click"], "Choose more"),
+        (&["Click", "a name"], "Choose all of that person"),
+        (&["Scroll", "Middle-drag"], "Move along the timeline"),
         (&["Ctrl", "+", "Scroll"], "Zoom the timeline"),
-        (&["Ctrl", "+", "Plus", "Minus"], "Zoom the timeline"),
-        (&["Ctrl", "+", "0"], "Show the whole video"),
-        (&["Ctrl", "+", "Z"], "Undo"),
-        (&["Ctrl", "+", "Y"], "Redo (also Ctrl+Shift+Z)"),
-        (&["Ctrl", "+", "O"], "Open a video"),
-        (&["Ctrl", "+", "S"], "Save now (CUE also saves by itself)"),
-        (&["Ctrl", "+", "E"], "Export"),
-        (&["F11"], "Fullscreen, or back to a window"),
-        (&["F1"], "Show this list"),
+        (&["Drop", "a file"], "Open a video or a transcript"),
     ]),
-]];
+    ("View and file", &[
+        (&["G"], "What phone apps cover"),
+        (&["Ctrl", "+", "Plus", "Minus", "0"], "Zoom in, out, whole video"),
+        (&["Ctrl", "+", "Z", "Y"], "Undo, redo"),
+        (&["Ctrl", "+", "O", "S", "E"], "Open, save, export"),
+        (&["F11", "F1"], "Fullscreen, this list"),
+    ]),
+    ("Choose captions", &[
+        (&["Up", "Down"], "Previous or next one"),
+        (&["Shift", "+", "Up", "Down"], "One more, or one less"),
+        (&["Ctrl", "+", "A"], "All. M joins what is chosen"),
+        (&["Esc"], "Choose none, or close"),
+    ]),
+];
 
-fn shortcuts(ui: &mut egui::Ui) -> bool {
-    ui.set_width(860.0);
+fn shortcuts(ui: &mut egui::Ui, drops: bool) -> bool {
+    let room = ui.ctx().content_rect();
+    // As many columns as fit beside each other.
+    let n = if room.width() > 1230.0 { 3 } else { 2 };
+    ui.set_width(if n == 3 { 1160.0 } else { 860.0 });
     heading(ui, "Keyboard shortcuts");
-    ui.add_space(4.0);
-    let height = (ui.ctx().content_rect().height() - 190.0).max(160.0);
-    egui::ScrollArea::vertical().id_salt("shortcuts").max_height(height).show(ui, |ui| {
-        ui.columns(2, |cols| {
-            for (i, (group, list)) in SHORTCUTS.iter().enumerate().flat_map(|(i, c)| c.iter().map(move |g| (i, g))) {
-                let ui = &mut cols[i];
-                ui.spacing_mut().item_spacing.y = 5.0;
-                ui.add_space(8.0);
-                ui.label(super::bold(*group, 14.0).color(super::accent_text()));
-                ui.add_space(2.0);
-                for (keys, what) in *list {
-                    ui.horizontal(|ui| {
-                        ui.allocate_ui_with_layout(vec2(168.0, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.set_min_width(168.0);
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            for k in *keys {
-                                key(ui, k);
-                            }
+    // Each group goes to the column that is the shortest so far.
+    let mut columns = vec![(0, Vec::new()); n];
+    for g in &SHORTCUTS {
+        let c = columns.iter_mut().min_by_key(|c| c.0).unwrap();
+        c.0 += 2 + g.1.len();
+        c.1.push(g);
+    }
+    egui::ScrollArea::vertical().id_salt("shortcuts").max_height((room.height() - 150.0).max(160.0)).show(ui, |ui| {
+        ui.columns(n, |cols| {
+            for (ui, (_, groups)) in cols.iter_mut().zip(columns) {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                for (group, list) in groups {
+                    ui.add_space(6.0);
+                    ui.label(super::bold(*group, 14.0).color(super::accent_text()));
+                    for (keys, what) in list.iter().filter(|l| drops || l.0[0] != "Drop") {
+                        ui.horizontal(|ui| {
+                            ui.allocate_ui_with_layout(vec2(176.0, 25.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.set_min_width(176.0);
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                for k in *keys {
+                                    key(ui, k);
+                                }
+                            });
+                            ui.add(egui::Label::new(*what).truncate());
                         });
-                        ui.label(*what);
-                    });
+                    }
                 }
             }
         });
     });
-    ui.add_space(6.0);
+    ui.add_space(2.0);
     ui.add(plain("Close")).clicked()
 }
 
 /// One key, drawn as a key cap. The words between keys are plain text.
 fn key(ui: &mut egui::Ui, name: &str) {
-    if matches!(name, "to" | "+" | "a name") {
+    // Those of the mouse go on in small letters: "Click a name".
+    if name == "+" || name == "to" || name.contains(' ') {
         ui.label(RichText::new(name).color(muted()));
         return;
     }
     egui::Frame::new()
         .fill(super::raised())
-        .stroke(super::edge())
+        .stroke(egui::Stroke::new(1.0, super::line()))
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(8, 3))
         .show(ui, |ui| ui.label(RichText::new(name).color(super::text())));
@@ -681,28 +738,29 @@ fn key(ui: &mut egui::Ui, name: &str) {
 
 fn credits(app: &mut App, ui: &mut egui::Ui) -> bool {
     ui.set_width(620.0);
-    let height = (ui.ctx().content_rect().height() - 220.0).max(200.0);
+    let height = (ui.ctx().content_rect().height() - 264.0).max(200.0);
     if app.show_licences {
         heading(ui, "Licence texts");
-        let lines: Vec<&str> = LICENCES.lines().collect();
         let row = ui.text_style_height(&egui::TextStyle::Small);
         egui::ScrollArea::both().id_salt("texts").max_height(height).auto_shrink(false).show_rows(
             ui,
             row,
-            lines.len(),
+            LICENCES.len(),
             |ui, range| {
-                for l in &lines[range] {
+                for l in &LICENCES[range] {
                     ui.add(egui::Label::new(RichText::new(*l).small()).extend());
                 }
             },
         );
     } else {
         heading(ui, "Credits");
-        note(ui, "CUE (Captioning Utility Engine) is made by Zachary Xu, under the GNU GPL, version 3 or later. You may share and change it under that licence, and it comes with no warranty. It is built on the work of these people. Thank you.");
+        note(ui, "CUE (Captioning Utility Engine). Copyright (C) 2026 Zachary Xu. It is free software under the GNU GPL, version 3 or later: you may share and change it under that licence, and it comes with no warranty.");
+        ui.hyperlink_to("Source code of CUE", SOURCE);
+        note(ui, "It is built on the work of these people, who did not make or endorse CUE. Thank you.");
         egui::ScrollArea::vertical().id_salt("credits").max_height(height).min_scrolled_height(height).auto_shrink(false).show(ui, |ui| {
             for (group, list) in CREDITS {
-                ui.add_space(6.0);
-                heading(ui, group);
+                ui.add_space(10.0);
+                small_heading(ui, group);
                 for c in *list {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
@@ -713,6 +771,7 @@ fn credits(app: &mut App, ui: &mut egui::Ui) -> bool {
                     note(ui, format!("For {}. Licence: {}.", c.used_for, c.licence));
                 }
             }
+            super::follow_focus(ui);
         });
     }
     ui.add_space(6.0);
@@ -841,7 +900,7 @@ fn updates(app: &mut App, ui: &mut egui::Ui) -> bool {
             ui.horizontal(|ui| {
                 if main_button(ui, "Copy", true, "") {
                     ui.ctx().copy_text(command);
-                    app.say("Copied");
+                    app.say("Copied.");
                 }
                 close = ui.add(plain("Later")).clicked();
                 ui.hyperlink_to("Website", update::PAGE);
@@ -860,15 +919,11 @@ fn updates(app: &mut App, ui: &mut egui::Ui) -> bool {
 }
 
 fn look_by_itself(app: &mut App, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        let mut on = !app.settings.no_update_check;
-        let label = "Look for updates when CUE opens";
-        if switch(ui, &mut on, label).changed() {
-            app.settings.no_update_check = !on;
-            app.keep_settings();
-        }
-        ui.label(label);
-    });
+    let mut on = !app.settings.no_update_check;
+    if switch_row(ui, &mut on, "Look for updates when CUE opens").changed() {
+        app.settings.no_update_check = !on;
+        app.keep_settings();
+    }
     ui.add_space(2.0);
 }
 

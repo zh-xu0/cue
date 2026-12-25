@@ -116,7 +116,7 @@ fn a_newer_version_pops_up_once_and_forces_nobody() {
     h.get_by_label("Updates itself");
     assert!(h.query_by_label_contains("get the zip").is_none());
     // Built from the source, so this copy cannot replace itself.
-    h.get_by_label("git fetch --tags && git checkout v99.1.0 && ./open");
+    h.get_by_label(if cfg!(windows) { "Open the download page" } else { "git fetch --tags && git checkout v99.1.0 && ./open" });
     shot(&mut h, "update-source");
     click(&mut h, "Later");
     h.run_steps(5);
@@ -183,17 +183,20 @@ fn an_update_is_fetched_and_installed_on_restart() {
     app(&mut h).ask = Some(Ask::Close);
     app(&mut h).answer(false);
     app(&mut h).shut_down();
-    assert_eq!((update::finish(), read("CUE.exe")), (None, b"old".to_vec()));
+    update::finish(|e| panic!("{e}"));
+    assert_eq!(read("CUE.exe"), b"old");
 
     h.get_all_by_label("Restart to update").last().unwrap().click();
     h.run_steps(2);
     app(&mut h).shut_down();
+    #[cfg(windows)]
+    let _ = video; // there it would have to be a real program
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let exe = home.folder.join("update/CUE-99.2.0/CUE.exe");
         std::fs::set_permissions(exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(update::finish(), None);
+        update::finish(|e| panic!("{e}"));
         assert!(read("CUE.exe").starts_with(b"#!") && read("tools/ffmpeg.exe").len() == 600_000);
         // The new one opens the same video.
         let t = Instant::now();

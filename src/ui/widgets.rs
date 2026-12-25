@@ -63,6 +63,28 @@ fn dim(ui: &egui::Ui, c: Color32) -> Color32 {
     if ui.is_enabled() { c } else { c.gamma_multiply(0.5) }
 }
 
+/// Draws an icon, fainter if it cannot be used. Its parts lie over each other,
+/// which shows if they are see-through, so it is then drawn in a solid colour.
+fn icon_in(ui: &egui::Ui, at: egui::Pos2, size: f32, icon: Icon, col: Color32, on: bool) {
+    let mut p = ui.painter().clone();
+    p.set_opacity(1.0);
+    icons::draw(&p, at, size, icon, if on { col } else { panel().lerp_to_gamma(col, 0.45) });
+}
+
+/// Scrolls to what the Tab key has just reached. For the end of a scroll area.
+pub fn follow_focus(ui: &egui::Ui) {
+    let (ctx, key) = (ui.ctx(), ui.scope_id().with("was on"));
+    let now = ctx.memory(|m| m.focused());
+    let was = ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or(key, now), now));
+    // The mouse only reaches what can be seen already.
+    if now == was || ctx.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+        return;
+    }
+    if let Some(r) = now.and_then(|id| ctx.read_response(id)).filter(|r| ui.min_rect().intersects(r.rect) && r.layer_id == ui.layer_id()) {
+        ui.scroll_to_rect(r.rect.expand(6.0), None);
+    }
+}
+
 /// Names a control for screen readers, where the name is not part of it.
 pub fn named(r: Response, name: &str) -> Response {
     r.ctx.accesskit_node_builder(r.id, |node| node.set_label(name.to_string()));
@@ -83,6 +105,30 @@ pub fn short_text(p: &egui::Painter, at: egui::Pos2, text: &str, font: FontId, c
     p.galley(at, galley, col);
 }
 
+/// Forgets what Ctrl+Z would bring back in a text box, when typing begins in
+/// it. The same box is used for other captions, people and videos, and words
+/// from there must not come back here.
+pub fn forget_undo(ctx: &egui::Context, id: Id) {
+    if let Some(mut s) = egui::text_edit::TextEditState::load(ctx, id) {
+        s.clear_undoer();
+        s.store(ctx, id);
+    }
+}
+
+/// Ends typing when something is taken hold of with the mouse, as a click does.
+/// Otherwise the next key would still be for the text box.
+pub fn end_typing(ui: &egui::Ui) {
+    ui.memory_mut(|m| m.focused().into_iter().for_each(|id| m.surrender_focus(id)));
+}
+
+/// Selects everything in a text box, so that the next letter replaces it.
+pub fn select_all(ctx: &egui::Context, id: Id, text: &str) {
+    use egui::text::{CCursor, CCursorRange};
+    let mut s = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+    s.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()))));
+    s.store(ctx, id);
+}
+
 /// A button with only a picture. `tip` names it on hover and for screen readers.
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
@@ -93,7 +139,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> Response {
     if resp.hovered() || resp.has_focus() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
         ui.painter().rect_filled(r, 10.0, if resp.is_pointer_button_down_on() { hover() } else { raised() });
     }
-    icons::draw(ui.painter(), r.center(), 19.0, icon, dim(ui, super::text()));
+    icon_in(ui, r.center(), 19.0, icon, super::text(), on);
     focus_ring(ui, &resp, r.shrink(1.0), 10.0);
     resp.on_hover_text(tip)
 }
@@ -127,18 +173,32 @@ pub fn name_button(ui: &mut egui::Ui, name: &str, tip: &str, cross: &str) -> (Re
 /// A line in a menu. `key` does the same and is shown at its end.
 pub fn menu_item(ui: &mut egui::Ui, icon: Icon, label: &str, key: &str, on: bool) -> bool {
     ui.add_enabled_ui(on, |ui| {
-        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, on, label));
         if resp.hovered() || resp.has_focus() {
             ui.painter().rect_filled(r, 10.0, raised());
         }
         focus_ring(ui, &resp, r.shrink(2.0), 9.0);
-        icons::draw(ui.painter(), r.left_center() + vec2(20.0, 0.0), 18.0, icon, dim(ui, accent_text()));
+        icon_in(ui, r.left_center() + vec2(20.0, 0.0), 18.0, icon, accent_text(), on);
         ui.painter().text(r.left_center() + vec2(42.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), dim(ui, super::text()));
         ui.painter().text(r.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, key, FontId::proportional(12.0), dim(ui, muted()));
         resp.clicked()
     })
     .inner
+}
+
+/// One person in a list or menu, with their colour in front.
+pub fn person_item(ui: &mut egui::Ui, s: &crate::model::Speaker, key: &str, on: bool, name: &str) -> Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
+    if resp.hovered() || resp.has_focus() || on {
+        ui.painter().rect_filled(r, 10.0, if on { picked() } else { raised() });
+    }
+    focus_ring(ui, &resp, r.shrink(2.0), 9.0);
+    ui.painter().circle(r.left_center() + vec2(20.0, 0.0), 6.0, rgb(s.color), edge(s.color));
+    short_line(ui.painter(), r.left_center() + vec2(42.0, 0.0), &s.name, FontId::proportional(13.5), super::text(), r.width() - 70.0);
+    ui.painter().text(r.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, key, FontId::proportional(12.0), muted());
+    resp
 }
 
 /// The name of the lines below it in a menu, with a line above unless it is the first.
@@ -168,7 +228,20 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 }
 
 pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> Response {
-    let (r, mut resp) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
+    switch_at(ui, r, resp, on, label)
+}
+
+/// A switch with the words that belong to it, which can be pressed as well.
+pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, label: &str) -> Response {
+    let words = ui.painter().layout_no_wrap(label.into(), FontId::proportional(13.5), super::text());
+    let (r, resp) = ui.allocate_exact_size(vec2(46.0 + words.size().x, 24.0), Sense::click());
+    ui.painter().galley(pos2(r.left() + 46.0, r.center().y - words.size().y / 2.0), words, super::text());
+    let at = Rect::from_center_size(r.left_center() + vec2(19.0, 0.0), vec2(38.0, 22.0));
+    switch_at(ui, at, resp, on, label).on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn switch_at(ui: &egui::Ui, r: Rect, mut resp: Response, on: &mut bool, label: &str) -> Response {
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
@@ -177,7 +250,7 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> Response {
     let t = ui.ctx().animate_bool_responsive(resp.id, *on);
     let off = if resp.hovered() { colours().press } else { hover() };
     let p = ui.painter();
-    p.rect_filled(r, 11.0, dim(ui, off.lerp_to_gamma(accent(), t)));
+    p.rect(r, 11.0, dim(ui, off.lerp_to_gamma(accent(), t)), Stroke::new(1.0, dim(ui, colours().rail.lerp_to_gamma(accent(), t))), StrokeKind::Inside);
     focus_ring(ui, &resp, r.expand(1.0), 12.0);
     let x = egui::lerp(r.left() + 11.0..=r.right() - 11.0, t);
     p.circle_filled(pos2(x, r.center().y), 8.0, dim(ui, if *on { ON_ACCENT } else { panel() }));
@@ -234,8 +307,7 @@ pub fn section(ui: &mut egui::Ui, title: &str, mut on: Option<&mut bool>, add: i
         }
         let usable = on.as_ref().is_none_or(|b| **b);
         let icon = if open && usable { Icon::Down } else { Icon::Right };
-        let faint = if usable { muted() } else { muted().gamma_multiply(0.3) };
-        icons::draw(ui.painter(), r.left_center() + vec2(7.0, 0.0), 16.0, icon, faint);
+        icon_in(ui, r.left_center() + vec2(7.0, 0.0), 16.0, icon, muted(), usable && ui.is_enabled());
         let font = FontId::new(13.5, super::bold_family());
         ui.painter().text(r.left_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, title, font, dim(ui, super::text()));
         ui.data_mut(|d| d.insert_temp(id, open));
@@ -249,9 +321,9 @@ pub fn section(ui: &mut egui::Ui, title: &str, mut on: Option<&mut bool>, add: i
 /// A name on the left and a control beside it.
 pub fn labelled(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = 26.0;
+        // As tall as the boxes in it, or the name sits higher than they do.
         ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(78.0, 26.0), Sense::hover());
+            let (r, _) = ui.allocate_exact_size(vec2(78.0, 30.0), Sense::hover());
             ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.0), dim(ui, muted()));
             add(ui);
         });
@@ -281,7 +353,7 @@ pub fn colour_dot(ui: &mut egui::Ui, color: &mut [u8; 3], inside: &str, tip: &st
     focus_ring(ui, &resp, r, 14.0);
     p.text(r.center(), Align2::CENTER_CENTER, inside, FontId::new(12.5, super::bold_family()), on_colour(*color));
     egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).gap(6.0).show(|ui| {
-        ui.horizontal(|ui| swatches(ui, color));
+        ui.horizontal(|ui| swatches(ui, color, tip));
         ui.add_space(4.0);
         picker(ui, color);
     });
@@ -290,18 +362,19 @@ pub fn colour_dot(ui: &mut egui::Ui, color: &mut [u8; 3], inside: &str, tip: &st
 
 /// Black or white, whichever can be read on this colour.
 pub fn on_colour(c: [u8; 3]) -> Color32 {
-    let lum = 0.3 * c[0] as f32 + 0.59 * c[1] as f32 + 0.11 * c[2] as f32;
-    if lum > 110.0 { ON_ACCENT } else { Color32::WHITE }
+    let on = |ink| contrast(ink, rgb(c));
+    if on(ON_ACCENT) >= on(Color32::WHITE) { ON_ACCENT } else { Color32::WHITE }
 }
 
-pub fn swatches(ui: &mut egui::Ui, color: &mut [u8; 3]) {
+/// The quick colours. `of` says what they colour, for screen readers.
+pub fn swatches(ui: &mut egui::Ui, color: &mut [u8; 3], of: &str) {
     const NAMES: [&str; 8] = ["White", "Green", "Light blue", "Red", "Yellow", "Pink", "Orange", "Purple"];
     ui.spacing_mut().item_spacing.x = 5.0;
     for (c, name) in crate::model::PALETTE.into_iter().zip(NAMES) {
         let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
-        resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), *color == c, name));
+        resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), *color == c, format!("{of}: {name}")));
         ui.painter().circle_filled(r.center(), 9.0, rgb(c));
-        ui.painter().circle_stroke(r.center(), 9.0, edge());
+        ui.painter().circle_stroke(r.center(), 9.0, edge(c));
         if *color == c {
             ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(2.0, mark()));
         }

@@ -35,7 +35,7 @@ impl Placed {
 
 /// Space beside and above the text, in line heights. A line already has some
 /// room above and below its letters, so less is added there.
-fn back_pad(st: &Style) -> Option<(f32, f32)> {
+pub fn back_pad(st: &Style) -> Option<(f32, f32)> {
     let pad = st.back_pad.max(0.0);
     st.back.then_some((pad, (pad - 0.15).max(0.0)))
 }
@@ -182,11 +182,20 @@ pub fn place_with(doc: &Doc, font: &Font, w: u32, h: u32, wraps: &mut Wraps) -> 
         };
         let size = (st.size * wf.min(hf) * c.scale.or(sp.scale).unwrap_or(1.0)).max(4.0);
         let Some(mut p) = set(size) else { continue };
+        // Wherever it was put, it is not cut off by the edge, unless it is
+        // taller than the picture.
+        let framed = |y: f32, p: &Placed| {
+            let half = p.height() / 2.0 + above * p.fs;
+            if 2.0 * half <= hf { y.clamp(half, hf - half) } else { y }
+        };
         if c.pos.is_some() {
+            p.y = framed(p.y, &p);
             out.push(p);
             continue;
         }
-        auto.retain(|&k| out[k].end > start + 0.001);
+        // Times are shown and typed in hundredths of a second, so captions
+        // that overlap by less than that are one after the other.
+        auto.retain(|&k| out[k].end > start + 0.01);
         // When many people talk at once, the last ones get smaller to fit.
         for part in [1.0, 0.85, 0.7, 0.55, 0.45] {
             let fs = size * part;
@@ -197,6 +206,7 @@ pub fn place_with(doc: &Doc, font: &Font, w: u32, h: u32, wraps: &mut Wraps) -> 
             // not out of the frame.
             let first = p.y - fs / 2.0;
             p.y = (p.y - (p.height() - fs) / 2.0).max(first.min(above * fs) + p.height() / 2.0);
+            p.y = framed(p.y, &p);
             let mut busy: Vec<&Placed> = auto
                 .iter()
                 .map(|&k| &out[k])
@@ -220,7 +230,7 @@ pub fn place_with(doc: &Doc, font: &Font, w: u32, h: u32, wraps: &mut Wraps) -> 
             // Towards the middle of the frame, where there is room.
             let up = py >= 0.5;
             let half = p.height() / 2.0;
-            let inside = |y: f32| y - half >= 0.0 && y + half <= hf;
+            let inside = |y: f32| y - half >= -0.01 && y + half <= hf + 0.01;
             let (usual, other) = (stack(up), stack(!up));
             let alone = busy.is_empty();
             p.y = if inside(usual) || !inside(other) { usual } else { other };
@@ -301,7 +311,9 @@ mod tests {
                     d.style.back = back;
                     d.style.pos[1] = y;
                     let p = place(&d, &Font::bundled(), w, h);
-                    assert!((p[0].y - y * h as f32).abs() < 0.1, "the first one stays where it was put");
+                    // It stays where it was put, unless the edge would cut it off.
+                    let half = p[0].height() / 2.0 + back_pad(&d.style).map_or(0.0, |b| b.1) * p[0].fs;
+                    assert!((p[0].y - (y * h as f32).max(half)).abs() < 0.1, "{y} {back}: {:?}", p[0]);
                     assert!(p[1].y - p[0].y >= (p[0].height() + p[1].height()) / 2.0);
                     assert!(p[2].y - p[1].y >= (p[1].height() + p[2].height()) / 2.0);
                     assert!(p[2].y + p[2].height() / 2.0 < h as f32);

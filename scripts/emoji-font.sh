@@ -18,4 +18,16 @@ uv pip install -q --python tool/bin/python nanoemoji==0.16.0
 cd build
 PATH="$work/tool/bin:$PATH" nanoemoji --color_format glyf_colr_0 --family "CUE Twemoji" --output_file emoji.ttf \
   --upem 1024 --ascender 950 --descender -250 --width 0 ../svg/*.svg
-cp build/emoji.ttf "$root/assets/Twemoji.ttf"
+# Says inside the font whose pictures these are, for people who find it without the texts beside it.
+"$work/tool/bin/python" -I - build/emoji.ttf "$root/assets/Twemoji.ttf" <<'PY'
+import sys
+from fontTools.ttLib import TTFont
+font = TTFont(sys.argv[1], recalcTimestamp=False)
+for field, text in (
+    (0, "Copyright 2020 Twitter, Inc and other contributors, and the jdecked/twemoji contributors. Converted into a font for CUE."),
+    (13, "Twemoji pictures, licensed under CC BY 4.0: https://github.com/jdecked/twemoji"),
+    (14, "https://creativecommons.org/licenses/by/4.0/"),
+):
+    font["name"].setName(text, field, 3, 1, 0x409)
+font.save(sys.argv[2])
+PY

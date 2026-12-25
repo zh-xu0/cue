@@ -72,13 +72,15 @@ impl Tap {
         let id = self.current()?;
         let c = doc.captions.iter_mut().find(|c| c.id == id)?;
         let before = self.before.pop()?;
-        let t = c.start.filter(|_| before.timed);
+        let start = c.start;
         (c.start, c.end, c.check) = (before.start, before.end, before.check);
         if let Some((id, end)) = before.cut {
-            if let Some(c) = doc.captions.iter_mut().find(|c| c.id == id) {
+            // Unless it was moved since.
+            if let Some(c) = doc.captions.iter_mut().find(|c| c.id == id && c.end == start) {
                 c.end = Some(end);
             }
         }
+        let t = start.filter(|_| before.timed);
         t.map(|t| (t - 1.5).max(0.0))
     }
 }
@@ -117,6 +119,20 @@ mod tests {
         t.back(&mut d);
         t.back(&mut d);
         assert_eq!(d.captions[0].end, Some(2.0), "the old end is back");
+    }
+
+    #[test]
+    fn going_back_leaves_alone_what_was_moved_since() {
+        let mut d = doc("A: one\nA: two");
+        let mut t = Tap::new(&d, false, None, None);
+        for (a, b) in [(1.0, 2.0), (2.05, 3.0)] {
+            t.press(a);
+            t.release(b, 1.0, &mut d);
+        }
+        // Somebody drags it to another place in between.
+        (d.captions[0].start, d.captions[0].end) = (Some(5.0), Some(6.0));
+        t.back(&mut d);
+        assert_eq!((d.captions[0].span(), d.captions[1].span()), (Some((5.0, 6.0)), None));
     }
 
     #[test]

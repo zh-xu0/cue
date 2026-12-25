@@ -10,7 +10,7 @@ pub mod widgets;
 
 use crate::app::{App, Dialog};
 use crate::update::{self, State};
-use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Rect, RichText, Sense, Stroke, TextStyle};
+use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Id, Rect, RichText, Sense, Stroke, TextStyle};
 use icons::Icon;
 pub use widgets::*;
 
@@ -27,6 +27,8 @@ struct Colours {
     raised: Color32,
     hover: Color32,
     press: Color32,
+    /// The empty part of a slider, and the edge of a switch that is off.
+    rail: Color32,
     text: Color32,
     muted: Color32,
     accent: Color32,
@@ -52,6 +54,7 @@ const MACCHIATO: Colours = Colours {
     raised: hex(0x363a4f),      // surface0
     hover: hex(0x494d64),       // surface1
     press: hex(0x5b6078),       // surface2
+    rail: hex(0x777d98),        // mix: overlay0 and overlay1
     text: hex(0xcad3f5),        // text
     muted: hex(0xa5adcb),       // subtext0
     accent: hex(0xf5bde6),      // pink
@@ -68,6 +71,7 @@ const LATTE: Colours = Colours {
     raised: hex(0xccd0da),      // surface0
     hover: hex(0xbcc0cc),       // surface1
     press: hex(0xacb0be),       // surface2
+    rail: hex(0x84879a),        // mix: overlay1 and overlay2
     text: hex(0x4c4f69),        // text
     muted: hex(0x5c5f77),       // subtext1
     accent: hex(0xea76cb),      // pink
@@ -150,14 +154,28 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
     a.max(b) / a.min(b)
 }
 
-/// Edge for patches of speaker colour, so white shows up on the light theme.
-pub fn edge() -> Stroke {
-    if is_light() { Stroke::new(1.0, colours().press) } else { Stroke::NONE }
+/// Edge for patches of speaker colour, so that white shows up on the light
+/// theme, and black on the dark one.
+pub fn edge(c: [u8; 3]) -> Stroke {
+    let lost = [panel(), ink()].iter().any(|back| contrast(rgb(c), *back) < 1.6);
+    if is_light() {
+        Stroke::new(1.0, colours().press)
+    } else if lost {
+        Stroke::new(1.0, colours().rail)
+    } else {
+        Stroke::NONE
+    }
 }
 
 pub fn clock(t: f64) -> String {
     let cs = (t.max(0.0) * 100.0).round() as u64;
     format!("{}:{:02}.{:02}", cs / 6000, cs / 100 % 60, cs % 100)
+}
+
+/// The same without the hundredths, for lengths.
+pub fn short_clock(t: f64) -> String {
+    let s = t.max(0.0).round() as u64;
+    format!("{}:{:02}", s / 60, s % 60)
 }
 
 pub fn rgb(c: [u8; 3]) -> Color32 {
@@ -225,8 +243,8 @@ pub fn theme(ctx: &egui::Context, light: bool) {
         // Where the keyboard is.
         v.widgets.active.bg_stroke = Stroke::new(2.0, c.text);
         // Ticks and slider rails, which must show up on a card too.
-        v.widgets.inactive.bg_fill = c.hover;
-        v.widgets.hovered.bg_fill = c.press;
+        v.widgets.inactive.bg_fill = c.rail;
+        v.widgets.hovered.bg_fill = c.muted;
         v.menu_corner_radius = CornerRadius::same(14);
         v.window_corner_radius = CornerRadius::same(18);
         v.slider_trailing_fill = true;
@@ -250,6 +268,9 @@ pub fn theme(ctx: &egui::Context, light: bool) {
     });
 }
 
+/// The size of the window to start with, and the smallest one.
+pub const USUAL: [f32; 2] = [1360.0, 860.0];
+pub const LEAST: [f32; 2] = [960.0, 480.0];
 pub const GAP: f32 = 10.0;
 const BAR: f32 = 56.0;
 
@@ -303,8 +324,22 @@ pub fn places(app: &App, all: Rect) -> Places {
     }
 }
 
+/// Shown while a file is held over the window.
+fn drop_here(app: &App, ui: &egui::Ui) {
+    if app.locked() || ui.input(|i| i.raw.hovered_files.is_empty()) {
+        return;
+    }
+    let (p, all) = (ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("drop"))), ui.max_rect());
+    p.rect_filled(all, 0.0, colours().back.gamma_multiply(0.95));
+    p.rect_stroke(all.shrink(16.0), 20.0, Stroke::new(3.0, mark()), egui::StrokeKind::Inside);
+    let (text, small) = if app.info.is_some() { ("Drop it here", "A video, or a transcript for this one") } else { ("Drop it here", "A video or a transcript") };
+    p.text(all.center() - vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, text, FontId::new(28.0, bold_family()), self::text());
+    p.text(all.center() + vec2(0.0, 18.0), egui::Align2::CENTER_CENTER, small, FontId::proportional(14.0), muted());
+}
+
 pub fn draw(app: &mut App, root: &mut egui::Ui) {
     let all = root.max_rect();
+    drop_here(app, root);
     root.painter().rect_filled(all, 0.0, colours().back);
     if app.info.is_none() {
         root.scope_builder(egui::UiBuilder::new().max_rect(all), |ui| welcome(app, ui));
@@ -389,8 +424,8 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
         // A little above the middle, or higher if the recent videos need the room.
         let room = ui.available_height();
         // In a low window there are fewer of those.
-        let recent = app.recent.len().min(((room - 345.0) / 38.0).max(1.0) as usize);
-        ui.add_space((room * 0.28).min(room - 335.0 - 38.0 * recent as f32).max(10.0));
+        let recent = app.recent.len().min(((room - 372.0) / 38.0).max(1.0) as usize);
+        ui.add_space((room * 0.28).min(room - 362.0 - 38.0 * recent as f32).max(10.0));
         big_title(ui);
         ui.label(bold("Captioning Utility Engine", 16.0).color(muted()));
         ui.add_space(28.0);
@@ -401,12 +436,13 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
         if app.is_opening() {
             note(ui, app.message());
         } else if app.doc.captions.is_empty() {
-            note(ui, "or drop one here");
+            note(ui, if app.drops { "or drop a video here" } else { "MP4, MOV, MKV and most others" });
         } else {
             ui.label(RichText::new("The transcript is ready. Now open its video.").color(accent_text()));
         }
         if !app.recent.is_empty() {
             ui.add_space(26.0);
+            ui.label(RichText::new("Recent").color(muted()).size(12.5));
             let mut open = None;
             for p in app.recent.iter().take(recent) {
                 let name = p.file_name().unwrap_or_default().to_string_lossy();
@@ -459,8 +495,12 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
     ui.horizontal_centered(|ui| {
         ui.add_enabled_ui(free, |ui| {
             menu(app, ui);
-            logo(ui, 30.0);
-            title(ui, 26.0);
+            ui.scope(|ui| {
+                // Not something that can be switched off.
+                ui.set_opacity(1.0);
+                logo(ui, 30.0);
+                title(ui, 26.0);
+            });
             ui.add_space(6.0);
             let (undo, redo) = (app.history.can_undo(), app.history.can_redo());
             if ui.add_enabled_ui(undo, |ui| icon_button(ui, Icon::Undo, "Undo (Ctrl+Z)")).inner.clicked() {
@@ -531,6 +571,7 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
         if menu_item(ui, Icon::Folder, "Open video", "Ctrl+O", true) {
             app.pick_video();
         }
+        menu_heading(ui, "Captions", false);
         if menu_item(ui, Icon::Find, "Find and replace", "Ctrl+F", !app.doc.captions.is_empty()) {
             app.find.get_or_insert_default().focus = true;
         }
@@ -553,6 +594,10 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
             app.ask.get_or_insert(crate::app::Ask::Reset);
         }
         menu_heading(ui, "About", false);
+        if menu_item(ui, Icon::Keyboard, "Keyboard shortcuts", "F1", true) {
+            app.stop();
+            app.dialog = Some(Dialog::Shortcuts);
+        }
         if menu_item(ui, Icon::Update, "Updates", "", true) {
             app.stop();
             app.dialog = Some(Dialog::Update);
@@ -579,10 +624,16 @@ mod tests {
                 }
             }
             assert!(contrast(ON_ACCENT, c.accent) >= 4.5);
+            assert!(contrast(c.rail, c.card) >= 3.0 && contrast(c.rail, c.panel) >= 3.0, "sliders and switches");
         }
         for c in crate::model::PALETTE {
             assert!(contrast(name_colour(c), panel()) >= 4.5 && contrast(name_colour(c), ink()) >= 4.5);
+        }
+        // Whatever colour somebody is given.
+        for c in (0..4096u32).map(|i| [(i >> 8) as u8 * 17, (i >> 4 & 15) as u8 * 17, (i & 15) as u8 * 17]) {
             assert!(contrast(on_colour(c), rgb(c)) >= 4.0, "{c:?}");
         }
+        assert!(edge([0, 0, 0]) != Stroke::NONE && edge([0x1e, 0x1e, 0x2e]) != Stroke::NONE, "black can be told from the background of the dark theme");
+        assert!(crate::model::PALETTE.iter().all(|c| edge(*c) == Stroke::NONE));
     }
 }

@@ -114,7 +114,7 @@ fn rows(app: &App) -> Vec<Row> {
     // Fonts without English letters are only of use for a language they have.
     let need = app.doc.captions.iter().fold(0, |all, c| all | fonts::needed(&c.text));
     let all = list.families.as_deref().unwrap_or_default();
-    let found: Vec<Family> = all.iter().filter(|f| f.letters & (fonts::ENGLISH | need) != 0).cloned().collect();
+    let found: Vec<&Family> = all.iter().filter(|f| f.letters & (fonts::ENGLISH | need) != 0).collect();
     let found = &found[..];
     let typed = list.search.trim().to_lowercase();
     let mut out = Vec::new();
@@ -131,7 +131,7 @@ fn rows(app: &App) -> Vec<Row> {
         out.push(Row::Title("Used before"));
         out.extend(app.settings.fonts.iter().map(|(n, p)| Row::Font(n.clone(), Some(p.clone()))));
     }
-    let mut fit: Vec<&Family> = found.iter().filter(|f| need != 0 && f.letters & need == need).collect();
+    let mut fit: Vec<&Family> = found.iter().copied().filter(|f| need != 0 && f.letters & need == need).collect();
     if !fit.is_empty() {
         out.push(Row::Title("For the language of these captions"));
         fit.sort_by_key(|f| std::cmp::Reverse(f.faces.len()));
@@ -145,7 +145,7 @@ fn rows(app: &App) -> Vec<Row> {
         out.push(Row::Note("Looking for your fonts".into()));
     } else if list.all {
         out.push(Row::Title("All fonts"));
-        out.extend(found.iter().map(of));
+        out.extend(found.iter().copied().map(of));
     } else if !found.is_empty() {
         out.push(Row::ShowAll(found.len()));
     }
@@ -156,7 +156,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     app.fonts.look(&ctx);
     app.fonts.collect_samples(&ctx);
-    let mut close = false;
+    let (mut close, mut enter) = (false, false);
     ui.horizontal(|ui| {
         let width = ui.available_width() - 40.0;
         let hint = "Search your fonts";
@@ -165,6 +165,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if std::mem::take(&mut app.fonts.focus) {
             edit.request_focus();
         }
+        enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !app.fonts.search.trim().is_empty();
         close = icon_button(ui, Icon::Close, "Close the font list (Esc)").clicked();
     });
     ui.add_space(4.0);
@@ -178,7 +179,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // Another weight of a family counts as the family, unless it has its own row.
     let own = list.iter().any(|r| matches!(r, Row::Font(_, p) if *p == now));
     let current = |p: &Option<PathBuf>| *p == now || (!own && p.is_some() && *p == family);
-    let mut pick = None;
+    let mut pick = list.iter().filter(|_| enter).find_map(|r| if let Row::Font(_, p) = r { Some(p.clone()) } else { None });
     ui.spacing_mut().item_spacing.y = 0.0;
     let area = egui::ScrollArea::vertical().id_salt(("fonts", app.fonts.search.is_empty())).auto_shrink([false, false]);
     area.max_height((ui.available_height() - 44.0).max(ROW)).show_rows(ui, ROW, list.len(), |ui, range| {

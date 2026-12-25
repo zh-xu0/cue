@@ -1,0 +1,10 @@
+name: Idea
+description: Something CUE should do, or do better
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do?
+      description: Tell me what you are making and where CUE slows you down.
+    validations:
+      required: true
