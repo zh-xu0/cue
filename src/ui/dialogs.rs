@@ -499,8 +499,8 @@ fn censor(app: &mut App, ui: &mut egui::Ui) -> bool {
         note(ui, "Puts stars in them, as in f**k. Only the captions change, not the sound.");
         let c = &mut app.doc.censor;
         tabs(ui, &mut c.level, &[(Level::Off, "Off"), (Level::Own, "Own words"), (Level::Low, "Low"), (Level::Medium, "Medium"), (Level::High, "High")]);
-        if let Some(real) = &mut app.word_list {
-            return word_list(ui, c.level, real);
+        if let Some(stars) = &mut app.word_list {
+            return word_list(ui, c.level, stars);
         }
         note(ui, match c.level {
             Level::Off => "Every word is shown as it is.",
@@ -557,9 +557,9 @@ fn censor(app: &mut App, ui: &mut egui::Ui) -> bool {
 }
 
 /// All swear words that CUE knows. Those that get stars `now` stand out.
-fn word_list(ui: &mut egui::Ui, now: Level, real: &mut bool) {
+fn word_list(ui: &mut egui::Ui, now: Level, stars: &mut bool) {
     ui.add_space(2.0);
-    switch_row(ui, real, "Show them without stars");
+    switch_row(ui, stars, "Show them with stars");
     let font = egui::TextStyle::Body.resolve(ui.style());
     for (level, name) in [(Level::Low, "Low"), (Level::Medium, "Medium"), (Level::High, "High")] {
         let (title, colour) = if now >= level { (name.into(), super::text()) } else { (format!("{name} (off)"), muted()) };
@@ -570,7 +570,7 @@ fn word_list(ui: &mut egui::Ui, now: Level, real: &mut bool) {
             // "shit" stands out from "shitty" and the many others after it.
             let family = if k.main { super::bold_family() } else { font.family.clone() };
             let look = egui::TextFormat::simple(egui::FontId::new(font.size, family), colour);
-            words.append(if *real { &k.word } else { &k.shown }, 0.0, look);
+            words.append(if *stars { &k.shown } else { &k.word }, 0.0, look);
         }
         ui.add_space(4.0);
         ui.label(super::bold(title, 14.0).color(colour));

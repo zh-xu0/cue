@@ -150,26 +150,26 @@ fn all_swear_words_can_be_seen() {
     click(&mut h, "See all swear words");
     settle(&mut h);
     shot(&mut h, "89-all-words");
-    // By level, with their stars, and it says which are not hidden now.
-    for (title, words) in [("Low", "f**k, "), ("Medium", "w**k, "), ("High (off)", "b**ger, ")] {
+    // By level, as they are, and it says which are not hidden now.
+    for (title, words) in [("Low", "fuck, "), ("Medium", "wank, "), ("High (off)", "bugger, ")] {
         let title = h.get_by_role_and_label(Role::Label, title).rect();
         assert!(title.bottom() < h.get_by_label_contains(words).rect().top());
     }
     h.get_by_role_and_label(Role::RadioButton, "High").click();
     h.run_steps(4);
     assert!(h.query_by_label("High (off)").is_none() && app(&mut h).doc.censor.level == Level::High);
-    // Somebody who does not know a word can see it as it is.
-    click(&mut h, "Show them without stars");
+    // How they look in the video can be seen too.
+    click(&mut h, "Show them with stars");
     settle(&mut h);
-    shot(&mut h, "90-all-words-without-stars");
-    for words in ["fuck, ", "wank, ", "bugger, "] {
+    shot(&mut h, "90-all-words-with-stars");
+    for words in ["f**k, ", "w**k, ", "b**ger, "] {
         h.get_by_label_contains(words);
     }
-    // The next time they have their stars again.
+    // The next time they are shown as they are again.
     click(&mut h, "Back");
     h.get_by_label("Censored in this video: 3 words");
     click(&mut h, "See all swear words");
-    assert!(h.query_by_label_contains("fuck, ").is_none());
+    h.get_by_label_contains("fuck, ");
     click(&mut h, "Close");
     click(&mut h, "Censor: High");
     h.get_by_label("Your own words");

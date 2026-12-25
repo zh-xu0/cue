@@ -283,7 +283,7 @@ pub struct App {
     pub drops: bool,
     pub show_licences: bool,
     /// The Censor window shows all swear words that CUE knows, and whether
-    /// without their stars.
+    /// with their stars.
     pub word_list: Option<bool>,
     /// The person whose name is being typed.
     pub naming: Option<Naming>,
