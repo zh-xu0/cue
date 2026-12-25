@@ -41,7 +41,7 @@ jobs:
       - name: Clippy
         run: runuser -u ci -- env HOME=/home/ci cargo clippy --locked --all-targets
       - name: Test
-        run: runuser -u ci -- env HOME=/home/ci cargo test --locked -- --test-threads=2
+        run: runuser -u ci -- env HOME=/home/ci cargo test --locked --no-fail-fast -- --test-threads=2
 
   oldest:
     name: Oldest Rust that Cargo.toml promises
@@ -78,4 +78,4 @@ jobs:
       - name: Build
         run: cargo build --locked
       - name: Test
-        run: cargo test --locked -- --test-threads=2
+        run: cargo test --locked --no-fail-fast -- --test-threads=2

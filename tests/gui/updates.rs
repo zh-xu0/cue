@@ -21,7 +21,7 @@ fn github_waiting(version: &str, zip: Vec<u8>, hold: Arc<AtomicBool>) -> String 
     let answer = serde_json::json!({
         "tag_name": format!("v{version}"),
         "body": "Captions can dance now.\n\n## Download\n**Windows:** get the zip.\n\n## New since 1.0.0\n\n**Captions**\n- Four ways to appear on the screen, with a preview of each one beside its name\n- Words light up as they are spoken\n\n**The app**\n- Updates itself\n",
-        "assets": [{"name": "CUE-windows.zip", "size": zip.len(), "digest": format!("sha256:{sha}"), "browser_download_url": format!("{url}/zip")}],
+        "assets": [{"name": format!("CUE-{version}-windows.zip"), "size": zip.len(), "digest": format!("sha256:{sha}"), "browser_download_url": format!("{url}/zip")}],
     })
     .to_string();
     std::thread::spawn(move || {

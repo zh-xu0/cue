@@ -7,6 +7,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [ -s "$notes" ] || { echo "$notes is missing or empty" >&2; exit 1; }
 
 tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+zip="CUE-${tag#v}-windows.zip"
 commit="$(git rev-parse HEAD)"
 
 [ -z "$(git status --porcelain)" ] || { echo "Commit your changes first." >&2; exit 1; }
@@ -16,6 +17,8 @@ if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
     echo "$tag already exists. Raise the version in Cargo.toml." >&2
     exit 1
 fi
+
+grep -qF "/$tag/$zip" "$notes" || { echo "The download link in $notes has to be https://github.com/zh-xu0/CUE/releases/download/$tag/$zip" >&2; exit 1; }
 
 # The source of the ffmpeg in the zip has a release of its own, which only changes with ffmpeg.
 source="ffmpeg-$(sed -n 's/^commit=\(.\{10\}\).*/\1/p' scripts/ffmpeg-source.sh)"
@@ -33,4 +36,4 @@ if ! gh release view "$source" >/dev/null 2>&1; then
         --title "Source code of FFmpeg ${source#ffmpeg-}" \
         --notes "The source code of the FFmpeg in the Windows version of CUE, and of every library inside it. You do not need this to use CUE: get [the latest version](https://github.com/zh-xu0/CUE/releases/latest) instead."
 fi
-gh release create "$tag" dist/CUE-windows.zip dist/CUE-windows.zip.sha256 --target "$commit" --latest --title "CUE ${tag#v}" --notes-file "$notes"
+gh release create "$tag" "dist/$zip" "dist/$zip.sha256" --target "$commit" --latest --title "CUE ${tag#v}" --notes-file "$notes"

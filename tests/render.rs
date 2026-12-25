@@ -93,20 +93,21 @@ fn preview_matches_with(w: u32, h: u32, font: Font, tolerance: f32, outline: boo
 
 #[test]
 fn preview_matches_export_landscape() {
-    preview_matches(1920, 1080, Font::resolve(None).0, 3.0);
+    preview_matches(1920, 1080, Font::resolve(None).0, 2.0);
 }
 #[test]
 fn preview_matches_export_vertical() {
     preview_matches(1080, 1920, Font::resolve(None).0, 2.0);
 }
+/// Anton asks for whole sizes only, which libass would do and the preview not.
 #[test]
 fn preview_matches_export_bundled_font() {
-    preview_matches(1920, 1080, Font::bundled(), 3.0);
+    preview_matches(1920, 1080, Font::bundled(), 2.0);
 }
 
 #[test]
 fn preview_matches_export_outline() {
-    preview_matches_with(1920, 1080, Font::resolve(None).0, 3.0, true);
+    preview_matches_with(1920, 1080, Font::resolve(None).0, 2.0, true);
 }
 
 /// libass has to be told that a font is bold, or it draws another one.

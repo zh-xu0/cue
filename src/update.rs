@@ -20,10 +20,15 @@ pub const UNRELEASED: bool = option_env!("CUE_UNRELEASED").is_some();
 const LATEST: &str = "https://api.github.com/repos/zh-xu0/CUE/releases/latest";
 /// Where people can fetch it themselves.
 pub const PAGE: &str = "https://github.com/zh-xu0/CUE/releases/latest";
-const PACKAGE: &str = "CUE-windows.zip";
 /// The folder inside the zip, and the program inside that.
 const FOLDER: &str = "CUE";
 const PROGRAM: &str = "CUE.exe";
+
+/// What the zip of a version is called on GitHub. scripts/package-windows.sh
+/// gives it this name. Versions before 1.4.0 look for "CUE-windows.zip".
+fn package(version: &str) -> String {
+    format!("CUE-{version}-windows.zip")
+}
 
 /// The version, as people see it.
 pub fn label() -> String {
@@ -365,12 +370,13 @@ fn parse(text: &str) -> Result<Release, String> {
     }
     let a: Answer = serde_json::from_str(text).map_err(|e| e.to_string())?;
     number(&a.tag_name).ok_or("the version is not a number")?;
-    let file = a.assets.into_iter().find(|f| f.name == PACKAGE).and_then(|f| {
+    let version = a.tag_name.trim_start_matches('v').to_string();
+    let file = a.assets.into_iter().find(|f| f.name == package(&version)).and_then(|f| {
         // Without this the file could not be checked, so it is not used.
         let sha = f.digest?.strip_prefix("sha256:")?.to_string();
         Some(File { url: f.browser_download_url, size: f.size, sha })
     });
-    Ok(Release { version: a.tag_name.trim_start_matches('v').into(), news: news(&a.body.unwrap_or_default()), file })
+    Ok(Release { version, news: news(&a.body.unwrap_or_default()), file })
 }
 
 /// What changed, from the text of a release. How to download it by hand is
@@ -527,11 +533,12 @@ mod tests {
 
     #[test]
     fn github_answers_are_read() {
-        let body = "Hello, a **new** one.\n\n## Download\nGet `CUE-windows.zip`.\n\n## New since 1.0.0\n\n**Captions**\n- See [the page](https://x.y/z) or [this].\n* Two\n";
+        let body = "Hello, a **new** one.\n\n## Download\nGet `CUE-9.1.0-windows.zip`.\n\n## New since 1.0.0\n\n**Captions**\n- See [the page](https://x.y/z) or [this].\n* Two\n";
         let answer = |digest: &str| {
             serde_json::json!({"tag_name": "v9.1.0", "body": body, "assets": [
-                {"name": "CUE-windows.zip.sha256", "size": 82, "digest": "sha256:00", "browser_download_url": "https://x/a"},
-                {"name": "CUE-windows.zip", "size": 109_000_001, "digest": digest, "browser_download_url": "https://x/b"}]})
+                {"name": "CUE-9.1.0-windows.zip.sha256", "size": 82, "digest": "sha256:00", "browser_download_url": "https://x/a"},
+                {"name": "CUE-9.1.0-linux.zip", "size": 1, "digest": "sha256:00", "browser_download_url": "https://x/c"},
+                {"name": "CUE-9.1.0-windows.zip", "size": 109_000_001, "digest": digest, "browser_download_url": "https://x/b"}]})
             .to_string()
         };
         let r = parse(&answer("sha256:ab")).unwrap();

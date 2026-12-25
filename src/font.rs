@@ -257,17 +257,23 @@ impl Font {
         (f, note)
     }
 
-    /// The font file under another name.
+    /// The font file under another name, for libass.
     pub fn renamed(&self, name: &str) -> Vec<u8> {
         let Ok(raw) = ttf_parser::RawFace::parse(&self.data, 0) else { return self.data.to_vec() };
         let names = name_table(name);
+        // Some fonts ask to be drawn only in whole sizes, such as Anton. libass
+        // would then make the words a little wider than the preview does.
+        let mut head = raw.table(ttf_parser::Tag::from_bytes(b"head")).unwrap_or_default().to_vec();
+        if let Some(flags) = head.get_mut(17) {
+            *flags &= !8;
+        }
         let mut tables: Vec<([u8; 4], &[u8])> = raw
             .table_records
             .into_iter()
-            .filter(|r| ![*b"name", *b"DSIG"].contains(&r.tag.to_bytes()))
+            .filter(|r| ![*b"name", *b"DSIG", *b"head"].contains(&r.tag.to_bytes()))
             .filter_map(|r| Some((r.tag.to_bytes(), raw.table(r.tag)?)))
             .collect();
-        tables.push((*b"name", &names));
+        tables.extend([(*b"name", &names[..]), (*b"head", &head[..])]);
         tables.sort_by_key(|t| t.0);
         assemble(&tables)
     }

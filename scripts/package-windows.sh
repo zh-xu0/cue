@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Builds dist/CUE-windows.zip: the app plus the helper programs it needs.
+# Builds dist/CUE-1.4.0-windows.zip, with the version in Cargo.toml: the app plus the helper programs it needs.
 # Needs: rustup target add x86_64-pc-windows-gnu, mingw-w64-gcc, cmake, curl, unzip, bsdtar.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 target=x86_64-pc-windows-gnu
 cache=dist/cache
 out=dist/CUE
+# CUE looks for this name when it updates.
+zip="CUE-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)-windows.zip"
 mkdir -p "$cache"
 
 # Keep the folder names of this computer out of the app, since the zip is public.
@@ -76,7 +78,7 @@ fetch "$cache/$name.zip" \
     "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/$name.zip" \
     65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4
 
-rm -rf "$out" dist/CUE-windows.zip dist/CUE-windows.zip.sha256
+rm -rf "$out" "dist/$zip" "dist/$zip.sha256"
 mkdir -p "$out/tools" "$out/licences"
 cp "$exe" "$out/CUE.exe"
 unzip -qjo "$cache/$name.zip" "$name/bin/ffmpeg.exe" "$name/bin/ffprobe.exe" "$name/bin/*.dll" -d "$out/tools"
@@ -110,9 +112,9 @@ The complete source code of FFmpeg and these libraries, with the build scripts:
 https://github.com/zh-xu0/CUE/releases/tag/$source
 TXT
 sed 's/$/\r/' assets/windows-readme.txt > "$out/READ ME.txt"
-(cd dist && bsdtar --format zip -cf CUE-windows.zip CUE)
-(cd dist && sha256sum CUE-windows.zip > CUE-windows.zip.sha256)
-ls -lh dist/CUE-windows.zip
+(cd dist && bsdtar --format zip -cf "$zip" CUE)
+(cd dist && sha256sum "$zip" > "$zip.sha256")
+ls -lh "dist/$zip"
 
 # Nothing may need a file that Windows itself does not have.
 missing="$(for f in "$out/CUE.exe" "$out"/tools/*.* "$out"/tools/transcribe-cli/*; do

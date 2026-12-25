@@ -1,7 +1,7 @@
 //! Downloading files that are large, over connections that are not always good.
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError};
@@ -180,7 +180,9 @@ fn fetch(
             return std::fs::rename(&part, path).map_err(|e| e.to_string());
         }
     }
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&part).map_err(|e| e.to_string())?;
+    // Not opened to append: Windows would then not let it be emptied.
+    let mut file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&part).map_err(|e| e.to_string())?;
+    file.seek(SeekFrom::Start(got)).map_err(|e| e.to_string())?;
     let (mut meter, mut shown) = (Speed::default(), Instant::now());
     let mut attempt = || {
         let mut failures = 0;
@@ -201,7 +203,7 @@ fn fetch(
                         if from != got {
                             got = 0;
                             hash = Sha256::new();
-                            file.set_len(0).map_err(|e| e.to_string())?;
+                            file.set_len(0).and_then(|_| file.rewind()).map_err(|e| e.to_string())?;
                         }
                         let at = Instant::now();
                         progress(Download { got, total, speed: meter.add(at, got), at });
@@ -239,7 +241,7 @@ fn fetch(
                 // What was kept is longer than the file itself.
                 got = 0;
                 hash = Sha256::new();
-                file.set_len(0).map_err(|e| e.to_string())?;
+                file.set_len(0).and_then(|_| file.rewind()).map_err(|e| e.to_string())?;
             }
             for _ in 0..if failures > 2 { 20 } else { 5 } {
                 if cancel.load(Ordering::Relaxed) {

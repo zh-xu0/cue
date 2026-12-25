@@ -34,7 +34,7 @@ A repaired mistake gets a test that fails without the repair.
 
 | Script | Job |
 |---|---|
-| `package-windows.sh` | builds `dist/CUE-windows.zip` |
+| `package-windows.sh` | builds the zip, such as `dist/CUE-1.4.0-windows.zip` |
 | `release.sh` | tests, builds and publishes a release |
 | `build-listener.sh` | builds the program that listens to English. The others call it |
 | `third-party.py` | updates the credits and licence texts, and stops if a library has a licence that CUE may not use. Run it after changing dependencies |
@@ -57,7 +57,7 @@ Then run `scripts/package-windows.sh`. The first time takes about ten minutes.
 ## Release
 
 1. Raise `version` in `Cargo.toml` and run `cargo build`, which changes `Cargo.lock` too. Then commit and push both.
-2. Write what changed in `dist/notes.md`. Git ignores that folder. CUE shows the text to people who get the update, except what is under `## Download`.
+2. Write what changed in `dist/notes.md`. Git ignores that folder. The link to the zip has to name the new version. CUE shows the text to people who get the update, except what is under `## Download`.
 3. Run `scripts/release.sh dist/notes.md`. It needs the [GitHub CLI](https://cli.github.com), signed in. If the source of FFmpeg is not on GitHub yet, it uploads that too, from `dist/ffmpeg-source`.
 
-Keep the names `CUE-windows.zip` and, inside it, `CUE`: older versions look for them when they update. Never delete a release called `ffmpeg-...` while a zip with that FFmpeg can be downloaded: the GPL asks for its source.
+Keep the name of the zip, such as `CUE-1.4.0-windows.zip`, and of the folder inside it, `CUE`: other versions look for them when they update. Never delete a release called `ffmpeg-...` while a zip with that FFmpeg can be downloaded: the GPL asks for its source.
