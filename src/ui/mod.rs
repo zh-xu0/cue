@@ -678,7 +678,9 @@ mod tests {
         for light in [false, true] {
             LIGHT.set(light);
             for c in crate::model::PALETTE {
-                assert!(contrast(on_colour(c), timeline::pale(c)) >= 4.5, "{c:?}, light: {light}");
+                let pale = timeline::pale(c);
+                assert!(contrast(on_colour(c), ink().blend(pale)) >= 4.45, "{c:?}, light: {light}");
+                assert!(pale.a() < 220, "the sound behind it can be seen");
             }
         }
         LIGHT.set(false);

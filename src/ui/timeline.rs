@@ -555,14 +555,12 @@ fn drag_block(app: &mut App, d: &Drag, by: f64, reach: f64, total: f64, alone: b
     }
 }
 
-/// A caption that is not chosen is paler, unless its words could not be read then.
+/// A caption that is not chosen is paler: the sound shines through, as far as
+/// its words can still be read.
 pub fn pale(colour: [u8; 3]) -> egui::Color32 {
-    let pale = ink().lerp_to_gamma(rgb(colour), 0.72);
-    if super::contrast(on_colour(colour), pale) < 4.5 {
-        rgb(colour)
-    } else {
-        pale
-    }
+    let seen = |a: f32| ink().lerp_to_gamma(rgb(colour), a);
+    let readable = |a: &f32| super::contrast(on_colour(colour), seen(*a)) >= 4.5;
+    rgb(colour).gamma_multiply([0.72, 0.76, 0.8, 0.84, 0.88, 0.92, 0.96].into_iter().find(readable).unwrap_or(1.0))
 }
 
 fn transport(app: &mut App, ui: &mut egui::Ui) {
