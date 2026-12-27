@@ -52,7 +52,7 @@ impl ApplicationHandler for Ear {
         let Ok(window) = app.create_window(Window::default_attributes().with_visible(false)) else { return app.exit() };
         let Ok(RawWindowHandle::Win32(h)) = window.window_handle().map(|h| h.as_raw()) else { return app.exit() };
         (b'A'..=b'Z').for_each(|k| press(h.hwnd.get(), k, false));
-        [b'X', b'C'].map(|k| press(h.hwnd.get(), k, true));
+        [b'X', b'C'].into_iter().for_each(|k| press(h.hwnd.get(), k, true));
         let state = State::new(Default::default(), egui::ViewportId::ROOT, &window, None, None, None);
         self.window = Some((window, state));
     }

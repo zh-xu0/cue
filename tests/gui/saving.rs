@@ -1,6 +1,7 @@
 //! Captions are saved somewhere, whatever happens to the video, its folder and
 //! the files beside it, and nothing newer is written over.
 use super::fixes::ready;
+#[cfg(unix)]
 use super::losses::*;
 use super::*;
 use cue::app::Ask;
