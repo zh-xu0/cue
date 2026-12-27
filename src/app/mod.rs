@@ -102,6 +102,8 @@ pub enum Ask {
     Reset,
     /// This video has no captions, but these belong to one that is gone.
     Renamed(PathBuf),
+    /// CUE's own folder has captions of a video that is gone, with this name.
+    Moved(PathBuf, String),
 }
 
 /// What was about to happen when CUE asked about the transcript.
@@ -284,6 +286,8 @@ pub struct App {
     pub unsaved: Option<String>,
     /// The project file as this window last saw it.
     disk: Option<(PathBuf, model::Stamp)>,
+    /// The one beside the video, also while this window saves in CUE's own folder.
+    beside: Option<model::Stamp>,
     pub ask: Option<Ask>,
     closing: bool,
     pub updates: Updater,
@@ -444,6 +448,7 @@ impl App {
             save_tried: Instant::now(),
             unsaved: None,
             disk: None,
+            beside: None,
             ask: None,
             closing: false,
             updates: Updater::default(),
@@ -547,11 +552,13 @@ impl App {
         if self.settings != self.settings_saved {
             // Another window may have remembered other things meanwhile.
             self.settings = self.settings.joined(&self.settings_saved, &self.settings_file);
-            self.settings.save(&self.settings_file);
+            let saved = self.settings.save(&self.settings_file);
             if self.settings.light != ui::is_light() {
                 ui::theme(&self.ctx, self.settings.light);
             }
-            self.settings_saved = self.settings.clone();
+            if saved {
+                self.settings_saved = self.settings.clone();
+            }
         }
     }
 

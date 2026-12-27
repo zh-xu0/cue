@@ -233,7 +233,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.pick_font();
     }
     if let Some(font) = pick {
-        app.doc.style.font = font;
+        app.use_font(font);
     }
     if close {
         app.close_fonts();

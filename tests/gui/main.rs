@@ -13,6 +13,7 @@ mod looks;
 mod losses;
 mod playing;
 mod repairs;
+mod saving;
 mod switching;
 mod touching;
 mod typing;

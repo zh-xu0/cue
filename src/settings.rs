@@ -1,6 +1,6 @@
 //! What CUE remembers between videos: friends, looks, panel sizes, the theme.
 use crate::censor::Censor;
-use crate::model::Style;
+use crate::model::{unmarked, Style};
 use crate::tools;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -76,8 +76,16 @@ fn read(bytes: &[u8], file: &Path) -> Settings {
     let Ok(serde_json::Value::Object(all)) = serde_json::from_slice(bytes) else { return Settings::default() };
     let mut good = serde_json::Map::new();
     for (name, value) in all {
-        good.insert(name.clone(), value);
-        if serde_json::from_value::<Settings>(good.clone().into()).is_err() {
+        let mut fits = |value| {
+            good.insert(name.clone(), value);
+            serde_json::from_value::<Settings>(good.clone().into()).is_ok()
+        };
+        if fits(value.clone()) {
+            continue;
+        }
+        // Of a list, only the entries that are damaged are left out.
+        let rest = value.as_array().map(|all| all.iter().filter(|v| fits(vec![(*v).clone()].into())).cloned().collect::<Vec<_>>());
+        if !rest.is_some_and(|rest| fits(rest.into())) {
             good.remove(&name);
         }
     }
@@ -109,7 +117,7 @@ impl Settings {
             // There, but busy or not ours: leave it alone.
             Err(_) => return Settings { keep_file: true, ..Default::default() },
         };
-        if let Some(mut s) = bytes.map(|b| read(&b, file)) {
+        if let Some(mut s) = bytes.map(|b| read(unmarked(&b), file)) {
             s.wide.iter_mut().chain(&mut s.tall).for_each(Style::sanitize);
             return s;
         }
@@ -123,27 +131,32 @@ impl Settings {
         }
     }
 
-    pub fn save(&self, file: &Path) {
-        // Losing these is a small thing, so a failure is not reported.
-        let Ok(text) = serde_json::to_vec_pretty(self) else { return };
+    /// Losing these is a small thing, so a failure is not shown to anybody.
+    /// Returns false if it is worth another try.
+    pub fn save(&self, file: &Path) -> bool {
         if self.keep_file {
-            return;
+            return true;
         }
+        let Ok(text) = serde_json::to_vec_pretty(self) else { return false };
         let _ = std::fs::create_dir_all(file.parent().unwrap_or(file));
         let new = file.with_extension(format!("{}.tmp", std::process::id()));
-        if std::fs::write(&new, text).is_ok() && std::fs::rename(&new, file).is_ok() {
+        let saved = std::fs::write(&new, text).is_ok() && std::fs::rename(&new, file).is_ok();
+        if saved {
             // Everything in them is in the new file now. Left there, they would
             // come back when somebody deletes it to start afresh.
             for old in ["colours.json", "theme.txt"] {
                 let _ = std::fs::remove_file(file.with_file_name(old));
             }
+        } else {
+            let _ = std::fs::remove_file(&new);
         }
+        saved
     }
 
     /// What to write when another CUE window has changed the file since `base`
     /// was read or written: what was changed here, and all else as it is there.
     pub fn joined(&self, base: &Settings, file: &Path) -> Settings {
-        let other = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Settings>(&b).ok());
+        let other = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Settings>(unmarked(&b)).ok());
         let Some(other) = other.filter(|o| o != base) else { return self.clone() };
         let map = |s: &Settings| match serde_json::to_value(s) {
             Ok(serde_json::Value::Object(m)) => m,
@@ -329,6 +342,13 @@ mod tests {
         std::fs::write(&file, &text).unwrap();
         assert_eq!(Settings::load(&file), s);
         assert_eq!(std::fs::read_to_string(dir.path().join("settings.json.bak")).unwrap(), text);
+        // Of a list, only the entry that is damaged is left out.
+        s.remember_friend("Zach", [4, 5, 6]);
+        s.save(&file);
+        let text = std::fs::read_to_string(&file).unwrap().replace("      4,", "      999,");
+        std::fs::write(&file, [b"\xef\xbb\xbf", text.as_bytes()].concat()).unwrap();
+        let read = Settings::load(&file);
+        assert_eq!((read.friends.len(), read.colour_of("Kai"), read.light), (1, Some([1, 2, 3]), true));
         std::fs::write(&file, "{oops").unwrap();
         assert_eq!(Settings::load(&file), Settings::default());
         #[cfg(unix)]
@@ -336,7 +356,7 @@ mod tests {
             use std::os::unix::ffi::OsStrExt;
             s.remember_video(Path::new(std::ffi::OsStr::from_bytes(b"a\xff.mp4")));
             s.save(&file);
-            assert_eq!(Settings::load(&file).friends.len(), 1);
+            assert_eq!(Settings::load(&file).friends.len(), 2);
         }
     }
 }

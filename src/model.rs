@@ -274,7 +274,22 @@ struct ProjectFile {
     /// How long the video is, which stays the same under a new name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     length: Option<f64>,
+    /// Where the video was. Only in CUE's own folder, where the name of the
+    /// file does not tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    video: Option<String>,
     doc: Doc,
+}
+
+/// The newest kind of project that this CUE can read.
+const NEWEST: u32 = 2;
+
+/// Versions before 1.6.0 leave out what they do not know, and would save the
+/// project without it. With a 2 they say that CUE has to be updated instead.
+fn version(doc: &Doc) -> u32 {
+    let new =
+        doc.sound.is_some() || !doc.censor.allowed.is_empty() || doc.style.effects != Effect::usual() || doc.captions.iter().any(|c| !c.effects.is_empty());
+    1 + new as u32
 }
 
 pub fn project_path(video: &Path) -> PathBuf {
@@ -311,6 +326,31 @@ pub fn left_behind(video: &Path, duration: f64) -> Option<PathBuf> {
     found.into_iter().map(|f| f.1).take(20).find(|p| read(p).is_ok_and(|f| fits(&f)))
 }
 
+/// Captions in CUE's own folder whose video is gone from where it was: it may be
+/// this one, as long as that and with the same name or in the same folder.
+/// If this one has captions beside it, only newer ones count. Also tells the
+/// name that the video had.
+pub fn moved(video: &Path, duration: f64) -> Option<(PathBuf, String)> {
+    let saved = |p: &Path| stamp(p).map(|s| s.0);
+    let beside = saved(&project_path(video));
+    let mut found: Vec<_> = std::fs::read_dir(spare_path(video).parent()?)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter_map(|p| Some((saved(&p)?, p)))
+        .filter(|f| beside.is_none_or(|b| f.0 > b))
+        .collect();
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
+    found.into_iter().take(20).find_map(|(_, p)| {
+        let f = read(&p).ok()?;
+        let old = PathBuf::from(f.video?);
+        let like = old.file_name() == video.file_name() || beside.is_none() && old.parent() == video.parent();
+        let long = f.length.is_some_and(|l| (l - duration).abs() < 0.5);
+        (like && long && !f.doc.captions.is_empty() && !old.exists()).then(|| (p, old.file_name().unwrap_or_default().to_string_lossy().into_owned()))
+    })
+}
+
 /// On Windows a file cannot be replaced while another thread waits until it is
 /// on the drive, so those two take turns there.
 static DRIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -342,16 +382,49 @@ fn put(tmp: &Path, path: &Path) -> std::io::Result<()> {
 
 /// Saves the captions of a video that is this long.
 pub fn save(doc: &Doc, length: Option<f64>, path: &Path) -> Result<(), String> {
-    let json = serde_json::to_vec_pretty(&ProjectFile { version: 1, length, doc: doc.clone() }).map_err(|e| e.to_string())?;
+    save_as(&ProjectFile { version: version(doc), length, video: None, doc: doc.clone() }, path)
+}
+
+/// The same, but in CUE's own folder.
+pub fn save_spare(doc: &Doc, length: Option<f64>, video: &Path) -> Result<(), String> {
+    let path = spare_path(video);
+    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let video = video.to_str().map(String::from);
+    save_as(&ProjectFile { version: version(doc), length, video, doc: doc.clone() }, &path)
+}
+
+fn save_as(file: &ProjectFile, path: &Path) -> Result<(), String> {
+    let json = serde_json::to_vec_pretty(file).map_err(|e| e.to_string())?;
     let _turn = my_turn();
+    // A link stays one, and the file that it leads to is written.
+    let real = path.is_symlink().then(|| std::fs::canonicalize(path).ok()).flatten();
+    let path = real.as_deref().unwrap_or(path);
     // Write beside the target first, so a crash cannot leave half a project.
-    let mut tmp = path.as_os_str().to_os_string();
+    let mut tmp = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    // The longest names that a drive takes leave no room for more.
+    while tmp.len() > 200 {
+        tmp.pop();
+    }
     // Two copies of CUE must not write to one file.
-    tmp.push(format!(".{}.tmp", std::process::id()));
-    std::fs::write(&tmp, json).and_then(|()| put(Path::new(&tmp), path)).map_err(|e| {
+    let tmp = path.with_file_name(format!("{tmp}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, json).and_then(|()| put(&tmp, path)).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         e.to_string()
     })
+}
+
+/// Removes what is left in this folder from a CUE that was ended while it saved.
+pub fn sweep(folder: &Path) {
+    for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let number = name.strip_suffix(".tmp").and_then(|n| n.rsplit_once(".cue.json.")).map(|n| n.1);
+        let ours = number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        // Another CUE may be saving right now.
+        let age = || e.metadata().ok()?.modified().ok()?.elapsed().ok();
+        if ours && age().is_some_and(|a| a.as_secs() > 86_400) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 /// Waits until a file is really on the drive, so that a power cut cannot leave
@@ -363,7 +436,12 @@ pub fn flush(path: &Path) {
 
 /// Copies a project that cannot be used, unless there is such a copy already.
 pub fn keep_copy(project: &Path) -> std::io::Result<PathBuf> {
-    let bytes = std::fs::read(project)?;
+    keep_copy_of(project, project)
+}
+
+/// Copies this file, as if it were a copy of that project.
+pub fn keep_copy_of(file: &Path, project: &Path) -> std::io::Result<PathBuf> {
+    let bytes = std::fs::read(file)?;
     let new = backup_path(project);
     let same = |p: &PathBuf| std::fs::read(p).is_ok_and(|b| b == bytes);
     if let Some(old) = backups(project).take_while(|p| *p != new).find(same) {
@@ -407,13 +485,19 @@ fn read(path: &Path) -> Result<ProjectFile, String> {
         version: u32,
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let bytes = unmarked(&bytes);
     // On its own first: the rest may look different in a newer one.
-    if serde_json::from_slice::<Version>(&bytes).is_ok_and(|v| v.version > 1) {
+    if serde_json::from_slice::<Version>(bytes).is_ok_and(|v| v.version > NEWEST) {
         return Err(NEWER.into());
     }
-    let mut file: ProjectFile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let mut file: ProjectFile = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     file.doc.tidy();
     Ok(file)
+}
+
+/// Some editors put a mark in front of a text that they save.
+pub fn unmarked(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
 }
 
 /// Undo by snapshot. Edits made while the mouse is held or a text box is
@@ -607,13 +691,67 @@ mod tests {
     fn projects_from_a_newer_version_are_known() {
         let dir = crate::tools::TempDir::new().unwrap();
         let p = dir.path().join("a.cue.json");
-        std::fs::write(&p, r#"{"version":2,"doc":"something else"}"#).unwrap();
+        std::fs::write(&p, r#"{"version":3,"doc":"something else"}"#).unwrap();
         assert_eq!(load(&p), Err(NEWER.into()));
         // The same file is copied once, and a different one again.
         let first = keep_copy(&p).unwrap();
         assert_eq!(keep_copy(&p).unwrap(), first);
         std::fs::write(&p, "{").unwrap();
         assert_ne!(keep_copy(&p).unwrap(), first);
+    }
+
+    /// Versions that would drop something have to refuse, and all others not.
+    #[test]
+    fn only_a_project_with_something_new_needs_a_new_cue() {
+        let dir = crate::tools::TempDir::new().unwrap();
+        let p = dir.path().join("a.cue.json");
+        let mut number = |change: &dyn Fn(&mut Doc)| {
+            let mut d = sample();
+            change(&mut d);
+            save(&d, None, &p).unwrap();
+            assert_eq!(load(&p).unwrap(), d);
+            read(&p).unwrap().version
+        };
+        assert_eq!(number(&|_| {}), 1);
+        assert_eq!(number(&|d| (d.style.outline, d.censor.words) = (true, "money".into())), 1);
+        assert_eq!(number(&|d| d.style.effects.clear()), 2);
+        assert_eq!(number(&|d| d.captions[0].effects = vec![Effect::new(Kind::Shake)]), 2);
+        assert_eq!(number(&|d| d.sound = Some(1)), 2);
+        assert_eq!(number(&|d| d.censor.toggle("damn")), 2);
+    }
+
+    #[test]
+    fn a_project_from_an_editor_that_marks_its_texts_is_read() {
+        let dir = crate::tools::TempDir::new().unwrap();
+        let p = dir.path().join("a.cue.json");
+        save(&sample(), None, &p).unwrap();
+        std::fs::write(&p, [b"\xef\xbb\xbf", &std::fs::read(&p).unwrap()[..]].concat()).unwrap();
+        assert_eq!(load(&p).unwrap(), sample());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_project_stays_a_link() {
+        let dir = crate::tools::TempDir::new().unwrap();
+        let (link, real) = (dir.path().join("a.cue.json"), dir.path().join("synced.json"));
+        std::fs::write(&real, "{}").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        save(&sample(), None, &link).unwrap();
+        assert!(link.is_symlink() && load(&real).unwrap() == sample());
+    }
+
+    #[test]
+    fn only_old_leftovers_of_a_save_are_removed() {
+        let dir = crate::tools::TempDir::new().unwrap();
+        let names = ["v.mp4.cue.json.123.tmp", "v.mp4.cue.json.124.tmp", "v.mp4.cue.json", "mine.123.tmp", "v.cue.json.x.tmp"];
+        for n in names {
+            std::fs::write(dir.path().join(n), "x").unwrap();
+            if n != names[1] {
+                crate::tools::age(&dir.path().join(n), 3);
+            }
+        }
+        sweep(dir.path());
+        assert_eq!(names.map(|n| dir.path().join(n).exists()), [false, true, true, true, true]);
     }
 
     #[test]

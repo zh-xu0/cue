@@ -51,9 +51,15 @@ impl App {
     /// Whether another CUE window saved something else for this video. Fails
     /// if that cannot be known, because the file cannot be read.
     pub(super) fn changed_elsewhere(&mut self, beside: &Path) -> Result<bool, String> {
-        let path = self.disk.as_ref().map_or(beside, |d| &d.0).to_path_buf();
+        let there = model::stamp(beside);
+        let (path, seen) = match self.disk.clone() {
+            // This window saves elsewhere, and another one beside the video again.
+            Some((p, _)) if p != beside && there.is_some() && there != self.beside => (beside.to_path_buf(), self.beside),
+            Some((p, seen)) => (p, Some(seen)),
+            None => (beside.to_path_buf(), None),
+        };
         let now = model::stamp(&path);
-        if now.is_none() || self.disk.as_ref().map(|d| d.1) == now {
+        if now.is_none() || seen == now {
             return Ok(false);
         }
         // The date alone may change, for example when a folder is synchronised.
@@ -69,8 +75,17 @@ impl App {
         let mut mine = self.saved.clone();
         mine.tidy();
         let same = there == mine;
-        self.disk = now.filter(|_| same).map(|s| (path, s)).or(self.disk.take());
+        // The question is about the file that is different.
+        self.saw(path, if same { now } else { seen });
         Ok(!same)
+    }
+
+    /// Remembers which project file this window uses, and how it saw it last.
+    pub(super) fn saw(&mut self, path: PathBuf, stamp: Option<model::Stamp>) {
+        if self.info.as_ref().is_some_and(|i| model::project_path(&i.path) == path) {
+            self.beside = stamp;
+        }
+        self.disk = stamp.map(|s| (path, s));
     }
 
     /// Saves at once, because somebody asked for it.
@@ -100,11 +115,8 @@ impl App {
     /// Writes the project beside the video, or else in CUE's own folder.
     /// Returns where, or None if a file is in the way that cannot be read.
     pub(super) fn write(&mut self, beside: &Path, spare: &Path) -> Result<Option<PathBuf>, String> {
-        let length = self.info.as_ref().map(|i| i.duration);
-        let elsewhere = |doc: &Doc, e: String| {
-            std::fs::create_dir_all(spare.parent().unwrap()).map_err(|_| e.clone())?;
-            model::save(doc, length, spare).map_err(|_| e)
-        };
+        let Some((video, length)) = self.info.as_ref().map(|i| (i.path.clone(), Some(i.duration))) else { return Ok(None) };
+        let elsewhere = |doc: &Doc, e: String| model::save_spare(doc, length, &video).map_err(|_| e);
         match self.changed_elsewhere(beside) {
             Ok(false) => {}
             Ok(true) => {
@@ -156,7 +168,8 @@ impl App {
                     if path == spare && self.disk.as_ref().is_none_or(|d| d.0 != spare) {
                         self.say("CUE cannot write beside this video, so the captions are kept in its own folder.");
                     }
-                    self.disk = model::stamp(&path).map(|s| (path, s));
+                    let now = model::stamp(&path);
+                    self.saw(path, now);
                 }
                 self.saved = self.doc.clone();
                 self.unsaved = None;

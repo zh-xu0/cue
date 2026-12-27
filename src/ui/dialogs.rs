@@ -115,6 +115,15 @@ fn question(app: &mut App, ctx: &egui::Context, ask: &Ask, esc: bool) {
                 "No",
             )
         }
+        Ask::Moved(_, name) => {
+            let there = if app.doc.captions.is_empty() { "" } else { " They are newer than the ones beside this video, and a copy of those is kept." };
+            (
+                "Did you move or rename this video?",
+                format!("CUE has captions of \"{name}\" in its own folder, and that video is not where it was.{there}"),
+                ("Use these captions", true),
+                "No",
+            )
+        }
     };
     let m = modal(Id::unique("ask")).show(ctx, |ui| {
         ui.set_width(440.0);

@@ -15,7 +15,7 @@ impl App {
                 Picked::Transcript(p) => self.open_transcript(&p),
                 _ if self.locked() => {}
                 _ if !here => self.say("Another video is open now, so nothing was done. Try again."),
-                Picked::Font(p) => self.doc.style.font = Some(p),
+                Picked::Font(p) => self.use_font(Some(p)),
                 Picked::Export(k, p) => self.start_export(k, &p),
                 Picked::Words(f, p) => self.export_words(f, &p),
             }

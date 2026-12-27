@@ -10,7 +10,7 @@ impl App {
         // The files that were dropped together wait for the same answer.
         match &mut self.ask {
             Some(Ask::Script(Then::Open(more))) => return more.push(p.into()),
-            Some(Ask::Renamed(_)) => return self.waiting.push(p.into()),
+            Some(Ask::Renamed(_) | Ask::Moved(..)) => return self.waiting.push(p.into()),
             Some(_) => return,
             None => {}
         }
@@ -29,7 +29,7 @@ impl App {
         if text {
             self.open_transcript(p);
         } else if font {
-            self.doc.style.font = Some(tools::absolute(p));
+            self.use_font(Some(tools::absolute(p)));
         } else if copy {
             self.open_copy(p);
         } else if ext == "json" {
@@ -48,6 +48,17 @@ impl App {
         } else {
             self.open_video(p);
         }
+    }
+
+    /// Chooses a font, unless its place could not be written down in a project.
+    pub fn use_font(&mut self, font: Option<PathBuf>) {
+        if let Some(p) = font.as_ref().filter(|p| p.to_str().is_none()) {
+            return self.fail(format!(
+                "CUE cannot use this font, because its name or its folder has letters that cannot be read. Rename it, then open it again.\n\n{}",
+                p.display()
+            ));
+        }
+        self.doc.style.font = font;
     }
 
     /// Opens a copy that CUE kept of a video's captions. The captions the
@@ -177,8 +188,10 @@ impl App {
         };
         let (censor, sound) = (self.settings.censor.clone(), self.settings.sound);
         // The newer of the two places it may have been saved in.
-        let project =
-            [model::project_path(&info.path), model::spare_path(&info.path)].into_iter().filter(|p| p.is_file()).max_by_key(|p| model::stamp(p).map(|s| s.0));
+        let beside = model::project_path(&info.path);
+        let mut both: Vec<_> = [beside.clone(), model::spare_path(&info.path)].into_iter().filter(|p| p.is_file()).collect();
+        both.sort_by_key(|p| model::stamp(p).map(|s| s.0));
+        let project = both.pop();
         let mut found = None;
         let mut damaged = None;
         if let Some(p) = &project {
@@ -206,6 +219,9 @@ impl App {
                 }
             }
         }
+        // By a wrong clock the other one may be the newer one, and the next save
+        // is the end of it.
+        let other = both.pop().filter(|p| model::load(p).ok() != found).and_then(|p| model::keep_copy_of(&p, &beside).ok());
         self.stop();
         self.keep_place();
         self.tap = None;
@@ -234,6 +250,7 @@ impl App {
         let offer = first && found.is_some() && !self.parsed.lines.is_empty();
         self.writing = false;
         self.unsaved = None;
+        self.beside = model::stamp(&beside);
         self.disk = project.and_then(|p| model::stamp(&p).map(|s| (p, s)));
         self.saved = found.clone().unwrap_or_default();
         let none = found.is_none() && damaged.is_none() && !carry && (self.parsed.lines.is_empty() || !first);
@@ -260,15 +277,25 @@ impl App {
         self.timeline = Default::default();
         let title = format!("{}  {}×{}  {}", info.path.file_name().unwrap_or_default().to_string_lossy(), info.width, info.height, ui::clock(info.duration));
         self.say(title);
+        if let Some(copy) = other {
+            let copy = copy.file_name().unwrap_or_default().to_string_lossy();
+            self.say(format!("There were two versions of these captions. A copy of the other one was kept: {copy}"));
+        }
         self.info = Some(info);
         self.placed = Default::default();
         self.seek(place);
         if self.doc.captions.is_empty() || offer {
             self.dialog = Some(Dialog::Transcript);
         }
-        if let Some(p) = self.info.as_ref().filter(|_| none).and_then(|i| model::left_behind(&i.path, i.duration)) {
+        let Some(i) = &self.info else { return };
+        let only_beside = self.disk.as_ref().is_some_and(|d| d.0 == beside);
+        if let Some(p) = none.then(|| model::left_behind(&i.path, i.duration)).flatten() {
             self.ask.get_or_insert(Ask::Renamed(p));
+        } else if let Some((p, name)) = (none || only_beside).then(|| model::moved(&i.path, i.duration)).flatten() {
+            self.ask.get_or_insert(Ask::Moved(p, name));
         }
+        let files = [beside, model::spare_path(&i.path)];
+        std::thread::spawn(move || files.iter().filter_map(|p| p.parent()).for_each(model::sweep));
     }
 
     /// Gets the sound of this video ready to be played and drawn.
@@ -318,6 +345,10 @@ impl App {
     /// Uses the captions of a video that is gone: this is that video, under a
     /// new name.
     pub(super) fn take_over(&mut self, old: &Path) {
+        let project = self.info.as_ref().map(|i| model::project_path(&i.path)).filter(|p| p.is_file());
+        if project.is_some_and(|p| model::keep_copy(&p).is_err()) {
+            return self.fail("The captions of this video could not be copied, so nothing was changed. Is the drive full?");
+        }
         match model::load(old) {
             Ok(d) => self.doc = d,
             Err(e) => return self.fail(format!("These captions cannot be read.\n\n{}: {e}", old.display())),
@@ -358,7 +389,7 @@ impl App {
                     }
                 }
             }
-            Ask::Renamed(p) => {
+            Ask::Renamed(p) | Ask::Moved(p, _) => {
                 if yes {
                     self.take_over(&p);
                 }
@@ -389,7 +420,12 @@ impl App {
                 return self.fail(format!("The two versions could not be sorted out, so nothing was changed. CUE will ask again.\n\n{e}"));
             }
         };
-        self.disk = model::stamp(&project).map(|s| (project, s));
+        if mine {
+            // Mine may be the same as when it was saved, but the file is not.
+            self.saved = model::load(&project).unwrap_or_default();
+        }
+        let now = model::stamp(&project);
+        self.saw(project, now);
         self.unsaved = None;
         if let Some(d) = theirs {
             // Its lines are not the ones that were being tapped or repeated.
