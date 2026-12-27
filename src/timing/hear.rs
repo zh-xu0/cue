@@ -288,6 +288,20 @@ fn mend(s: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
+/// The credits under some of the subtitles that Whisper learnt from. It writes
+/// them where nobody speaks.
+const CREDITS: [&str; 5] = ["Amara.org", "DimaTorzok", "Sous-titrage ST'", "Untertitel im Auftrag des ZDF", "Untertitelung des ZDF"];
+
+/// Noise can come out as one sign, or two, over and over.
+fn row_of_signs(word: &str) -> bool {
+    let c: Vec<char> = word.chars().collect();
+    let mut run = 0;
+    c.windows(3).any(|w| {
+        run = if w[0] == w[2] { run + 1 } else { 0 };
+        run >= 40
+    })
+}
+
 fn parse_words(json: &[u8]) -> Result<(Vec<Word>, String), String> {
     let v: serde_json::Value = serde_json::from_str(&keep_strays(json)).map_err(failed)?;
     let list = v["transcription"].as_array().ok_or_else(|| failed("Whisper gave an unexpected result"))?;
@@ -296,7 +310,8 @@ fn parse_words(json: &[u8]) -> Result<(Vec<Word>, String), String> {
         let whole = !w.text.chars().last().is_some_and(is_stray);
         whole && text.starts_with(spaceless) && letters(&format!("{}{}", w.text, text.chars().next().unwrap_or(' '))).len() > letters(&w.text).len()
     };
-    for tok in list.iter().filter_map(|s| s["tokens"].as_array()).flatten() {
+    let said = |s: &&serde_json::Value| !CREDITS.iter().any(|c| s["text"].as_str().is_some_and(|t| t.contains(c)));
+    for tok in list.iter().filter(said).filter_map(|s| s["tokens"].as_array()).flatten() {
         let text = tok["text"].as_str().unwrap_or("");
         if text.starts_with("[_") {
             continue; // control token
@@ -317,8 +332,10 @@ fn parse_words(json: &[u8]) -> Result<(Vec<Word>, String), String> {
         }
     }
     words.iter_mut().for_each(|w| w.text = mend(&w.text));
-    words.retain(|w| w.text.chars().any(char::is_alphanumeric));
-    Ok((words, v["result"]["language"].as_str().unwrap_or("").to_string()))
+    words.retain(|w| w.text.chars().any(char::is_alphanumeric) && !row_of_signs(&w.text));
+    // Such a row can also come as one sign to a word.
+    let spoken = words.chunk_by(|a, b| a.text == b.text).filter(|run| run.len() < 30 || run[0].text.chars().count() > 1);
+    Ok((spoken.flatten().cloned().collect(), v["result"]["language"].as_str().unwrap_or("").to_string()))
 }
 
 #[cfg(test)]
@@ -352,6 +369,22 @@ mod tests {
         let all: String = w.iter().map(|w| w.text.as_str()).collect();
         assert_eq!(all, "你好");
         assert_eq!(phrases(&w, false)[0].0, "你好");
+    }
+
+    #[test]
+    fn made_up_credits_and_rows_of_signs_are_left_out() {
+        let part = |t: &str| format!(r#"{{"text":" {t}","tokens":[{{"text":" {t}","offsets":{{"from":0}}}}]}}"#);
+        let row = "ᶠ".repeat(60);
+        let parts = ["Bonjour", "Sous-titres par la communauté d'Amara.org", &row, "Nooooooooooo"].map(part).join(",");
+        let (w, _) = parse_words(format!(r#"{{"transcription":[{parts}]}}"#).as_bytes()).unwrap();
+        let t: Vec<&str> = w.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(t, ["Bonjour", "Nooooooooooo"]);
+        assert!(row_of_signs(&"න්".repeat(30)) && !row_of_signs(&"ha".repeat(15)));
+        let lone = |n: usize| {
+            let parts = vec![part("ლ"); n].join(",");
+            parse_words(format!(r#"{{"transcription":[{parts}]}}"#).as_bytes()).unwrap().0.len()
+        };
+        assert_eq!((lone(29), lone(30)), (29, 0));
     }
 
     /// Listens to a real video in English. Needs both helper programs and models:
