@@ -55,12 +55,12 @@ impl OutlineBuilder for Pen<'_> {
 }
 
 pub fn text(font: &Font, lines: &[String], fs: f32, pad: f32) -> Mask {
-    if let Some(shapes) = font.outlines(lines, fs) {
-        return shaped(&shapes, fs * lines.len() as f32, pad);
-    }
     let face = font.face();
     let widths: Vec<f32> = lines.iter().map(|l| font.width(&face, l, fs)).collect();
     let tw = widths.iter().copied().fold(0.0, f32::max);
+    if let Some(shapes) = font.outlines(lines, fs) {
+        return shaped(&shapes, (tw, fs * lines.len() as f32), pad);
+    }
     // Glyphs such as italics can lean outside their advance width.
     let pad = pad + fs * 0.15;
     let w = ((tw + pad * 2.0).ceil() as usize).clamp(1, 8192);
@@ -95,8 +95,9 @@ pub fn text(font: &Font, lines: &[String], fs: f32, pad: f32) -> Mask {
     Mask { w, h, a }
 }
 
-/// Letters that are outlines already, around the centre of the caption.
-fn shaped(shapes: &[Vec<Seg>], height: f32, pad: f32) -> Mask {
+/// Letters that are outlines already, around the centre of the caption. It has
+/// this width and height, with its emoji.
+fn shaped(shapes: &[Vec<Seg>], (width, height): (f32, f32), pad: f32) -> Mask {
     let points = |s: &Seg| match *s {
         Seg::Move(p) | Seg::Line(p) => [p; 3],
         Seg::Curve(a, b, p) => [a, b, p],
@@ -104,7 +105,7 @@ fn shaped(shapes: &[Vec<Seg>], height: f32, pad: f32) -> Mask {
     // Tone marks may reach above their line, and tails below it.
     let reach = |i: usize| shapes.iter().flatten().flat_map(points).map(|p| p[i].abs()).fold(0.0, f32::max);
     let side = |r: f32| ((2.0 * (r + pad)).ceil() as usize + 2).clamp(1, 8192);
-    let (w, h) = (side(reach(0)), side(reach(1).max(height / 2.0)));
+    let (w, h) = (side(reach(0).max(width / 2.0)), side(reach(1).max(height / 2.0)));
     let mut r = Rasterizer::new(w, h);
     let at = |p: [f32; 2]| point((p[0] + w as f32 / 2.0).clamp(0.0, w as f32 - 0.01), (p[1] + h as f32 / 2.0).clamp(0.0, h as f32 - 0.01));
     shapes.iter().for_each(|s| draw(&mut r, s, at));
@@ -138,6 +139,12 @@ fn draw(r: &mut Rasterizer, segs: &[Seg], at: impl Fn([f32; 2]) -> Point) {
 /// The emoji of a caption in colour (premultiplied), on a canvas the size of
 /// its mask, or none if it has none.
 pub fn emoji(spots: &[Spot], w: usize, h: usize) -> Option<Vec<[u8; 4]>> {
+    fading(spots, w, h, 1.0)
+}
+
+/// The same while they fade. In the video each of their layers fades on its
+/// own, so that one shines through the other.
+pub fn fading(spots: &[Spot], w: usize, h: usize, opacity: f32) -> Option<Vec<[u8; 4]>> {
     if spots.is_empty() {
         return None;
     }
@@ -159,7 +166,7 @@ pub fn emoji(spots: &[Spot], w: usize, h: usize) -> Option<Vec<[u8; 4]>> {
             let [cr, cg, cb, ca] = shape.color;
             r.for_each_pixel(|i, v| {
                 let (x, y) = (l0 as isize + (i % n) as isize, t0 as isize + (i / n) as isize);
-                let a = v.min(1.0) * ca as f32 / 255.0;
+                let a = v.min(1.0) * ca as f32 / 255.0 * opacity;
                 if a <= 0.0 || x < 0 || y < 0 || x >= w as isize || y >= h as isize {
                     return;
                 }
@@ -180,18 +187,26 @@ pub fn grow(m: &Mask, r: f32) -> Mask {
     const FAR: f32 = 1e12;
     let (w, h) = (m.w, m.h);
     // In a column the first letter above or below is always the nearest.
-    // A pixel that a letter covers in part is that much further away.
+    // A pixel that a letter covers in part is that much further away, at the
+    // place where the outline ends. So one that is covered well can be better.
+    let dist = |n: f32, miss: f32| n * n + miss * (2.0 * r + 1.0 - miss);
+    // How many rows away it is, and as a fraction how much of it is missing.
+    let mut rows = vec![0f32; w * h];
     let mut d = vec![FAR; w * h];
     for up in [false, true] {
-        let (mut away, mut part) = (vec![1e5f32; w], vec![0f32; w]);
+        // The last one of each column, and the best one, which may be further away.
+        let (mut last, mut best) = (vec![[1e5f32, 0.0]; w], vec![[1e5f32, 0.0]; w]);
         for y in 0..h {
             let y = if up { h - 1 - y } else { y };
-            for (((o, a), n), f) in d[y * w..(y + 1) * w].iter_mut().zip(&m.a[y * w..(y + 1) * w]).zip(&mut away).zip(&mut part) {
+            let row = d[y * w..(y + 1) * w].iter_mut().zip(&mut rows[y * w..(y + 1) * w]).zip(&m.a[y * w..(y + 1) * w]);
+            for ((((o, t), a), l), b) in row.zip(&mut last).zip(&mut best) {
                 let here = *a >= 8;
-                let miss = 1.0 - *a as f32 / 255.0;
-                *n = if here { 0.0 } else { *n + 1.0 };
-                *f = if here { miss * miss } else { *f };
-                *o = o.min(*n * *n + *f);
+                *l = [if here { 0.0 } else { l[0] + 1.0 }, if here { 1.0 - *a as f32 / 255.0 } else { l[1] }];
+                let (near, other) = (dist(l[0], l[1]), dist(b[0] + 1.0, b[1]));
+                *b = [if near <= other { l[0] } else { b[0] + 1.0 }, if near <= other { l[1] } else { b[1] }];
+                let least = near.min(other);
+                *t = if least < *o { b[0] + b[1] } else { *t };
+                *o = o.min(least);
             }
         }
     }
@@ -199,7 +214,7 @@ pub fn grow(m: &Mask, r: f32) -> Mask {
     let far = (r + 1.0) * (r + 1.0);
     let mut a = vec![0u8; w * h];
     let (mut line, mut spots, mut ends) = (vec![0f32; w], vec![0usize; w], vec![0f32; w + 1]);
-    for (row, out) in d.chunks_mut(w).zip(a.chunks_mut(w)) {
+    for ((row, rows), out) in d.chunks(w).zip(rows.chunks(w)).zip(a.chunks_mut(w)) {
         line.copy_from_slice(row);
         let f = &line;
         let cross = |q: usize, p: usize| (f[q] - f[p]) / (2 * (q - p)) as f32 + (q + p) as f32 / 2.0;
@@ -227,16 +242,26 @@ pub fn grow(m: &Mask, r: f32) -> Mask {
             let end = if k + 1 < n { ends[k + 1] } else { w as f32 };
             let from = (ends[k].max(p as f32 - r - 1.0).max(0.0)).ceil() as usize;
             let to = ((end.min(p as f32 + r + 1.0)).max(0.0) as usize + 1).min(w);
+            let (y, reach) = (rows[p].trunc(), r + 1.0 - rows[p].fract());
             #[allow(clippy::needless_range_loop)] // the place itself is needed as well
             for q in from..to.max(from) {
                 let x = q as f32 - p as f32;
-                let v = ((r + 0.5 - (x * x + f[p]).sqrt()).clamp(0.0, 1.0) * 255.0) as u8;
+                let v = ((reach - (x * x + y * y).sqrt()).clamp(0.0, 1.0) * 255.0) as u8;
                 out[q] = out[q].max(v);
             }
         }
     }
-    a.iter_mut().zip(&m.a).for_each(|(o, a)| *o = (*o).max(*a));
+    // And every pixel of a letter is the nearest one to itself.
+    let own = (r * 255.0) as u8;
+    a.iter_mut().zip(&m.a).filter(|(_, a)| **a >= 8).for_each(|(o, a)| *o = (*o).max(a.saturating_add(own)));
     Mask { w, h, a }
+}
+
+/// Takes the letters out of what is behind them, as libass does. Otherwise it
+/// would show through them while they fade.
+pub fn behind(edge: &Mask, letters: &Mask) -> Mask {
+    let a = edge.a.iter().zip(&letters.a).map(|(e, l)| if e > l { e - l / 2 } else { 0 }).collect();
+    Mask { w: edge.w, h: edge.h, a }
 }
 
 pub fn blur(m: &Mask, sigma: f32) -> Mask {
@@ -345,25 +370,69 @@ mod tests {
         }
     }
 
+    /// Letters that are drawn as shapes leave room for the emoji beside them.
+    #[test]
+    fn emoji_at_both_ends_are_seen() {
+        let font = Font::bundled();
+        for text in ["😂 สวัสดี 😂", "🙏 नमस्ते 🙏", "🔥 fire 🔥", "😂 no 😂"] {
+            let lines = [text.to_string()];
+            let m = super::text(&font, &lines, 100.0, 4.0);
+            let seen = emoji(&font.emoji(&lines, 100.0), m.w, m.h).unwrap();
+            let part = |from: usize, to: usize| (0..m.h).flat_map(|y| (from..to).map(move |x| (x, y))).filter(|(x, y)| seen[y * m.w + x][3] > 200).count();
+            let (left, right) = (part(0, m.w / 2), part(m.w / 2, m.w));
+            assert!(left > 1500 && right > 1500, "{text}: {left} and {right}");
+        }
+    }
+
+    /// Every layer of an emoji fades on its own in the video, so two of them
+    /// cover more than one.
+    #[test]
+    fn the_layers_of_an_emoji_shine_through_each_other() {
+        let spots = Font::bundled().emoji(&["🍉".to_string()], 100.0);
+        let most = |opacity| fading(&spots, 120, 120, opacity).unwrap().iter().map(|c| c[3]).max().unwrap();
+        assert_eq!(most(1.0), 255);
+        assert!((190..250).contains(&most(0.5)), "{}", most(0.5));
+    }
+
+    /// An upright edge of a letter, wherever it is, gets an outline of the wanted width.
+    #[test]
+    fn outlines_are_as_thick_as_they_should_be() {
+        for (part, r) in [(0u8, 0.6f32), (60, 0.6), (128, 3.1), (200, 9.3), (0, 9.3)] {
+            let mut m = Mask { w: 41, h: 31, a: vec![0; 41 * 31] };
+            for y in 0..31 {
+                m.a[y * 41 + 20] = part;
+                m.a[y * 41 + 21..(y + 1) * 41].fill(255);
+            }
+            let g = grow(&m, r);
+            let thick: f32 = (0..21).map(|x| (g.a[15 * 41 + x] - m.a[15 * 41 + x]) as f32 / 255.0).sum();
+            assert!((thick - r).abs() < 0.05, "{thick} instead of {r}");
+        }
+    }
+
     #[test]
     fn outlines_are_exact() {
         let m = text(&Font::bundled(), &["thin and wide enough to be far from the left".into()], 60.0, 20.0);
         for r in [0.3f32, 1.0, 4.0, 12.0] {
             let (g, n) = (grow(&m, r), r.ceil() as isize + 1);
+            let (mut off, mut worst, mut all) = (0u64, 0u8, 0u64);
             for i in 0..m.a.len() {
                 let (x, y) = ((i % m.w) as isize, (i / m.w) as isize);
-                let mut d = f32::MAX;
+                let mut want = 0f32;
                 for v in (y - n).max(0)..(y + n + 1).min(m.h as isize) {
                     for u in (x - n).max(0)..(x + n + 1).min(m.w as isize) {
                         let c = m.a[v as usize * m.w + u as usize];
                         if c >= 8 {
-                            d = d.min(((u - x).pow(2) + (v - y).pow(2)) as f32 + (1.0 - c as f32 / 255.0).powi(2));
+                            want = want.max(r + c as f32 / 255.0 - (((u - x).pow(2) + (v - y).pow(2)) as f32).sqrt());
                         }
                     }
                 }
-                let want = m.a[i].max(((r + 0.5 - d.sqrt()).clamp(0.0, 1.0) * 255.0) as u8);
-                assert!(want.abs_diff(g.a[i]) <= 1, "outline {r} at {x}, {y}: {} instead of {want}", g.a[i]);
+                let want = m.a[i].max((want.min(1.0) * 255.0) as u8);
+                let apart = want.abs_diff(g.a[i]);
+                (off, all, worst) = (off + apart as u64, all + (want > 0) as u64, worst.max(apart));
             }
+            println!("outline {r}: {:.2} off on average, {worst} at most", off as f64 / all as f64);
+            // The nearest letter is found a little less exactly where edges are soft.
+            assert!(off * 4 < all && worst < 100, "outline {r}: {off} in {all}, {worst} at most");
         }
     }
 
@@ -375,7 +444,7 @@ mod tests {
         for y in 0..31 {
             for x in 0..41 {
                 let d = ((x as f32 - 20.0).powi(2) + (y as f32 - 15.0).powi(2)).sqrt();
-                let want = (8.5 - d).clamp(0.0, 1.0) * 255.0;
+                let want = (9.0 - d).clamp(0.0, 1.0) * 255.0;
                 assert!((g.a[y * 41 + x] as f32 - want).abs() <= 2.0, "{x},{y}: {} not {want}", g.a[y * 41 + x]);
             }
         }

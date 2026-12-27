@@ -230,7 +230,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     wave(app, &ui.painter_at(track.intersect(Rect::everything_below(rect.top() + RULER))), scroll, span);
 
     // Ruler
-    let step = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0].into_iter().find(|s| *s as f32 * pps > 70.0).unwrap_or(1800.0);
+    let steps = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0];
+    // A damaged file may say that it is hundreds of years long.
+    let more = std::iter::successors(Some(1800.0), |s| Some(s * 2.0)).take(60);
+    let step = steps.into_iter().chain(more).find(|s| *s as f32 * pps > 70.0).unwrap_or(1e30);
     let mut n = (scroll / step).floor();
     while n * step <= scroll + span {
         let x = x_of(n * step);

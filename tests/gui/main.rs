@@ -11,6 +11,7 @@ mod habits;
 mod keys;
 mod looks;
 mod losses;
+mod mending;
 mod playing;
 mod presses;
 mod repairs;

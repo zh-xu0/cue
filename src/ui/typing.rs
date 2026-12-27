@@ -80,7 +80,7 @@ fn rows(font: &Font, text: &str, lines: &[String], fs: f32) -> Vec<Row> {
         let mut at = 0;
         let mut row = Row { chars: Vec::new(), width: 0.0, line: None, last: false };
         for c in para.chars() {
-            if !c.is_whitespace() && at == seen.len() && next < lines.len() {
+            if !layout::blank(c) && at == seen.len() && next < lines.len() {
                 seen = lines[next].chars().zip(font.edges(&lines[next], fs)).collect();
                 at = 0;
                 let new = Row { chars: Vec::new(), width: seen.last().map_or(0.0, |s| s.1[1]), line: Some(next), last: false };
@@ -95,13 +95,13 @@ fn rows(font: &Font, text: &str, lines: &[String], fs: f32) -> Vec<Row> {
             }
             let end = row.chars.last().map_or(0.0, |c| c.1[1]);
             let edge = match seen.get(at) {
-                Some(&(s, _)) if c.is_whitespace() && s != ' ' => [end; 2],
+                Some(&(s, _)) if layout::blank(c) && s != ' ' => [end; 2],
                 Some(&(_, e)) => {
                     at += 1;
                     e
                 }
                 // The cursor moves along with a space at the end.
-                None => [end, end + if c.is_whitespace() { gap } else { 0.0 }],
+                None => [end, end + if layout::blank(c) { gap } else { 0.0 }],
             };
             row.chars.push((c, edge));
         }

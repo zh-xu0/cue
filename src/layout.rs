@@ -71,6 +71,11 @@ fn pieces(word: &str, max: f32, measure: &impl Fn(&str) -> f32) -> Vec<String> {
     out
 }
 
+/// A space, or a sign that nobody can see, such as from a damaged file.
+pub fn blank(c: char) -> bool {
+    c.is_whitespace() || c.is_control()
+}
+
 fn wrap(text: &str, max: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
     struct Piece {
         /// Whether a space goes before it.
@@ -82,7 +87,7 @@ fn wrap(text: &str, max: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
     let paras: Vec<Vec<Piece>> = text
         .split('\n')
         .map(|p| {
-            let words = p.split_whitespace().map(|w| pieces(w, max, &measure));
+            let words = p.split(blank).filter(|w| !w.is_empty()).map(|w| pieces(w, max, &measure));
             let piece = |(i, text): (usize, String)| Piece { space: i == 0, width: measure(&text), text };
             words.flat_map(|w| w.into_iter().enumerate().map(piece).collect::<Vec<_>>()).collect()
         })
@@ -307,6 +312,14 @@ mod tests {
             });
         }
         d
+    }
+
+    /// They are not in the exported video either.
+    #[test]
+    fn signs_that_nobody_sees_take_no_room() {
+        let d = doc(&[("A", "a\u{7}b\u{1b} \u{0}c", 0.0, 3.0), ("A", "a b c", 4.0, 5.0)]);
+        let p = place(&d, &Font::bundled(), 1920, 1080);
+        assert_eq!((&p[0].lines, p[0].width), (&p[1].lines, p[1].width));
     }
 
     #[test]

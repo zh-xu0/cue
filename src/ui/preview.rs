@@ -23,6 +23,8 @@ pub struct Masks {
     /// And how large it is on the video, as it has fewer pixels.
     shadow: Option<(TextureHandle, egui::Vec2)>,
     emoji: Option<TextureHandle>,
+    /// They look different while they fade: how far they are, and how that looks.
+    faded: Option<(u8, TextureHandle)>,
     size: egui::Vec2,
     used: u64,
 }
@@ -58,7 +60,12 @@ pub fn upload(ctx: &egui::Context, m: &Mask) -> TextureHandle {
     ctx.load_texture("caption", egui::ColorImage::new([m.w, m.h], pixels), egui::TextureOptions::LINEAR)
 }
 
-fn masks<'a>(app: &'a mut App, p: &Placed, px: f32) -> &'a Masks {
+fn coloured(ctx: &egui::Context, colours: &[[u8; 4]], size: [usize; 2]) -> TextureHandle {
+    let pixels = colours.iter().map(|&[r, g, b, a]| Color32::from_rgba_premultiplied(r, g, b, a)).collect();
+    ctx.load_texture("emoji", egui::ColorImage::new(size, pixels), egui::TextureOptions::LINEAR)
+}
+
+fn masks<'a>(app: &'a mut App, p: &Placed, px: f32, opacity: f32) -> &'a Masks {
     let fs = p.fs * px;
     let sigma = app.doc.style.shadow_blur * fs;
     let st = &app.doc.style;
@@ -81,17 +88,23 @@ fn masks<'a>(app: &'a mut App, p: &Placed, px: f32) -> &'a Masks {
             for (a, c) in all.a.iter_mut().zip(&colours) {
                 *a = (*a).max(c[3]);
             }
-            let pixels = colours.iter().map(|&[r, g, b, a]| Color32::from_rgba_premultiplied(r, g, b, a)).collect();
-            ctx.load_texture("emoji", egui::ColorImage::new([text.w, text.h], pixels), egui::TextureOptions::LINEAR)
+            coloured(ctx, &colours, [text.w, text.h])
         });
         let thick = (border > 0.0).then(|| raster::grow(&all, border));
         let shadow = shadow.then(|| {
             let (m, f) = raster::shadow(thick.as_ref().unwrap_or(&all), sigma);
             (upload(ctx, &m), vec2((m.w * f) as f32, (m.h * f) as f32))
         });
-        Masks { size: vec2(text.w as f32, text.h as f32), text: upload(ctx, &text), outline: thick.map(|t| upload(ctx, &t)), shadow, emoji, used: now }
+        let outline = thick.map(|t| upload(ctx, &raster::behind(&t, &text)));
+        Masks { size: vec2(text.w as f32, text.h as f32), text: upload(ctx, &text), outline, shadow, emoji, faded: None, used: now }
     });
     m.used = now;
+    let step = (opacity * 255.0) as u8;
+    if m.emoji.is_some() && step < 255 && m.faded.as_ref().is_none_or(|f| f.0 != step) {
+        let size = [m.size.x as usize, m.size.y as usize];
+        let colours = raster::fading(&font.emoji(&p.lines, fs), size[0], size[1], opacity);
+        m.faded = colours.map(|c| (step, coloured(ctx, &c, size)));
+    }
     m
 }
 
@@ -180,12 +193,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
             if shadow && !st.shadow {
                 continue;
             }
-            let m = masks(app, p, k * ppp);
+            let m = masks(app, p, k * ppp, look.opacity);
             let off = if shadow { st.shadow_offset * p.fs } else { 0.0 };
+            // At rest it is on whole pixels, or its letters would be soft. All of
+            // its movement is moved along, so that it does not jump at the end.
+            let rest = to_screen(p.x, p.y) - m.size / ppp / 2.0;
             let r = Rect::from_center_size(to_screen(p.x + off, p.y + off + look.below), m.size / ppp * s);
+            let r = r.translate(rest.round_to_pixels(ppp) - rest);
             let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             let image = |tex: &TextureHandle, r: Rect, tint: Color32| {
-                let tint = tint.gamma_multiply(look.opacity);
                 if look.turn == 0.0 {
                     paint.image(tex.id(), r, whole, tint);
                     return;
@@ -199,15 +215,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
             if shadow {
                 if let Some((tex, size)) = &m.shadow {
                     let tint = Color32::from_black_alpha((st.shadow_opacity.clamp(0.0, 1.0) * 255.0) as u8);
-                    image(tex, Rect::from_min_size(r.min, *size / ppp * s), tint);
+                    image(tex, Rect::from_min_size(r.min, *size / ppp * s), tint.gamma_multiply(look.opacity));
                 }
                 continue;
             }
             if let Some(o) = &m.outline {
-                image(o, r, rgb(st.outline_color));
+                image(o, r, rgb(st.outline_color).gamma_multiply(look.opacity));
             }
-            image(&m.text, r, rgb(p.color));
-            if let Some(e) = &m.emoji {
+            image(&m.text, r, rgb(p.color).gamma_multiply(look.opacity));
+            // Those that fade are drawn that way already.
+            let faded = m.faded.as_ref().map(|f| &f.1).filter(|_| look.opacity < 1.0);
+            if let Some(e) = faded.or(m.emoji.as_ref()) {
                 image(e, r, Color32::WHITE);
             }
         }
