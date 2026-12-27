@@ -70,6 +70,9 @@ pub fn captions(app: &mut App, ui: &mut egui::Ui) {
             let showing = c.span().is_some_and(|(a, b)| a <= app.t && app.t < b);
             let box_ = r.shrink2(vec2(0.0, 2.0));
             let p = ui.painter_at(r);
+            if resp.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+                app.pointed = Some(c.id);
+            }
             if on || resp.hovered() {
                 p.rect_filled(box_, 12.0, if on { picked() } else { card_fill() });
             }

@@ -97,6 +97,30 @@ impl App {
             self.ctx.request_repaint_after(left);
         }
         standby.want(places);
+        if let Some(s) = &self.scrubber {
+            let used = in_front && !self.hidden_away();
+            s.expect(if used { self.next_places() } else { Vec::new() }, self.player.is_some() || self.locked());
+        }
+    }
+
+    /// Where the playhead goes when another caption is chosen: the one that the
+    /// mouse points at, or one of those around the selected one.
+    pub fn next_places(&self) -> Vec<f64> {
+        let all = &self.doc.captions;
+        let at = self.selected.and_then(|id| all.iter().position(|c| c.id == id));
+        let near = match at {
+            Some(k) => [Some(k + 1), k.checked_sub(1), Some(k + 2)],
+            None => [Some(0), None, None],
+        };
+        let pointed = self.pointed.filter(|id| Some(*id) != self.selected).and_then(|id| self.caption(id));
+        let next = pointed.into_iter().chain(near.into_iter().flatten().filter_map(|k| all.get(k)));
+        let mut places = Vec::new();
+        for t in next.filter(|c| c.start.is_some()).map(|c| self.landing(c).clamp(0.0, self.duration())) {
+            if !places.contains(&t) {
+                places.push(t);
+            }
+        }
+        places
     }
 
     /// Heard at once, also while the video plays.

@@ -164,3 +164,42 @@ fn a_held_key_does_not_start_the_video_every_time() {
     settle(&mut h);
     assert!(app(&mut h).t == t && t < 1.5, "{t}");
 }
+
+/// Those pictures are fetched in advance, so that nobody waits for them.
+#[test]
+fn cue_knows_where_somebody_may_go_next() {
+    let (mut h, _d, _v) = ready(6, &format!("{TWO}[00:04.20 - 00:05.00] Kai: give it\n[00:05.10 - 00:05.60] Kai: now\n"));
+    let ids: Vec<u64> = (0..4).map(|i| app_id(&mut h, i)).collect();
+    app(&mut h).select_only(None);
+    let first = app(&mut h).next_places();
+    // It is where the playhead then really goes.
+    press(&mut h, NONE, Key::ArrowDown);
+    assert_eq!(first, [app(&mut h).t]);
+    let next = app(&mut h).next_places();
+    press(&mut h, NONE, Key::ArrowDown);
+    assert_eq!((next.len(), next[0]), (2, app(&mut h).t));
+    let next = app(&mut h).next_places();
+    assert_eq!((next.len(), next[1]), (3, first[0]), "and back");
+    app(&mut h).pointed = Some(ids[3]);
+    let next = app(&mut h).next_places();
+    app(&mut h).select(ids[3], true);
+    assert_eq!((next.len(), next[0]), (3, app(&mut h).t), "the one under the mouse comes first, and only once");
+    // The mouse says which one that is.
+    app(&mut h).pointed = None;
+    let row = app(&mut h).rows.iter().find(|r| r.0 == ids[1]).unwrap().1.center();
+    h.hover_at(row - vec2(0.0, 5.0));
+    h.step();
+    h.hover_at(row);
+    h.run_steps(2);
+    assert_eq!(app(&mut h).pointed, Some(ids[1]));
+    // What is seen in the end is the picture of the chosen caption.
+    app(&mut h).select(ids[0], true);
+    settle(&mut h);
+    let one = stage(&mut h);
+    press(&mut h, NONE, Key::ArrowDown);
+    settle(&mut h);
+    assert!(stage(&mut h) != one);
+    press(&mut h, NONE, Key::ArrowUp);
+    settle(&mut h);
+    assert!(stage(&mut h) == one, "the picture of another place");
+}

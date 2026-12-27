@@ -436,6 +436,7 @@ pub fn to_hdr(curve: &str, rgb: [u8; 3]) -> [u8; 3] {
     })
 }
 
+#[derive(Clone)]
 pub struct Frame {
     pub t: f64,
     pub w: usize,
@@ -497,7 +498,29 @@ struct Wish {
 #[derive(Default)]
 struct Slot {
     wish: Option<Wish>,
+    /// Where somebody may go next, the likeliest first.
+    soon: Vec<f64>,
+    /// No time for those now.
+    busy: bool,
+    /// When a picture was last asked for, or `soon` changed.
+    since: Option<Instant>,
+    /// The one of `soon` that is being fetched right now.
+    making: Option<f64>,
     over: bool,
+}
+
+impl Slot {
+    /// Whether the picture that is being fetched in advance is of no use any
+    /// more. Then the caller stops ffmpeg.
+    fn gives_up(&mut self, useless: impl Fn(f64) -> bool) -> bool {
+        self.making.take_if(|t| useless(*t)).is_some()
+    }
+
+    /// The next picture to fetch in advance, and how long to wait before that.
+    fn missing(&self, ahead: &[(f64, Option<Frame>)]) -> Option<(f64, Duration)> {
+        let t = *self.soon.iter().find(|t| !self.busy && !ahead.iter().any(|a| a.0 == **t))?;
+        Some((t, Scrubber::QUIET.saturating_sub(self.since.map_or(Duration::ZERO, |s| s.elapsed()))))
+    }
 }
 
 /// The ffmpeg that is looking for a picture, and whether a similar one is on
@@ -512,6 +535,13 @@ pub struct Scrubber {
 }
 
 impl Scrubber {
+    /// Nothing is fetched in advance before the last choice is this long ago,
+    /// or going quickly through many captions would start an ffmpeg for each.
+    const QUIET: Duration = Duration::from_millis(100);
+    /// How many single pictures are kept: the ones that were wanted in advance,
+    /// and the last ones that were seen. Each needs up to 4 MB.
+    const KEPT: usize = 6;
+
     pub fn new(info: &VideoInfo, wake: impl Fn() + Send + 'static) -> Self {
         let slot: Arc<(Mutex<Slot>, Condvar)> = Arc::default();
         let looking = Looking::default();
@@ -525,8 +555,11 @@ impl Scrubber {
             };
             let stale = || s.0.lock().unwrap().wish.is_some();
             let (mut kept, mut last) = (Around::default(), -1.0);
+            // By the very time that is asked for. One that ffmpeg cannot give is
+            // remembered as well, or it would be tried for ever.
+            let mut ahead: Vec<(f64, Option<Frame>)> = Vec::new();
             while !gone.get() {
-                let wish = {
+                let mut wish = {
                     let mut g = s.0.lock().unwrap();
                     loop {
                         if g.over {
@@ -535,7 +568,23 @@ impl Scrubber {
                         if let Some(w) = g.wish.take() {
                             break w;
                         }
-                        g = s.1.wait(g).unwrap();
+                        if g.soon.is_empty() {
+                            ahead.clear();
+                        }
+                        g = match g.missing(&ahead) {
+                            None => s.1.wait(g).unwrap(),
+                            Some((_, left)) if !left.is_zero() => s.1.wait_timeout(g, left).unwrap().0,
+                            Some((t, _)) => {
+                                g.making = Some(t);
+                                drop(g);
+                                let f = exact(&info, t, &l, false);
+                                let mut g = s.0.lock().unwrap();
+                                if g.making.take().is_some() || f.is_some() {
+                                    keep(&mut ahead, t, f, &g.soon);
+                                }
+                                g
+                            }
+                        };
                     }
                 };
                 // Somebody goes from picture to picture, and not anywhere else.
@@ -547,9 +596,18 @@ impl Scrubber {
                     }
                     continue;
                 }
+                if !step {
+                    // Up to 60 MB that nobody steps through any more.
+                    kept = Around::default();
+                }
+                let found = ahead.iter().find(|a| a.0 == wish.t && !wish.seen);
+                if let Some(f) = found.and_then(|a| a.1.clone()) {
+                    send(f);
+                    wish.seen = true;
+                }
                 // While dragging, the nearest picture that can be had at once.
                 // It is shown before the exact one is looked for.
-                let near = wish.quick.then(|| near(&info, wish.t, &l)).flatten();
+                let near = (wish.quick && !wish.seen).then(|| near(&info, wish.t, &l)).flatten();
                 let similar = near.is_some();
                 if let Some(f) = near {
                     send(f);
@@ -558,6 +616,7 @@ impl Scrubber {
                     }
                 }
                 if let Some(f) = (!wish.seen).then(|| exact(&info, wish.t, &l, similar)).flatten() {
+                    keep(&mut ahead, wish.t, Some(f.clone()), &s.0.lock().unwrap().soon);
                     send(f);
                 }
                 if !step || stale() {
@@ -608,22 +667,49 @@ impl Scrubber {
         self.ask(Wish { t, quick: true, seen: false });
     }
 
-    /// The video plays now, so nobody waits for a picture any more.
-    pub fn rest(&self) {
-        self.slot.0.lock().unwrap().wish = None;
-        if let Some((c, _)) = &mut *self.looking.lock().unwrap() {
+    /// Says where somebody may go next, the likeliest first. Those pictures are
+    /// fetched as soon as nothing else is wanted, and not while CUE is `busy`.
+    /// Without any such place, all pictures that were kept for this go.
+    pub fn expect(&self, soon: Vec<f64>, busy: bool) {
+        let mut g = self.slot.0.lock().unwrap();
+        if g.busy == busy && g.soon == soon {
+            return;
+        }
+        (g.soon, g.busy, g.since) = (soon, busy, Some(Instant::now()));
+        let useless = busy || g.making.is_some_and(|t| !g.soon.contains(&t));
+        if g.gives_up(|_| useless) {
+            self.stop_if(|_| true);
+        }
+        drop(g);
+        self.slot.1.notify_one();
+    }
+
+    /// Ends the ffmpeg that is looking for a picture, if that one is `similar`
+    /// or not. Whoever calls this holds the slot, so that no other one can have
+    /// begun meanwhile: it would be the one that somebody waits for.
+    fn stop_if(&self, which: impl Fn(bool) -> bool) {
+        if let Some((c, _)) = self.looking.lock().unwrap().as_mut().filter(|l| which(l.1)) {
             let _ = c.kill();
         }
     }
 
+    /// The video plays now, so nobody waits for a picture any more.
+    pub fn rest(&self) {
+        let mut g = self.slot.0.lock().unwrap();
+        (g.wish, g.making) = (None, None);
+        self.stop_if(|_| true);
+    }
+
     fn ask(&self, wish: Wish) {
-        self.slot.0.lock().unwrap().wish = Some(wish);
-        self.slot.1.notify_one();
+        let mut g = self.slot.0.lock().unwrap();
+        (g.wish, g.since) = (Some(wish), Some(Instant::now()));
+        // The very one that is wanted may be on its way already.
+        let useless = g.gives_up(|t| t != wish.t);
         // An exact picture nobody waits for any more. Others are left to
         // finish, or a key that is held would never show anything.
-        if let Some((c, true)) = &mut *self.looking.lock().unwrap() {
-            let _ = c.kill();
-        }
+        self.stop_if(|similar| similar || useless);
+        drop(g);
+        self.slot.1.notify_one();
     }
 }
 
@@ -634,6 +720,17 @@ impl Drop for Scrubber {
         if let Some((c, _)) = &mut *self.looking.lock().unwrap() {
             let _ = c.kill();
         }
+    }
+}
+
+/// Keeps a picture for when somebody comes to this time. Another one goes for
+/// it, the oldest that nobody is expected to want.
+fn keep(ahead: &mut Vec<(f64, Option<Frame>)>, t: f64, f: Option<Frame>, soon: &[f64]) {
+    ahead.retain(|a| a.0 != t);
+    ahead.push((t, f));
+    if ahead.len() > Scrubber::KEPT {
+        let old = ahead.iter().position(|a| !soon.contains(&a.0)).unwrap_or(0);
+        ahead.remove(old);
     }
 }
 
@@ -1556,6 +1653,99 @@ pub(crate) mod tests {
         s.request(3.0);
         let last = std::iter::from_fn(|| s.frames.recv_timeout(Duration::from_secs(3)).ok()).last().unwrap();
         assert!(last.rgba == grab(&info, 3.0).unwrap().rgba);
+    }
+
+    /// Waits until everything is there that was wanted in advance.
+    fn fetched(s: &Scrubber) {
+        let begun = Instant::now();
+        // Nothing more to fetch: the thread waits, and has no ffmpeg.
+        let idle = |g: &Slot| g.making.is_none() && g.wish.is_none() && g.since.is_some_and(|t| t.elapsed() > Scrubber::QUIET);
+        let mut calm = 0;
+        while calm < 20 {
+            assert!(begun.elapsed().as_secs() < 20, "it fetches for ever");
+            calm = if idle(&s.slot.0.lock().unwrap()) && s.looking.lock().unwrap().is_none() { calm + 1 } else { 0 };
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn pictures_where_somebody_may_go_next_are_there_at_once() {
+        let dir = tools::TempDir::new().unwrap();
+        // Only one picture that needs no other, so that each takes its time.
+        let info = made(dir.path(), "v.mp4", "testsrc2=s=1280x720:r=30:d=12", &["-g", "900", "-preset", "medium"]);
+        let s = Scrubber::new(&info, || {});
+        let took = |t: f64| {
+            let begun = Instant::now();
+            s.request(t);
+            let f = s.frames.recv_timeout(Duration::from_secs(20)).unwrap();
+            let took = begun.elapsed();
+            assert!(f.t == t && f.rgba == grab(&info, t).unwrap().rgba, "another picture at {t}");
+            took
+        };
+        s.expect(vec![0.0], true);
+        let slow = took(10.0);
+        let soon = [11.0, 9.0, 11.5];
+        s.expect(soon.to_vec(), false);
+        fetched(&s);
+        assert!(s.frames.try_recv().is_err(), "a picture that nobody asked for");
+        for t in soon {
+            let now = took(t);
+            assert!(now < slow / 4, "{now:?} at {t}, and {slow:?} without");
+        }
+        // The one that was seen before is still there.
+        assert!(took(10.0) < slow / 4);
+        // Not while the video plays, and nothing is kept for a window that is not used.
+        s.expect(vec![8.0], true);
+        std::thread::sleep(Scrubber::QUIET * 3);
+        assert!(s.slot.0.lock().unwrap().making.is_none());
+        s.expect(Vec::new(), false);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(took(11.0) > slow / 4);
+    }
+
+    #[test]
+    fn going_quickly_through_many_places_fetches_nothing_in_advance() {
+        let dir = tools::TempDir::new().unwrap();
+        // Late in this one a picture takes so long that it can be caught on its way.
+        let info = made(dir.path(), "v.mp4", "testsrc2=s=1280x720:r=30:d=12", &["-g", "900", "-preset", "medium"]);
+        let s = Scrubber::new(&info, || {});
+        let making = || s.slot.0.lock().unwrap().making;
+        let until = |t: f64| {
+            let begun = Instant::now();
+            while making() != Some(t) {
+                assert!(begun.elapsed().as_secs() < 20, "{t} is not fetched in advance");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let seen = |t: f64| loop {
+            let f = s.frames.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("the picture at {t} never comes"));
+            if f.t == t {
+                return f.rgba == grab(&info, t).unwrap().rgba;
+            }
+        };
+        for n in 0..20 {
+            let (t, begun) = (n as f64 / 4.0, Instant::now());
+            s.request(t);
+            s.expect(vec![t + 0.25, t - 0.25, t + 0.5], false);
+            std::thread::sleep(Duration::from_millis(5));
+            // A busy computer may have slept for longer.
+            assert!(making().is_none() || begun.elapsed() >= Scrubber::QUIET, "at {t}");
+        }
+        // The last one is what is seen in the end.
+        assert!(seen(4.75));
+        // The one that is on its way is not begun again when it is wanted.
+        s.expect(vec![11.5], false);
+        until(11.5);
+        s.request(11.5);
+        assert!(seen(11.5));
+        // Another one is wanted. The one on its way ends, and only that.
+        for n in 0..10 {
+            let t = n as f64 / 10.0;
+            s.expect(vec![11.0 + t / 2.0], false);
+            until(11.0 + t / 2.0);
+            s.request(t);
+            assert!(seen(t));
+        }
     }
 
     /// Large pictures do not fit into the pipe, so ffmpeg waits for somebody to

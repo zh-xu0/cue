@@ -230,6 +230,8 @@ pub struct App {
     /// Several captions chosen together. Only counts while `selected` is one of them.
     pub group: BTreeSet<u64>,
     pub reveal: bool,
+    /// The caption in the list that the mouse last moved over.
+    pub pointed: Option<u64>,
     /// Where a selection made with Shift began, and its other end.
     head: Option<(u64, u64)>,
     pub copies: Option<Copies>,
@@ -420,6 +422,7 @@ impl App {
             selected: None,
             group: BTreeSet::new(),
             reveal: false,
+            pointed: None,
             head: None,
             copies: None,
             cutting: false,
