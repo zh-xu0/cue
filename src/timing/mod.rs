@@ -113,14 +113,20 @@ pub fn listen(info: &VideoInfo, model: Model, language: &'static str, task: Task
         };
         // Whatever happens, the window must hear about it.
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| Err("CUE made a mistake while listening.".into()));
-        set(match r {
-            Ok(s @ Status::Heard(..)) => s,
-            _ if cancel.load(Ordering::Relaxed) => Status::Cancelled,
-            Ok(s) => s,
-            Err(e) => Status::Failed(e),
-        });
+        set(ended(r, cancel.load(Ordering::Relaxed)));
     });
     l
+}
+
+/// What becomes of the work. Once the words are there, only telling the voices
+/// apart can be cancelled.
+fn ended(r: Result<Status, String>, cancelled: bool) -> Status {
+    match r {
+        Ok(s @ Status::Heard(..)) => s,
+        _ if cancelled => Status::Cancelled,
+        Ok(s) => s,
+        Err(e) => Status::Failed(e),
+    }
 }
 
 /// Finds out who speaks when. Whatever goes wrong here only costs the voices.
@@ -239,5 +245,21 @@ mod testing {
     }
     pub fn heard(s: &str) -> Vec<Word> {
         s.split_whitespace().enumerate().map(|(i, w)| Word { text: w.into(), joined: false, start: i as f64 * 0.5, end: i as f64 * 0.5 + 0.4 }).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_work_changes_nothing() {
+        let timed = || Ok(Status::Timed(Doc::default(), Outcome::default()));
+        assert!(matches!(ended(timed(), true), Status::Cancelled));
+        assert!(matches!(ended(Err("ffmpeg was stopped".into()), true), Status::Cancelled));
+        assert!(matches!(ended(timed(), false), Status::Timed(..)));
+        assert!(matches!(ended(Err("why".into()), false), Status::Failed(_)));
+        // Skipping the voices keeps the words.
+        assert!(matches!(ended(Ok(Status::Heard(Vec::new(), "en".into(), Voices::Skipped)), true), Status::Heard(..)));
     }
 }

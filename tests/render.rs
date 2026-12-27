@@ -1162,6 +1162,34 @@ fn a_phone_that_slows_down_in_the_dark_keeps_a_usual_rate() {
     }
 }
 
+/// The same when they do not come evenly: counting them by their usual rate
+/// would find another one.
+#[test]
+fn captions_start_on_the_right_picture_of_a_phone_video() {
+    let tmp = TempDir::new().unwrap();
+    let vf = "settb=1/600,setpts='if(lt(N,60),N*20,1200+(N-60)*25)',format=yuv420p";
+    let more = ["-fps_mode", "passthrough", "-enc_time_base", "1/600", "-video_track_timescale", "600", "-c:v", "libx264", "-preset", "ultrafast"];
+    let info = make(&tmp.path().join("a.mov"), &[&["-f", "lavfi", "-i", "color=black:s=320x240:r=30:d=4", "-vf", vf][..], &more].concat());
+    assert!(info.uneven);
+    let all = times(&info.path);
+    let mut d = doc("[00:01.00 - 00:02.00] Kai: MMMM", &info);
+    d.style = Style { shadow: false, effects: Vec::new(), size: 0.4, ..d.style };
+    for n in [20, 59, 61, 100] {
+        (d.captions[0].start, d.captions[0].end) = (Some(all[n]), Some(all[n] + 0.5));
+        let out = render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("o.mp4"));
+        let raw = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&out)
+            .args(["-vf", "format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"])
+            .output()
+            .unwrap()
+            .stdout;
+        let first = raw.chunks(320 * 240).position(|f| f.iter().filter(|p| **p > 150).count() > 50);
+        assert_eq!(first, Some(n));
+        std::fs::remove_file(out).unwrap();
+    }
+}
+
 /// Phones save pictures at uneven times. Those are left as they are, and
 /// "Captions only" gets a rate that editors know.
 #[test]

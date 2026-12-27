@@ -363,3 +363,30 @@ fn the_number_after_the_last_person_changes_nothing() {
     press(&mut h, Modifiers::NONE, Key::Num3);
     assert_eq!(app(&mut h).doc.captions[0].speaker, 0);
 }
+
+#[test]
+fn hearing_nothing_keeps_the_captions() {
+    let (mut h, _d, _v) = ready(3, TWO);
+    let before = app(&mut h).doc.clone();
+    app(&mut h).write_captions(&[], "en", Default::default());
+    h.run_steps(3);
+    assert!(app(&mut h).error.is_some());
+    assert_eq!(app(&mut h).doc, before);
+}
+
+/// Using nothing would take every caption away.
+#[test]
+fn a_transcript_that_nobody_can_read_cannot_be_used() {
+    let (mut h, _d, _v) = ready(3, TWO);
+    let before = app(&mut h).doc.clone();
+    app(&mut h).open_script();
+    for draft in ["", "  \n\n"] {
+        app(&mut h).draft = draft.into();
+        app(&mut h).read_draft();
+        settle(&mut h);
+        assert!(app(&mut h).parsed.lines.is_empty(), "{draft:?}");
+        click(&mut h, "Use this transcript");
+        h.run_steps(3);
+        assert_eq!((app(&mut h).doc.clone(), app(&mut h).dialog), (before.clone(), Some(Dialog::Transcript)), "{draft:?}");
+    }
+}

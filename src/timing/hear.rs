@@ -108,21 +108,16 @@ pub fn read_sound(info: &VideoInfo, model: Model, cancel: &AtomicBool) -> Result
     std::fs::create_dir_all(&work).map_err(failed)?;
     let tmp = TempDir::inside(&work).map_err(failed)?;
     let mut c = tools::command("ffmpeg");
-    c.current_dir(tmp.path()).args(["-v", "error", "-nostdin", "-i"]).arg(tools::absolute(&info.path)).args([
-        "-map",
-        &format!("0:a:{}", info.sound),
-        "-af",
-        &format!("{}{}", info.silence(0.0), sound_filter(model)),
-        "-ac",
-        "1",
-        "-ar",
-        "16000",
-        "-c:a",
-        "pcm_s16le",
-        "audio.wav",
-    ]);
+    c.current_dir(tmp.path()).args(["-v", "error", "-nostdin", "-i"]).arg(tools::absolute(&info.path));
+    c.args(which_sound(info, model)).args(["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "audio.wav"]);
     run(c, cancel, "ffmpeg")?;
     Ok(Sound(tmp))
+}
+
+/// The sound track that was chosen, and what is done to it, for ffmpeg.
+fn which_sound(info: &VideoInfo, model: Model) -> [String; 4] {
+    let filters = format!("{}{}", info.silence(0.0), sound_filter(model));
+    ["-map".into(), format!("0:a:{}", info.sound), "-af".into(), filters]
 }
 
 /// Hears who is speaking when. The list is empty if nobody is.
@@ -391,6 +386,17 @@ mod tests {
             let clock = std::time::Instant::now();
             let (status, _) = finish(c, &AtomicBool::new(cancelled), "sleep", Stdio::null(), limit).unwrap();
             assert!(!status.success() && clock.elapsed() < Duration::from_secs(10));
+        }
+    }
+
+    /// The voice may be on another one than the game.
+    #[test]
+    fn cue_listens_to_the_track_that_was_chosen() {
+        let dir = TempDir::new().unwrap();
+        let mut info = crate::media::tests::made(dir.path(), "v.mp4", "testsrc2=s=160x120:r=10:d=1", &[]);
+        for n in [0, 2] {
+            info.sound = n;
+            assert_eq!(which_sound(&info, Model::Nano)[..2], ["-map".to_string(), format!("0:a:{n}")]);
         }
     }
 
