@@ -12,6 +12,7 @@ mod keys;
 mod looks;
 mod losses;
 mod playing;
+mod presses;
 mod repairs;
 mod saving;
 mod switching;

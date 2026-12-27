@@ -567,7 +567,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
     let centre = middle.center().round_to_pixels(ui.pixels_per_point());
     ui.painter().circle_filled(centre, if play.hovered() { 20.0 } else { 18.5 }, accent());
     icons::draw(ui.painter(), centre, 21.0, icon, super::ON_ACCENT);
-    if play.on_hover_text(format!("{name} (Space)")).clicked() {
+    if play.on_hover_text(format!("{name} ({})", if app.tap.is_some() { "P" } else { "Space" })).clicked() {
         app.toggle_play();
     }
     ui.scope_builder(layout(false), |ui| {

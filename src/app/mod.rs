@@ -233,6 +233,8 @@ pub struct App {
     /// The keys that cut or paste have not been let go yet.
     cutting: bool,
     pasting: bool,
+    /// Keys that came with the same picture as one before them.
+    late: Vec<egui::Event>,
     /// Put the cursor in the selected caption's text box on the next frame.
     pub edit_text: bool,
     /// The caption that is being typed in on the video itself.
@@ -412,6 +414,7 @@ impl App {
             copies: None,
             cutting: false,
             pasting: false,
+            late: Vec::new(),
             edit_text: false,
             typing: None,
             text_box: None,

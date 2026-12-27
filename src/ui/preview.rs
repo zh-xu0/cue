@@ -3,6 +3,7 @@ use super::{accent, end_typing, rgb};
 use crate::app::{App, Scope};
 use crate::effect::{showing, Look, PIVOT};
 use crate::layout::Placed;
+use crate::model::Doc;
 use crate::raster::{self, Mask};
 use eframe::egui::emath::GuiRounding;
 use eframe::egui::{self, pos2, vec2, Color32, Rect, Sense, Stroke, StrokeKind, TextureHandle};
@@ -36,6 +37,7 @@ pub struct Drag {
     room: (f32, f32),
     /// Other chosen captions, which move along, and where they were.
     rest: Vec<(u64, [f32; 2])>,
+    before: Doc,
     moved: bool,
 }
 
@@ -47,6 +49,7 @@ pub struct Resize {
     arm: egui::Vec2,
     /// The size as it was when the drag began.
     from: f32,
+    before: Doc,
     changed: bool,
 }
 
@@ -271,7 +274,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         super::panels::open_menu(app, ui, id);
         return;
     }
-    if resp.drag_started() {
+    if resp.drag_started_by(egui::PointerButton::Primary) {
         let origin = ui.input(|i| i.pointer.press_origin());
         let hit = origin.and_then(|m| now.iter().rev().find(|p| area(p).contains(m)).map(|p| (m, p)));
         if let Some((grab, p)) = hit {
@@ -309,7 +312,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
             let from = [from[0], from[1].clamp(room.0, room.1)];
             app.selected = Some(id);
             app.reveal = true;
-            app.drag = Some(Drag { id, grab, scope, from, room, rest, moved: false });
+            app.drag = Some(Drag { id, grab, scope, from, room, rest, before: app.doc.clone(), moved: false });
         }
     }
     if let (Some(d), Some(m)) = (&mut app.drag, ui.input(|i| i.pointer.interact_pos())) {
@@ -343,6 +346,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
     }
 }
 
+/// Puts captions back that are being moved or resized. Returns false if none are.
+pub fn cancel(app: &mut App) -> bool {
+    let moved = app.drag.take().map(|d| (d.before, d.moved));
+    let Some((before, changed)) = moved.or(app.resize.take().map(|d| (d.before, d.changed))) else { return false };
+    if changed {
+        app.doc = before;
+    }
+    true
+}
+
 /// The corners of the selected caption, which make it larger or smaller.
 fn corners(app: &mut App, ui: &mut egui::Ui, r: Rect, id: u64, still: egui::Pos2, size: f32) {
     use egui::CursorIcon::{ResizeNeSw, ResizeNwSe};
@@ -357,9 +370,9 @@ fn corners(app: &mut App, ui: &mut egui::Ui, r: Rect, id: u64, still: egui::Pos2
         if held || resp.hovered() {
             ui.ctx().set_cursor_icon(icon);
         }
-        if let (true, Some(grab)) = (resp.drag_started(), ui.input(|i| i.pointer.press_origin())) {
+        if let (true, Some(grab)) = (resp.drag_started_by(egui::PointerButton::Primary), ui.input(|i| i.pointer.press_origin())) {
             end_typing(ui);
-            app.resize = Some(Resize { id, grab, arm: at - still, from: size, changed: false });
+            app.resize = Some(Resize { id, grab, arm: at - still, from: size, before: app.doc.clone(), changed: false });
         }
     }
     if !ui.input(|i| i.pointer.any_down()) {

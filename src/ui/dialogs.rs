@@ -145,16 +145,16 @@ fn question(app: &mut App, ctx: &egui::Context, ask: &Ask, esc: bool) {
     }
 }
 
-/// Whether something was typed in as of the last frame. The first Esc only
-/// leaves that box, and by the time anybody asks it is left.
-pub fn was_typing(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(Id::unique("typed"))).unwrap_or(false)
+/// The box that was typed in as of the last frame. The first Esc only leaves
+/// that one, and by the time anybody asks it is left.
+pub fn was_typing(ctx: &egui::Context) -> Option<Id> {
+    ctx.data(|d| d.get_temp::<Option<Id>>(Id::unique("typed"))).flatten()
 }
 
 pub fn show(app: &mut App, root: &mut egui::Ui) {
     let ctx = root.ctx().clone();
-    let typing = was_typing(&ctx);
-    let now = ctx.text_edit_focused();
+    let typing = was_typing(&ctx).is_some();
+    let now = ctx.memory(|m| m.focused()).filter(|_| ctx.text_edit_focused());
     ctx.data_mut(|d| d.insert_temp(Id::unique("typed"), now));
     let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     // Decided before anything is drawn: Enter that ends typing must not also
@@ -913,7 +913,7 @@ const SHORTCUTS: [(usize, &str, &[Shortcut]); 8] = [
 ];
 
 /// Other words that people may look for, and what they are called here.
-const MEANS: [(&str, &[&str]); 14] = [
+const MEANS: [(&str, &[&str]); 17] = [
     ("merge", &["join"]),
     ("combine", &["join"]),
     ("loop", &["repeat"]),
@@ -928,6 +928,9 @@ const MEANS: [(&str, &[&str]); 14] = [
     ("edit", &["typ"]),
     ("effect", &["shak"]),
     ("arrow", &["left", "right", "up", "down"]),
+    ("escape", &["esc"]),
+    ("control", &["ctrl"]),
+    ("spacebar", &["space"]),
 ];
 
 /// Where somebody is in the list of shortcuts. It begins anew each time.

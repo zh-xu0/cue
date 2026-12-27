@@ -120,6 +120,10 @@ fn menu_id() -> egui::Id {
     egui::Id::unique("caption-menu")
 }
 
+pub fn menu_open(ctx: &egui::Context) -> bool {
+    egui::Popup::is_id_open(ctx, menu_id())
+}
+
 /// Opens the menu of a caption that was right-clicked.
 pub fn open_menu(app: &mut App, ui: &egui::Ui, id: u64) {
     app.aim_here();
@@ -135,7 +139,7 @@ pub fn open_menu(app: &mut App, ui: &egui::Ui, id: u64) {
 /// What can be done with a caption, and the keys that do the same.
 pub fn caption_menu(app: &mut App, root: &egui::Ui) {
     let ctx = root.ctx().clone();
-    let Some((id, at)) = app.menu.filter(|m| egui::Popup::is_id_open(&ctx, menu_id()) && app.caption(m.0).is_some()) else {
+    let Some((id, at)) = app.menu.filter(|m| menu_open(&ctx) && app.caption(m.0).is_some()) else {
         app.menu = None;
         return;
     };

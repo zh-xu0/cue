@@ -192,7 +192,7 @@ impl App {
     pub fn frame(&mut self, root: &mut egui::Ui) {
         self.check_window();
         // Works everywhere, even while typing.
-        if self.ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F11)) {
+        if keys::take(&self.ctx, Modifiers::NONE, Key::F11, false) {
             let full = self.ctx.input(|i| i.viewport().fullscreen == Some(true));
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
         }

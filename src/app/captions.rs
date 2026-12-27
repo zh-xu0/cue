@@ -363,13 +363,21 @@ impl App {
     pub fn split_point(&self) -> Option<(usize, usize)> {
         let i = self.at_playhead()?;
         let c = &self.doc.captions[i];
-        let (a, b) = c.span()?;
+        let (a, b) = c.span().filter(|_| self.put(c))?;
         Some((i, cut(&c.text, (self.t - a) / (b - a))?))
+    }
+
+    /// Whether somebody put the playhead there. Choosing a caption also puts it
+    /// inside, and that does not mean anything.
+    fn put(&self, c: &Caption) -> bool {
+        (self.landing(c) - self.t).abs() > 0.02
     }
 
     /// Why there is nothing to split.
     pub fn why_no_split(&self) -> &'static str {
-        match self.at_playhead() {
+        let there = self.at_playhead().map(|i| &self.doc.captions[i]);
+        match there {
+            Some(c) if cut(&c.text, 0.5).is_some() => "Put the playhead where the second part starts",
             Some(_) => "A single word cannot be split",
             None => "Put the playhead inside this caption to split it",
         }
@@ -405,9 +413,8 @@ impl App {
         let Some((id, n)) = self.cursor() else { return };
         let (new, t) = (self.doc.next_id(), self.t);
         let Some(i) = self.doc.captions.iter().position(|c| c.id == id) else { return };
-        // Choosing a caption also puts it inside, and hearing one leaves it near
-        // the end. Neither means anything.
-        let put = (self.landing(&self.doc.captions[i]) - t).abs() > 0.02;
+        // Hearing a caption leaves it near the end, which means nothing either.
+        let put = self.put(&self.doc.captions[i]);
         let c = &mut self.doc.captions[i];
         let at = c.text.char_indices().nth(n).map_or(c.text.len(), |x| x.0);
         let (first, second) = (c.text[..at].trim().to_string(), c.text[at..].trim().to_string());
@@ -552,11 +559,10 @@ impl App {
             if !self.one_person() {
                 return self.say("Only captions of the same person can be joined.");
             }
-            // In the order in which they are spoken, and not as they were clicked.
-            let begin = |id: &u64| self.caption(*id).and_then(|c| c.span()).map_or(f64::MAX, |s| s.0);
+            // In the order of the list, and not as they were clicked. That is also
+            // the order in time, and one without a time has its place there too.
             let order: Vec<u64> = self.doc.captions.iter().map(|c| c.id).filter(|id| chosen.contains(id)).collect();
             chosen = order;
-            chosen.sort_by(|a, b| begin(a).total_cmp(&begin(b)));
             let place = |s: &Self, id: u64| s.doc.captions.iter().position(|c| c.id == id);
             for id in &chosen[1..] {
                 if let (Some(i), Some(k)) = (place(self, chosen[0]), place(self, *id)) {
@@ -610,7 +616,9 @@ impl App {
     /// Goes to the next caption that has these words, or the one before.
     pub fn find_next(&mut self, back: bool) {
         let what = self.find.as_ref().map_or(String::new(), |f| f.what.clone());
-        if what.is_empty() {
+        if self.doc.captions.is_empty() {
+            self.say("There are no captions yet.");
+        } else if what.is_empty() {
             self.find.get_or_insert_default().focus = true;
         } else if !self.go_to(back, |c| replace(&c.text, &what, "").1 > 0) {
             self.say("Not found.");
@@ -629,6 +637,20 @@ impl App {
             self.tab = Tab::Caption;
         } else {
             self.say(if self.doc.captions.is_empty() { "There are no captions yet." } else { "Every caption has words and a time." });
+        }
+    }
+
+    /// If a caption is being typed in, typing goes on in the one it goes to.
+    pub(super) fn fix_next_typed(&mut self, back: bool) {
+        let (typing, old) = (self.cursor().is_some(), self.selected);
+        self.finish_edit();
+        self.fix_next(back);
+        if let Some(id) = self.selected.filter(|_| typing && self.selected != old) {
+            let on_video = self.typing.take().is_some();
+            self.edit(id);
+            if on_video {
+                self.type_on_video(None);
+            }
         }
     }
 
@@ -719,7 +741,7 @@ impl App {
     }
 
     pub fn set_edge(&mut self, start: bool) {
-        let (t, max) = (self.t, self.duration());
+        let (mut t, max, latest) = (self.t, self.duration(), self.latest());
         let Some(id) = self.needed() else { return };
         let playing = self.player.is_some();
         self.begun = None;
@@ -728,8 +750,12 @@ impl App {
         c.check = false;
         let guess = transcript::guess_duration(&c.text);
         if start {
-            c.start = Some(t);
             let guessed = c.end.is_none_or(|e| e <= t + 0.05);
+            if guessed && t > max - 0.04 {
+                // At the very end there is no time left to see it.
+                t = t.min(latest);
+            }
+            c.start = Some(t);
             if guessed {
                 c.end = Some((t + guess).min(max.max(t + 0.1)));
             }
