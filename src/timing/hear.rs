@@ -98,7 +98,7 @@ pub fn transcribe(info: &VideoInfo, model: Model, language: &str, cancel: &Atomi
         "-map",
         &format!("0:a:{}", info.sound),
         "-af",
-        &format!("{},{}{HISS}", crate::media::IN_STEP, info.silence(0.0)),
+        &format!("{}{}", info.silence(0.0), sound_filter(model)),
         "-ac",
         "1",
         "-ar",
@@ -130,6 +130,15 @@ pub fn transcribe(info: &VideoInfo, model: Model, language: &str, cancel: &Atomi
     let json = std::fs::read(tmp.path().join("words.json"))
         .map_err(|e| format!("CUE could not hear any words in this video. Try again, or tap along instead.\n\nWhisper gave no result: {e}"))?;
     parse_words(&json)
+}
+
+/// What is done to the sound before a model hears it.
+fn sound_filter(model: Model) -> String {
+    // Cohere's model loses words of a quiet recording, and can say one phrase
+    // over and over. Whisper does better without this in some languages.
+    let loud = if model == Model::Nano { "speechnorm=e=6:r=0.0001:l=1," } else { "" };
+    // The hiss comes last, so that it stays faint.
+    format!("{},{loud}{HISS}", crate::media::IN_STEP)
 }
 
 /// A hiss far too faint to hear. In perfect silence, Cohere's model makes up
@@ -308,6 +317,21 @@ mod tests {
             phrases(&words, false).iter().for_each(|(t, a, b)| println!("{a:.2} {b:.2} {t}"));
             assert!(!words.is_empty() && found == "en");
         }
+    }
+
+    #[test]
+    fn quiet_speech_is_raised_for_cohere_and_silence_stays_silent() {
+        assert!(!sound_filter(Model::Small).contains("speechnorm"));
+        let loudest = |sound: &str, model| {
+            let mut c = tools::command("ffmpeg");
+            c.args(["-v", "error", "-f", "lavfi", "-i", sound, "-t", "1", "-af", &sound_filter(model), "-ac", "1", "-ar", "16000"]);
+            let out = c.args(["-f", "s16le", "-"]).output().unwrap().stdout;
+            out.as_chunks().0.iter().map(|b| i16::from_le_bytes(*b).unsigned_abs()).max().unwrap()
+        };
+        // A quiet tone gets much louder. Silence has the faint hiss and no more.
+        let tone = "sine=frequency=200,volume=-30dB";
+        assert!(loudest(tone, Model::Nano) > 4 * loudest(tone, Model::Small));
+        assert!(loudest("anullsrc", Model::Nano) < 40);
     }
 
     #[test]
