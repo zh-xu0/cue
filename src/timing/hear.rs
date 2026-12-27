@@ -112,16 +112,37 @@ pub fn transcribe(info: &VideoInfo, model: Model, language: &str, cancel: &Atomi
     // One for each real core. Using the second half of every core as well makes
     // both programs two to four times slower.
     let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 8)).to_string();
-    let mut c = tools::command(model.program());
-    c.current_dir(tmp.path()).arg("-m").arg(file).args(["-l", language]);
-    let Some(preset) = model.preset() else {
-        c.args(["--timestamps", "word", "--backend", "cpu", "--threads", &threads, "audio.wav"]);
-        let heard = std::fs::File::create(tmp.path().join("words.txt")).map_err(failed)?;
-        let ended = run_into(c, cancel, model.program(), heard.into());
-        let words = parse_list(&std::fs::read(tmp.path().join("words.txt")).unwrap_or_default());
-        // Speech that was only partly understood is still worth having.
-        return if words.is_empty() { ended.map(|()| (words, language.into())) } else { Ok((words, language.into())) };
+    let listener = || {
+        let mut c = tools::command(model.program());
+        c.current_dir(tmp.path()).arg("-m").arg(&file).args(["-l", language]);
+        c
     };
+    let Some(preset) = model.preset() else {
+        let hear = |sound: &str| {
+            let mut c = listener();
+            c.args(["--timestamps", "word", "--backend", "cpu", "--threads", &threads, sound]);
+            let heard = std::fs::File::create(tmp.path().join("words.txt")).map_err(failed)?;
+            let ended = run_into(c, cancel, model.program(), heard.into());
+            let words = parse_list(&std::fs::read(tmp.path().join("words.txt")).unwrap_or_default());
+            // Speech that was only partly understood is still worth having.
+            if words.is_empty() {
+                ended.map(|()| words)
+            } else {
+                Ok(words)
+            }
+        };
+        let mut words = hear("audio.wav")?;
+        hear_again(&mut words, |from| {
+            say("Listening to one part once more");
+            let mut c = tools::command("ffmpeg");
+            let (from, long) = (from.to_string(), AGAIN.to_string());
+            c.current_dir(tmp.path()).args(["-v", "error", "-nostdin", "-y", "-ss", &from, "-t", &long, "-i", "audio.wav", "again.wav"]);
+            run(c, cancel, "ffmpeg")?;
+            hear("again.wav")
+        });
+        return Ok((words, language.into()));
+    };
+    let mut c = listener();
     c.args(["-f", "audio.wav", "-ojf", "-of", "words", "-t", &threads])
         // Aligned word times; Whisper's ordinary ones can be a second or more early.
         .args(["--dtw", preset, "-nfa"])
@@ -130,6 +151,36 @@ pub fn transcribe(info: &VideoInfo, model: Model, language: &str, cancel: &Atomi
     let json = std::fs::read(tmp.path().join("words.json"))
         .map_err(|e| format!("CUE could not hear any words in this video. Try again, or tap along instead.\n\nWhisper gave no result: {e}"))?;
     parse_words(&json)
+}
+
+/// How much sound is heard again, in seconds. No circle lasts longer: the
+/// Cohere model hears in pieces of this length.
+const AGAIN: f64 = 35.0;
+
+/// Where a group of up to four words is first said twenty times or more in a
+/// row. Nobody talks like that: the model went round in circles.
+fn circle(words: &[Word]) -> Option<usize> {
+    let bare = |w: &Word| w.text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let said: Vec<String> = words.iter().map(bare).collect();
+    (0..said.len()).find(|&i| (1..=4).any(|n| said.get(i..i + 20 * n).is_some_and(|s| s[n..] == s[..s.len() - n])))
+}
+
+/// Hears a stretch with a circle once more. Starting there gives the model the
+/// sound in other pieces, which sets it right.
+fn hear_again(words: &mut Vec<Word>, hear: impl Fn(f64) -> Result<Vec<Word>, String>) {
+    // A long video could go round in circles more than once.
+    for _ in 0..10 {
+        let Some(first) = circle(words) else { return };
+        let from = (words[first].start - 0.5).max(0.0);
+        let Ok(mut again) = hear(from) else { return };
+        if circle(&again).is_some() {
+            return;
+        }
+        again.iter_mut().for_each(|w| (w.start, w.end) = (w.start + from, w.end + from));
+        words.retain(|w| w.start < from || w.start >= from + AGAIN);
+        let at = words.iter().take_while(|w| w.start < from).count();
+        words.splice(at..at, again);
+    }
 }
 
 /// What is done to the sound before a model hears it.
@@ -332,6 +383,31 @@ mod tests {
         let tone = "sine=frequency=200,volume=-30dB";
         assert!(loudest(tone, Model::Nano) > 4 * loudest(tone, Model::Small));
         assert!(loudest("anullsrc", Model::Nano) < 40);
+    }
+
+    #[test]
+    fn a_circle_of_words_is_heard_again() {
+        let words = |text: &str, from: f64| {
+            let one = |(i, w): (usize, &str)| Word { text: w.into(), joined: false, start: from + i as f64, end: from + i as f64 + 0.5 };
+            text.split_whitespace().enumerate().map(one).collect::<Vec<_>>()
+        };
+        // People say "no no no" and more, but not twenty times.
+        let real = format!("we need money {}go", "no ".repeat(19));
+        assert_eq!(circle(&words(&real, 0.0)), None);
+        assert_eq!(circle(&words(&format!("we need {}", "Hold on. ".repeat(20)), 0.0)), Some(2));
+        let mut heard = words(&format!("we need {}", "boom! ".repeat(30)), 0.0);
+        heard.extend(words("the end", 50.0));
+        hear_again(&mut heard, |from| {
+            assert_eq!(from, 1.5);
+            Ok(words("money now", 0.5))
+        });
+        let t: Vec<(&str, f64)> = heard.iter().map(|w| (w.text.as_str(), w.start)).collect();
+        assert_eq!(t, [("we", 0.0), ("need", 1.0), ("money", 2.0), ("now", 3.0), ("the", 50.0), ("end", 51.0)]);
+        // If it goes round again, the first try stays.
+        let round = words(&"oh ".repeat(25), 0.0);
+        let mut heard = round.clone();
+        hear_again(&mut heard, |_| Ok(round.clone()));
+        assert_eq!(heard, round);
     }
 
     #[test]
