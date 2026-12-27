@@ -72,6 +72,8 @@ pub enum Picked {
     Words(transcript::Form, PathBuf),
 }
 
+type Choice = (Option<PathBuf>, Picked);
+
 /// The boxes for finding and replacing words.
 #[derive(Default)]
 pub struct Find {
@@ -336,7 +338,8 @@ pub struct App {
     /// Set when CUE opens: whether its window was never opened before.
     pub new_window: Option<bool>,
     title: String,
-    picks: (Sender<Picked>, Receiver<Picked>),
+    /// What was chosen in such a window, and the video that was open then.
+    picks: (Sender<Choice>, Receiver<Choice>),
     picking: Arc<std::sync::atomic::AtomicBool>,
 }
 

@@ -5,21 +5,28 @@ impl App {
 
     pub(super) fn background(&mut self) {
         self.go_on_opening();
-        while let Ok(p) = self.picks.1.try_recv() {
+        let mut later = Vec::new();
+        while let Ok((video, p)) = self.picks.1.try_recv() {
+            let here = self.info.as_ref().map(|i| &i.path) == video.as_ref();
             match p {
                 Picked::Video(p) => self.open_path(&p),
+                // It is for the video that is being opened.
+                Picked::Transcript(_) if self.opening.is_some() => later.push((video, p)),
                 Picked::Transcript(p) => self.open_transcript(&p),
                 _ if self.locked() => {}
+                _ if !here => self.say("Another video is open now, so nothing was done. Try again."),
                 Picked::Font(p) => self.doc.style.font = Some(p),
                 Picked::Export(k, p) => self.start_export(k, &p),
                 Picked::Words(f, p) => self.export_words(f, &p),
             }
         }
+        later.into_iter().for_each(|c| drop(self.picks.0.send(c)));
         let dropped: Vec<PathBuf> = self.ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !self.locked() {
-            // Video first, so a transcript dropped with it is not overwritten.
-            let (text, video): (Vec<_>, Vec<_>) = dropped.into_iter().partition(|p| TEXTS.contains(&ending(p).as_str()));
-            for p in video.iter().chain(&text) {
+            // Video first, so what is dropped with it is for that one.
+            let with = |p: &PathBuf| TEXTS.contains(&ending(p).as_str()) || FONTS.contains(&ending(p).as_str());
+            let (rest, video): (Vec<_>, Vec<_>) = dropped.into_iter().partition(with);
+            for p in video.iter().chain(&rest) {
                 self.open_path(p);
             }
         }

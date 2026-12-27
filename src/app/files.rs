@@ -76,6 +76,7 @@ impl App {
         if project.is_file() && model::keep_copy(&project).is_err() {
             return self.fail("The captions of this video could not be copied, so nothing was changed. Is the drive full?");
         }
+        self.let_go();
         self.doc = doc;
         self.dialog = None;
         self.ask = None;
@@ -102,7 +103,10 @@ impl App {
             let _ = tx.send(media::probe(&path));
             ctx.request_repaint();
         });
-        self.opening = None;
+        if self.opening.take().is_some() {
+            // What waits is for the video that nobody wants any more.
+            self.waiting.clear();
+        }
         match info.recv_timeout(self.patience) {
             Ok(r) => self.looked_at(p, r, sure),
             Err(_) => self.opening = Some(Opening { path: p.into(), info, sure }),
@@ -114,6 +118,11 @@ impl App {
             Ok(i) => i,
             Err(e) => return self.fail(e),
         };
+        // Typed while the video took long to open.
+        if self.typed() && self.info.is_some() {
+            self.ask.get_or_insert(Ask::Script(Then::Open(vec![p.into()])));
+            return;
+        }
         if !sure {
             self.save_all();
             if self.unsaved.is_some() {
@@ -137,7 +146,7 @@ impl App {
         };
         let o = self.opening.take().unwrap();
         self.looked_at(&o.path, info, o.sure);
-        if !self.shows(&o.path) {
+        if !self.shows(&o.path) && !matches!(self.ask, Some(Ask::Script(_))) {
             // A copy would have CUE look for this video again, for ever.
             self.waiting.retain(|p| !is_copy(p));
         }
@@ -148,6 +157,14 @@ impl App {
         for p in std::mem::take(&mut self.waiting) {
             self.open_path(&p);
         }
+    }
+
+    /// Ends what the mouse and the keys were doing. The captions that come now
+    /// are not the ones that it was for.
+    fn let_go(&mut self) {
+        (self.drag, self.resize, self.typing, self.demo) = (None, None, None, None);
+        self.ctx.stop_dragging();
+        self.ctx.memory_mut(|m| m.focused().into_iter().for_each(|id| m.surrender_focus(id)));
     }
 
     pub(super) fn show_video(&mut self, mut info: VideoInfo) {
@@ -206,6 +223,7 @@ impl App {
         let first = self.info.is_none();
         let carry = first && !self.doc.captions.is_empty();
         if !first {
+            self.let_go();
             // Windows about the video before are not about this one.
             self.dialog = None;
             self.draft.clear();
@@ -304,6 +322,7 @@ impl App {
             Ok(d) => self.doc = d,
             Err(e) => return self.fail(format!("These captions cannot be read.\n\n{}: {e}", old.display())),
         }
+        self.let_go();
         self.history.reset(&self.doc);
         self.dialog = None;
         self.save(true);
@@ -375,6 +394,7 @@ impl App {
         if let Some(d) = theirs {
             // Its lines are not the ones that were being tapped or repeated.
             self.stop();
+            self.let_go();
             self.tap = None;
             self.saved = d.clone();
             self.doc = d;
@@ -518,9 +538,10 @@ impl App {
             d = d.set_directory(dir);
         }
         let (tx, ctx, busy) = (self.picks.0.clone(), self.ctx.clone(), self.picking.clone());
+        let video = self.info.as_ref().map(|i| i.path.clone());
         std::thread::spawn(move || {
             if let Some(p) = what(d) {
-                let _ = tx.send(p);
+                let _ = tx.send((video, p));
             }
             busy.store(false, Ordering::Relaxed);
             ctx.request_repaint();
