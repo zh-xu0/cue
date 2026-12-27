@@ -1,6 +1,6 @@
-<h1><img src="assets/icon/icon.svg" width="40" alt=""> CUE</h1>
+<h1><img src="assets/icon/icon.svg" width="40" alt=""> CUE (Captioning Utility Engine)</h1>
 
-**Captions for videos of people talking over each other.** CUE (Captioning Utility Engine) gives every person a colour, makes each caption pop in when it is said, and stacks them when everybody talks at once. It can write the captions for you.
+**Captions for videos of people talking over each other.** CUE gives every person a colour, makes each caption pop in when it is said, and stacks them when everybody talks at once. It can write the captions for you.
 
 Free and open source, for Windows and Linux. Your videos never leave your computer.
 
