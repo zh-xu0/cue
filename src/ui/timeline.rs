@@ -420,9 +420,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 app.timeline.drag = Some(d);
             }
         }
-    } else if (resp.dragged_by(PointerButton::Primary) || pressed) && at.is_some() {
+    } else if let (true, Some(m)) = (resp.dragged_by(PointerButton::Primary) || pressed, at) {
         app.timeline.scrubbing = true;
-        let (t, from) = (t_of(at.unwrap().x), app.t);
+        let (t, from) = (t_of(m.x), app.t);
         if (t - app.t).abs() > 1e-6 {
             if pressed {
                 app.stop();

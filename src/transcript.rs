@@ -153,7 +153,7 @@ fn take_time(s: &str) -> (Option<Time>, &str) {
     // Bare: the longest run of time-ish characters that parses.
     let end = t.find(|c: char| !(c.is_ascii_digit() || ":.,->–—−~ ".contains(c))).unwrap_or(t.len());
     // No time is longer than this, so a long line of digits is not tried for ever.
-    let end = t.char_indices().map(|c| c.0).chain([t.len()]).filter(|&i| i <= end.min(48)).last().unwrap_or(0);
+    let end = t.char_indices().map(|c| c.0).chain([t.len()]).rfind(|&i| i <= end.min(48)).unwrap_or(0);
     let mut head = &t[..end];
     while !head.is_empty() {
         if head.contains(':') {
@@ -226,7 +226,7 @@ const COLONS: [char; 2] = [':', '\u{ff1a}'];
 fn split_speaker(s: &str) -> Option<(&str, &str)> {
     // The colon of a time such as 10:30, or of a link, does not follow a name.
     let other = |(i, colon): (usize, &str)| {
-        let (before, after) = (s[..i].bytes().last(), s[i + colon.len()..].as_bytes());
+        let (before, after) = (s[..i].bytes().last(), &s.as_bytes()[i + colon.len()..]);
         after.starts_with(b"//")
             || before.is_some_and(|b| b.is_ascii_digit())
                 && after.len() >= 2
@@ -458,7 +458,9 @@ fn settle(mut raw: Vec<Raw>, captions: bool, people: &[&str], friend: &dyn Fn(&s
 /// "3 seconds" or "1 minute, 3 seconds", which YouTube puts after a time.
 fn spoken_time(s: &str) -> bool {
     let words: Vec<&str> = s.split([' ', ',']).filter(|w| !w.is_empty()).collect();
-    words.len() >= 2 && words.len() % 2 == 0 && words.chunks(2).all(|w| is_number(w[0]) && ["second", "minute", "hour"].contains(&w[1].trim_end_matches('s')))
+    words.len() >= 2
+        && words.len().is_multiple_of(2)
+        && words.chunks(2).all(|w| is_number(w[0]) && ["second", "minute", "hour"].contains(&w[1].trim_end_matches('s')))
 }
 
 type Heading = (String, Option<Time>);

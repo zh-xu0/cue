@@ -37,7 +37,7 @@ jobs:
         run: |
           useradd --create-home ci
           chown -R ci "$GITHUB_WORKSPACE"
-      # Shows its remarks, but does not fail: there are about a dozen about style today.
+      # There are no remarks today. It does not fail, as a newer Clippy may have new ones.
       - name: Clippy
         run: runuser -u ci -- env HOME=/home/ci cargo clippy --locked --all-targets
       - name: Test

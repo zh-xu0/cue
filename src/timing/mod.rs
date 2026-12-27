@@ -26,6 +26,7 @@ pub struct Word {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)] // there is only ever one of these
 pub enum Status {
     Working(String),
     Downloading(Download),
@@ -55,6 +56,7 @@ impl Drop for Listener {
 }
 
 /// What to do with the words once they are heard.
+#[allow(clippy::large_enum_variant)] // there is only ever one of these
 pub enum Task {
     /// Write new captions from them.
     Write,

@@ -734,7 +734,7 @@ fn replace(text: &str, what: &str, with: &str) -> (String, usize) {
 /// Windows Notepad may save UTF-16, and old programs the letters of Western
 /// Europe one byte each. Everything else is UTF-8.
 fn decode(b: &[u8]) -> String {
-    let wide = |f: fn([u8; 2]) -> u16| String::from_utf16_lossy(&b.chunks_exact(2).map(|c| f([c[0], c[1]])).collect::<Vec<_>>());
+    let wide = |f: fn([u8; 2]) -> u16| String::from_utf16_lossy(&b.as_chunks().0.iter().map(|c| f(*c)).collect::<Vec<_>>());
     // Every other byte of plain letters in UTF-16 is zero.
     let zeros = |odd: usize| b.iter().skip(odd).step_by(2).filter(|v| **v == 0).count() * 5 > b.len();
     // What Windows-1252 has where Unicode has nothing to show.

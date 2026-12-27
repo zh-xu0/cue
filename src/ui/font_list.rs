@@ -25,8 +25,11 @@ pub struct FontList {
     looking: Option<Receiver<Vec<Family>>>,
     /// Names drawn in their own font. None while waiting, or if it cannot be.
     samples: HashMap<PathBuf, Option<egui::TextureHandle>>,
-    artist: Option<(Sender<(PathBuf, String)>, Receiver<Sample>)>,
+    artist: Option<Artist>,
 }
+
+/// Where to ask for a name in its own font, and where it arrives.
+type Artist = (Sender<(PathBuf, String)>, Receiver<Sample>);
 
 const ROW: f32 = 38.0;
 /// Height of capital letters in the list.

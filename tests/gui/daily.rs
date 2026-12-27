@@ -444,7 +444,8 @@ fn a_new_caption_is_shown_in_full_size() {
     app(&mut h).select_only(None);
     press(&mut h, Modifiers::NONE, Key::N);
     let id = app(&mut h).selected.unwrap();
-    app(&mut h).doc.captions.iter_mut().find(|c| c.id == id).map(|c| (c.text, c.speaker) = ("MONEY".into(), 0));
+    let c = app(&mut h).doc.captions.iter_mut().find(|c| c.id == id).unwrap();
+    (c.text, c.speaker) = ("MONEY".into(), 0);
     press(&mut h, Modifiers::NONE, Key::Escape);
     app(&mut h).select_only(Some(id));
     settle(&mut h);

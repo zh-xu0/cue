@@ -163,7 +163,7 @@ fn burned_export_keeps_format_sound_and_colours() {
     assert!((out.duration - info.duration).abs() < 0.05);
     assert_eq!(out.audio_codec.as_deref(), Some("aac"));
     let px = frame(&out.path, 0.5, 1280, 720);
-    let pure = px.chunks_exact(4).filter(|p| p[0] < 25 && p[1] > 235 && p[2] < 25).count();
+    let pure = px.as_chunks::<4>().0.iter().filter(|p| p[0] < 25 && p[1] > 235 && p[2] < 25).count();
     assert!(pure > 500, "only {pure} pure green pixels");
 }
 
@@ -178,12 +178,12 @@ fn overlay_is_transparent_with_straight_colour() {
     assert_eq!((out.width, out.height, out.fps_text.as_str()), (1080, 1920, "60/1"));
     assert!((out.duration - info.duration).abs() < 0.05);
     assert!(out.pix_fmt.starts_with("yuva444"));
-    assert!(frame(&out.path, 0.0, 1080, 1920).chunks_exact(4).all(|p| p[3] == 0));
+    assert!(frame(&out.path, 0.0, 1080, 1920).as_chunks::<4>().0.iter().all(|p| p[3] == 0));
     let px = frame(&out.path, 0.5, 1080, 1920);
     assert_eq!(px[3], 0);
-    assert!(px.chunks_exact(4).filter(|p| p[3] > 250).count() > 1000);
+    assert!(px.as_chunks::<4>().0.iter().filter(|p| p[3] > 250).count() > 1000);
     // Half-covered edge pixels keep the caption colour rather than going dark.
-    let edge: Vec<_> = px.chunks_exact(4).filter(|p| (110..150).contains(&p[3])).collect();
+    let edge: Vec<_> = px.as_chunks::<4>().0.iter().filter(|p| (110..150).contains(&p[3])).collect();
     let mean = edge.iter().map(|p| p[1] as f32).sum::<f32>() / edge.len() as f32;
     assert!(edge.len() > 20 && mean > 200.0, "{} edge pixels, mean green {mean}", edge.len());
 }

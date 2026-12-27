@@ -127,12 +127,14 @@ pub struct Font {
 /// all glyphs.
 struct Rules([bool; 128], std::collections::HashSet<u16>);
 
+/// Lines worked out before, by text and direction. None for ordinary ones.
+type Lines = HashMap<(String, bool), Option<Arc<Line>>>;
+
 /// What is needed for writing that is more than one letter after another.
 #[derive(Default)]
 struct Shaping {
     font: OnceLock<Option<harfrust::Font>>,
-    /// Lines worked out before, by text and direction. None for ordinary ones.
-    lines: Mutex<HashMap<(String, bool), Option<Arc<Line>>>>,
+    lines: Mutex<Lines>,
     english: OnceLock<bool>,
     rules: OnceLock<Rules>,
 }

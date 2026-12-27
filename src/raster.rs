@@ -227,6 +227,7 @@ pub fn grow(m: &Mask, r: f32) -> Mask {
             let end = if k + 1 < n { ends[k + 1] } else { w as f32 };
             let from = (ends[k].max(p as f32 - r - 1.0).max(0.0)).ceil() as usize;
             let to = ((end.min(p as f32 + r + 1.0)).max(0.0) as usize + 1).min(w);
+            #[allow(clippy::needless_range_loop)] // the place itself is needed as well
             for q in from..to.max(from) {
                 let x = q as f32 - p as f32;
                 let v = ((r + 0.5 - (x * x + f[p]).sqrt()).clamp(0.0, 1.0) * 255.0) as u8;

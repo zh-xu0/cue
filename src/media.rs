@@ -833,7 +833,7 @@ impl Wave {
                     return;
                 }
                 let loud = |b: &[u8]| {
-                    let top = b.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs()).max().unwrap_or(0);
+                    let top = b.as_chunks().0.iter().map(|s| i16::from_le_bytes(*s).unsigned_abs()).max().unwrap_or(0);
                     (top >> 7).min(255) as u8
                 };
                 peaks.lock().unwrap().extend(buf[..len].chunks(HZ * 2 / Self::RATE).map(loud));
@@ -954,7 +954,7 @@ fn open_audio(info: &VideoInfo, from: f64, speed: f64) -> Option<Audio> {
                 }
             }
             let n = n / 8 * 8;
-            let samples = buf[..n].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            let samples = buf[..n].as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
             if n == 0 || tx.send(samples).is_err() {
                 return;
             }

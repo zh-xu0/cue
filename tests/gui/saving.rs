@@ -212,3 +212,43 @@ fn a_full_drive_keeps_the_older_transcript() {
     app(&mut h).export_words(transcript::Form::Srt, &out);
     assert!(app(&mut h).error.is_none() && std::fs::read_to_string(&out).unwrap().contains("we need money"));
 }
+
+#[test]
+fn a_copy_that_is_opened_does_not_replace_the_only_others() {
+    let (mut h, dir, video) = ready(6, FOUR);
+    let copy = model::backup_path(&model::project_path(&video));
+    let mut old = app(&mut h).doc.clone();
+    old.captions[0].text = "from last week".into();
+    model::save(&old, Some(6.0), &copy).unwrap();
+    app(&mut h).doc.captions[0].text = "an hour of work".into();
+    app(&mut h).open_path(&copy);
+    app(&mut h).shut_down();
+    assert_eq!(on_disk(&video).captions[0].text, "from last week");
+    assert!(versions(dir.path()).iter().any(|t| t == "an hour of work"));
+}
+
+#[test]
+fn both_versions_stay_when_nobody_answers() {
+    let (mut h, dir, video) = ready(6, FOUR);
+    another_window(&video, "from the other window");
+    app(&mut h).doc.captions[0].text = "from this window".into();
+    wait(&mut h, "the question", |a| a.ask == Some(Ask::Changed));
+    app(&mut h).shut_down();
+    assert_eq!(on_disk(&video).captions[0].text, "from the other window");
+    assert!(versions(dir.path()).iter().any(|t| t == "from this window"));
+}
+
+#[test]
+fn closing_stops_an_export() {
+    let dir = TempDir::new().unwrap();
+    let video = clip(dir.path(), "v.mp4", "1920x1080", 60);
+    let mut h = start();
+    app(&mut h).open_video(&video);
+    app(&mut h).parsed = transcript::parse(FOUR);
+    app(&mut h).use_draft();
+    let parts = || std::fs::read_dir(dir.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".part.")).count();
+    app(&mut h).start_export(cue::export::Kind::Overlay, &dir.path().join("out.mov"));
+    wait(&mut h, "it has begun", |a| a.exporting() && parts() > 0);
+    app(&mut h).shut_down();
+    assert!(!app(&mut h).exporting() && parts() == 0);
+}
