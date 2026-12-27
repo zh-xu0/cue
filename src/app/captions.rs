@@ -179,16 +179,20 @@ impl App {
         let start = self.t.min(self.latest());
         // Keep the list in time order where the neighbours have times.
         let at = self.doc.captions.iter().rposition(|c| c.start.is_some_and(|s| s <= start)).map_or(0, |i| i + 1);
-        self.doc.captions.insert(at, Caption {
-            id,
-            speaker,
-            text: String::new(),
-            start: Some(start),
-            end: Some((start + 1.0).min(self.duration().max(start + 0.2))),
-            pos: None,
-            scale: None,
-            check: false, effects: Vec::new()
-        });
+        self.doc.captions.insert(
+            at,
+            Caption {
+                id,
+                speaker,
+                text: String::new(),
+                start: Some(start),
+                end: Some((start + 1.0).min(self.duration().max(start + 0.2))),
+                pos: None,
+                scale: None,
+                check: false,
+                effects: Vec::new(),
+            },
+        );
         self.select_only(Some(id));
         self.reveal = true;
         self.edit_text = true;

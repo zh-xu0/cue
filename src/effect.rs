@@ -404,7 +404,9 @@ mod tests {
         for kind in all() {
             let (amount, pace) = kind.settings();
             let amounts = amount.map_or([0.0; 2], |s| [s.from, s.to]);
-            for (amount, pace, secs) in amounts.into_iter().flat_map(|a| [pace.from, pace.to].map(|p| (a, p))).flat_map(|(a, p)| [0.01, 0.1, 3.0].map(|s| (a, p, s))) {
+            for (amount, pace, secs) in
+                amounts.into_iter().flat_map(|a| [pace.from, pace.to].map(|p| (a, p))).flat_map(|(a, p)| [0.01, 0.1, 3.0].map(|s| (a, p, s)))
+            {
                 let mut one = vec![Effect { kind, amount, pace }];
                 let m = motion(&[one[0], Effect::new(Kind::Pop), Effect::new(Kind::Sway), Effect::new(Kind::FadeIn)], 700.0, FS, secs);
                 assert!([&m.scale, &m.turn].iter().all(|s| s.windows(2).all(|w| w[0].0 < w[1].0)), "{m:?}");

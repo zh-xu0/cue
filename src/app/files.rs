@@ -40,7 +40,8 @@ impl App {
                 return self.fail(format!(
                     "These captions belong to {}, which is not beside them any more. If you renamed the video, \
                      open the video itself. CUE then offers you these captions.\n\n{}",
-                    video.file_name().unwrap_or_default().to_string_lossy(), p.display()
+                    video.file_name().unwrap_or_default().to_string_lossy(),
+                    p.display()
                 ));
             }
             self.open_video(&video);
@@ -159,10 +160,8 @@ impl App {
         };
         let (censor, sound) = (self.settings.censor.clone(), self.settings.sound);
         // The newer of the two places it may have been saved in.
-        let project = [model::project_path(&info.path), model::spare_path(&info.path)]
-            .into_iter()
-            .filter(|p| p.is_file())
-            .max_by_key(|p| model::stamp(p).map(|s| s.0));
+        let project =
+            [model::project_path(&info.path), model::spare_path(&info.path)].into_iter().filter(|p| p.is_file()).max_by_key(|p| model::stamp(p).map(|s| s.0));
         let mut found = None;
         let mut damaged = None;
         if let Some(p) = &project {
@@ -179,7 +178,8 @@ impl App {
                     let Ok(backup) = model::keep_copy(p) else {
                         return self.fail(format!(
                             "This video has saved captions, but they cannot be read at the moment. Another program may be using the file. \
-                             Wait a little, then open the video again.\n\n{}: {e}", p.display()
+                             Wait a little, then open the video again.\n\n{}: {e}",
+                            p.display()
                         ));
                     };
                     damaged = Some(format!(
@@ -361,11 +361,8 @@ impl App {
         let Some(info) = &self.info else { return };
         let project = self.disk.as_ref().map_or(model::project_path(&info.path), |d| d.0.clone());
         let backup = model::backup_path(&project);
-        let kept = if mine {
-            std::fs::copy(&project, &backup).map(|_| ()).map_err(|e| e.to_string())
-        } else {
-            model::save(&self.doc, Some(info.duration), &backup)
-        };
+        let kept =
+            if mine { std::fs::copy(&project, &backup).map(|_| ()).map_err(|e| e.to_string()) } else { model::save(&self.doc, Some(info.duration), &backup) };
         let theirs = if mine { Ok(None) } else { model::load(&project).map(Some) };
         let theirs = match kept.and(theirs) {
             Ok(t) => t,
@@ -532,19 +529,11 @@ impl App {
 
     pub fn pick_video(&mut self) {
         self.pick(|d| {
-            d.add_filter("Video", &["mp4", "mov", "mkv", "avi", "webm", "m4v", "mts", "wmv"])
-                .add_filter("All files", &["*"])
-                .pick_file()
-                .map(Picked::Video)
+            d.add_filter("Video", &["mp4", "mov", "mkv", "avi", "webm", "m4v", "mts", "wmv"]).add_filter("All files", &["*"]).pick_file().map(Picked::Video)
         });
     }
     pub fn pick_transcript(&mut self) {
-        self.pick(|d| {
-            d.add_filter("Transcript", &TEXTS)
-                .add_filter("All files", &["*"])
-                .pick_file()
-                .map(Picked::Transcript)
-        });
+        self.pick(|d| d.add_filter("Transcript", &TEXTS).add_filter("All files", &["*"]).pick_file().map(Picked::Transcript));
     }
     pub fn pick_font(&mut self) {
         self.pick(|d| d.add_filter("Font", &["ttf", "otf", "ttc", "otc"]).pick_file().map(Picked::Font));
@@ -581,7 +570,10 @@ impl App {
                 self.dialog = None;
                 self.say(format!("Saved {}.", path.file_name().unwrap_or_default().to_string_lossy()));
             }
-            Err(e) => self.fail(format!("The transcript could not be saved there. Choose another folder, or check that the drive is not full.\n\n{}: {e}", path.display())),
+            Err(e) => self.fail(format!(
+                "The transcript could not be saved there. Choose another folder, or check that the drive is not full.\n\n{}: {e}",
+                path.display()
+            )),
         }
     }
 

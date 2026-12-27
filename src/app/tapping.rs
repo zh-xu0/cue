@@ -38,7 +38,11 @@ impl App {
 
     /// The model that hears the chosen language best.
     pub fn speech_model(&self) -> Model {
-        if self.language == "en" { Model::Nano } else { self.whisper_model }
+        if self.language == "en" {
+            Model::Nano
+        } else {
+            self.whisper_model
+        }
     }
 
     pub fn start_listening(&mut self, writing: bool) {
@@ -84,7 +88,8 @@ impl App {
                 end: Some(end.min(max).max(start + 0.05)),
                 pos: None,
                 scale: None,
-                check: false, effects: Vec::new()
+                check: false,
+                effects: Vec::new(),
             })
             .collect();
         self.select_only(Some(1));

@@ -4,16 +4,8 @@ use crate::effect::{self, Effect};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const PALETTE: [[u8; 3]; 8] = [
-    [255, 255, 255],
-    [0, 255, 0],
-    [120, 230, 255],
-    [225, 10, 10],
-    [255, 225, 40],
-    [255, 140, 220],
-    [255, 150, 40],
-    [185, 140, 255],
-];
+pub const PALETTE: [[u8; 3]; 8] =
+    [[255, 255, 255], [0, 255, 0], [120, 230, 255], [225, 10, 10], [255, 225, 40], [255, 140, 220], [255, 150, 40], [185, 140, 255]];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Speaker {
@@ -294,9 +286,7 @@ pub fn project_path(video: &Path) -> PathBuf {
 /// Where a project goes when the video's own folder cannot be written to.
 pub fn spare_path(video: &Path) -> PathBuf {
     // FNV-1a, so that videos of the same name in different folders differ.
-    let hash = video.as_os_str().as_encoded_bytes().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-        (h ^ *b as u64).wrapping_mul(0x100_0000_01b3)
-    });
+    let hash = video.as_os_str().as_encoded_bytes().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
     crate::tools::data_dir().join("projects").join(format!("{hash:016x}.cue.json"))
 }
 
@@ -352,8 +342,7 @@ fn put(tmp: &Path, path: &Path) -> std::io::Result<()> {
 
 /// Saves the captions of a video that is this long.
 pub fn save(doc: &Doc, length: Option<f64>, path: &Path) -> Result<(), String> {
-    let json = serde_json::to_vec_pretty(&ProjectFile { version: 1, length, doc: doc.clone() })
-        .map_err(|e| e.to_string())?;
+    let json = serde_json::to_vec_pretty(&ProjectFile { version: 1, length, doc: doc.clone() }).map_err(|e| e.to_string())?;
     let _turn = my_turn();
     // Write beside the target first, so a crash cannot leave half a project.
     let mut tmp = path.as_os_str().to_os_string();
@@ -487,8 +476,15 @@ mod tests {
         let mut d = Doc::default();
         let s = d.speaker_index("Kai");
         d.captions.push(Caption {
-            id: 1, speaker: s, text: "héllo {x} \\N".into(), start: Some(1.0), end: Some(2.0),
-            pos: Some([0.2, 0.3]), scale: None, check: false, effects: Vec::new()
+            id: 1,
+            speaker: s,
+            text: "héllo {x} \\N".into(),
+            start: Some(1.0),
+            end: Some(2.0),
+            pos: Some([0.2, 0.3]),
+            scale: None,
+            check: false,
+            effects: Vec::new(),
         });
         d
     }

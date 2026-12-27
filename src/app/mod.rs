@@ -125,7 +125,11 @@ fn ending(p: &Path) -> String {
 /// The words of a caption, cut short for a message.
 fn in_short(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.chars().count() <= 40 { text } else { text.chars().take(38).collect::<String>().trim_end().to_string() + "…" }
+    if text.chars().count() <= 40 {
+        text
+    } else {
+        text.chars().take(38).collect::<String>().trim_end().to_string() + "…"
+    }
 }
 
 /// What a message calls these captions, and "it" or "them".
@@ -623,12 +627,10 @@ impl App {
     pub fn locked(&self) -> bool {
         self.exporting() || self.listener.is_some()
     }
-
 }
 
 /// The digits, with 0 first.
-const DIGITS: [Key; 10] =
-    [Key::Num0, Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+const DIGITS: [Key; 10] = [Key::Num0, Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
 
 /// The library that makes the window cannot receive files on Wayland yet, which
 /// it uses if one of these is set. There CUE has to listen for them itself.
@@ -719,9 +721,7 @@ fn replace(text: &str, what: &str, with: &str) -> (String, usize) {
 /// Windows Notepad may save UTF-16, and old programs the letters of Western
 /// Europe one byte each. Everything else is UTF-8.
 fn decode(b: &[u8]) -> String {
-    let wide = |f: fn([u8; 2]) -> u16| {
-        String::from_utf16_lossy(&b.chunks_exact(2).map(|c| f([c[0], c[1]])).collect::<Vec<_>>())
-    };
+    let wide = |f: fn([u8; 2]) -> u16| String::from_utf16_lossy(&b.chunks_exact(2).map(|c| f([c[0], c[1]])).collect::<Vec<_>>());
     // Every other byte of plain letters in UTF-16 is zero.
     let zeros = |odd: usize| b.iter().skip(odd).step_by(2).filter(|v| **v == 0).count() * 5 > b.len();
     // What Windows-1252 has where Unicode has nothing to show.

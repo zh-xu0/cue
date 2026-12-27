@@ -31,7 +31,11 @@ impl Family {
 
     /// What to call one of its fonts: "Arial", but "Arial Black".
     pub fn title(&self, i: usize) -> String {
-        if i == self.usual { self.name.clone() } else { format!("{} {}", self.name, self.faces[i].name) }
+        if i == self.usual {
+            self.name.clone()
+        } else {
+            format!("{} {}", self.name, self.faces[i].name)
+        }
     }
 
     fn entry(&self, i: usize) -> (String, PathBuf) {
@@ -41,8 +45,8 @@ impl Family {
 
 /// Fonts that suit captions, shown first if they are installed.
 const GOOD: &[&str] = &[
-    "Impact", "Arial Black", "Montserrat", "Bebas Neue", "Poppins", "Komika Axis", "The Bold Font", "Oswald", "Bangers", "Luckiest Guy",
-    "Bahnschrift", "Comic Sans MS", "Franklin Gothic Heavy", "Segoe UI Black", "Roboto", "Inter", "Open Sans", "Arial", "Verdana",
+    "Impact", "Arial Black", "Montserrat", "Bebas Neue", "Poppins", "Komika Axis", "The Bold Font", "Oswald", "Bangers", "Luckiest Guy", "Bahnschrift",
+    "Comic Sans MS", "Franklin Gothic Heavy", "Segoe UI Black", "Roboto", "Inter", "Open Sans", "Arial", "Verdana",
 ];
 const GOOD_SHOWN: usize = 8;
 

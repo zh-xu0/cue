@@ -151,9 +151,7 @@ fn take_time(s: &str) -> (Option<Time>, &str) {
         }
     }
     // Bare: the longest run of time-ish characters that parses.
-    let end = t
-        .find(|c: char| !(c.is_ascii_digit() || ":.,->–—−~ ".contains(c)))
-        .unwrap_or(t.len());
+    let end = t.find(|c: char| !(c.is_ascii_digit() || ":.,->–—−~ ".contains(c))).unwrap_or(t.len());
     // No time is longer than this, so a long line of digits is not tried for ever.
     let end = t.char_indices().map(|c| c.0).chain([t.len()]).filter(|&i| i <= end.min(48)).last().unwrap_or(0);
     let mut head = &t[..end];
@@ -268,9 +266,8 @@ fn cue_time(l: &str) -> Option<(f64, f64)> {
     let mut rest = b.split_whitespace();
     let times = (parse_time(a)?, parse_time(rest.next()?)?);
     let setting = |w: &str| {
-        w.split_once(':').is_some_and(|(k, v)| {
-            !v.is_empty() && ["align", "line", "position", "size", "region", "vertical", "X1", "X2", "Y1", "Y2"].contains(&k)
-        })
+        w.split_once(':')
+            .is_some_and(|(k, v)| !v.is_empty() && ["align", "line", "position", "size", "region", "vertical", "X1", "X2", "Y1", "Y2"].contains(&k))
     };
     rest.all(setting).then_some(times)
 }
@@ -324,14 +321,20 @@ fn table(lines: &[&str]) -> Option<Vec<String>> {
     let has = |c: &str, words: &[&str]| words.contains(&c.to_lowercase().trim_end_matches('.'));
     let people = |c: &str| has(c, &["speaker", "name", "who", "person", "character"]);
     let title = |c: &str| {
-        people(c) || has(c, &["time", "start", "end", "in", "out", "timestamp", "timecode", "text", "words", "line", "caption", "subtitle", "transcript", "dialogue", "dialog", "#", "no", "nr"])
+        people(c)
+            || has(
+                c,
+                &[
+                    "time", "start", "end", "in", "out", "timestamp", "timecode", "text", "words", "line", "caption", "subtitle", "transcript", "dialogue",
+                    "dialog", "#", "no", "nr",
+                ],
+            )
     };
     // One such word alone may be what somebody said. But words above nothing but
     // times are a title in any language.
     let written = |c: &str| !c.is_empty() && c.chars().all(|c| c.is_alphabetic() || c == ' ');
-    let header = ruler(all[1])
-        || all[0].iter().filter(|c| title(c)).count() > 1
-        || (0..width).any(|k| written(&all[0][k]) && all[1..].iter().all(|r| time(&r[k])));
+    let header =
+        ruler(all[1]) || all[0].iter().filter(|c| title(c)).count() > 1 || (0..width).any(|k| written(&all[0][k]) && all[1..].iter().all(|r| time(&r[k])));
     let body: Vec<&&Vec<String>> = all.iter().skip(header as usize).filter(|r| !ruler(r)).collect();
     let every = |k: usize, ok: &dyn Fn(&str) -> bool| {
         let mut full = body.iter().map(|r| r[k].as_str()).filter(|c| !c.is_empty()).peekable();
@@ -353,16 +356,22 @@ fn table(lines: &[&str]) -> Option<Vec<String>> {
         return None;
     }
     let mut first = header;
-    Some(lines.iter().zip(&rows).map(|(l, row)| {
-        let Some(r) = row else { return l.to_string() };
-        if std::mem::take(&mut first) || ruler(r) {
-            return String::new();
-        }
-        let time: Vec<String> = times.iter().map(|&k| inside(&r[k])).filter(|c| !c.is_empty()).collect();
-        let time = if time.is_empty() { String::new() } else { format!("[{}] ", time.join(" - ")) };
-        let who = who.map(|k| r[k].trim_end_matches(COLONS)).filter(|w| !w.is_empty()).map_or(String::new(), |w| format!("{w}: "));
-        format!("{time}{who}{}", r[words])
-    }).collect())
+    Some(
+        lines
+            .iter()
+            .zip(&rows)
+            .map(|(l, row)| {
+                let Some(r) = row else { return l.to_string() };
+                if std::mem::take(&mut first) || ruler(r) {
+                    return String::new();
+                }
+                let time: Vec<String> = times.iter().map(|&k| inside(&r[k])).filter(|c| !c.is_empty()).collect();
+                let time = if time.is_empty() { String::new() } else { format!("[{}] ", time.join(" - ")) };
+                let who = who.map(|k| r[k].trim_end_matches(COLONS)).filter(|w| !w.is_empty()).map_or(String::new(), |w| format!("{w}: "));
+                format!("{time}{who}{}", r[words])
+            })
+            .collect(),
+    )
 }
 
 pub fn parse(input: &str) -> Parsed {
@@ -449,9 +458,7 @@ fn settle(mut raw: Vec<Raw>, captions: bool, people: &[&str], friend: &dyn Fn(&s
 /// "3 seconds" or "1 minute, 3 seconds", which YouTube puts after a time.
 fn spoken_time(s: &str) -> bool {
     let words: Vec<&str> = s.split([' ', ',']).filter(|w| !w.is_empty()).collect();
-    words.len() >= 2
-        && words.len() % 2 == 0
-        && words.chunks(2).all(|w| is_number(w[0]) && ["second", "minute", "hour"].contains(&w[1].trim_end_matches('s')))
+    words.len() >= 2 && words.len() % 2 == 0 && words.chunks(2).all(|w| is_number(w[0]) && ["second", "minute", "hour"].contains(&w[1].trim_end_matches('s')))
 }
 
 type Heading = (String, Option<Time>);
@@ -493,24 +500,26 @@ fn headings(lines: &[&str], people: &[&str]) -> Vec<Option<Heading>> {
     let timed = |l: &str| time_and_rest(l).0.is_some() && !time_and_rest(l).1.is_empty();
     let timed: Vec<usize> = (0..lines.len()).filter(|&i| timed(bare(lines[i]))).collect();
     let first = timed.len() > 1 && timed.iter().all(|&i| before(bare(lines[i])).is_some() && words_follow(i));
-    (0..lines.len()).map(|i| {
-        let l = bare(lines[i]);
-        if l.is_empty() || !words_follow(i) {
-            return None;
-        }
-        if let Some(h) = before(l).filter(|_| first) {
-            return Some(h);
-        }
-        let name = l.trim_end_matches(|c: char| c.is_ascii_digit() || ":.()[]*-– ".contains(c));
-        // The number of "Speaker 1 0:12" belongs to the name.
-        let end = &l[name.len()..];
-        let (digits, time) = end.split_at(end.find(':').and_then(|c| end[..c].rfind([' ', '(', '['])).unwrap_or(0));
-        let time = time.trim_matches(['(', ')', '[', ']', ' ', '*', ':']);
-        if let Some(time) = parse_range(time).filter(|_| time.contains(':')) {
-            return Some((person(&[name, digits].concat())?, Some(time)));
-        }
-        colon(l).filter(|n| known(n) || n.starts_with(char::is_uppercase) || count(n) > 1).map(|n| (n, None))
-    }).collect()
+    (0..lines.len())
+        .map(|i| {
+            let l = bare(lines[i]);
+            if l.is_empty() || !words_follow(i) {
+                return None;
+            }
+            if let Some(h) = before(l).filter(|_| first) {
+                return Some(h);
+            }
+            let name = l.trim_end_matches(|c: char| c.is_ascii_digit() || ":.()[]*-– ".contains(c));
+            // The number of "Speaker 1 0:12" belongs to the name.
+            let end = &l[name.len()..];
+            let (digits, time) = end.split_at(end.find(':').and_then(|c| end[..c].rfind([' ', '(', '['])).unwrap_or(0));
+            let time = time.trim_matches(['(', ')', '[', ']', ' ', '*', ':']);
+            if let Some(time) = parse_range(time).filter(|_| time.contains(':')) {
+                return Some((person(&[name, digits].concat())?, Some(time)));
+            }
+            colon(l).filter(|n| known(n) || n.starts_with(char::is_uppercase) || count(n) > 1).map(|n| (n, None))
+        })
+        .collect()
 }
 
 fn read_plain(lines: &[&str], people: &[&str], warnings: &mut Warnings) -> Vec<Raw> {
@@ -590,9 +599,7 @@ fn read_plain(lines: &[&str], people: &[&str], warnings: &mut Warnings) -> Vec<R
         }
         // An unreadable [12:xx] must not be mistaken for the speaker's name.
         let body = match rest.strip_prefix(['[', '(']) {
-            Some(r) if time.is_none() && like_time(r.split([']', ')']).next().unwrap_or("")) => {
-                r.split_once([']', ')']).map_or(rest, |x| x.1.trim_start())
-            }
+            Some(r) if time.is_none() && like_time(r.split([']', ')']).next().unwrap_or("")) => r.split_once([']', ')']).map_or(rest, |x| x.1.trim_start()),
             _ => rest,
         };
         let mut owned = None;
@@ -709,9 +716,8 @@ fn read_captions(lines: &[&str], people: &[&str], warnings: &mut Warnings) -> Ve
     let mut out = Vec::new();
     let web = lines.first().is_some_and(|l| l.starts_with("WEBVTT"));
     // A line with an arrow starts a caption even if its times cannot be read.
-    let starts: Vec<usize> = (0..lines.len())
-        .filter(|&i| cue_time(lines[i]).is_some() || lines[i].contains("-->") && lines[i].starts_with(|c: char| c.is_ascii_digit()))
-        .collect();
+    let starts: Vec<usize> =
+        (0..lines.len()).filter(|&i| cue_time(lines[i]).is_some() || lines[i].contains("-->") && lines[i].starts_with(|c: char| c.is_ascii_digit())).collect();
     let numbered = starts.first().is_some_and(|&i| i > 0 && is_number(lines[i - 1]));
     // The number or name of a caption, just above its times.
     let label = |i: usize| {
@@ -926,7 +932,8 @@ pub fn apply(parsed: &Parsed, doc: &mut Doc) {
             end: l.end,
             pos: None,
             scale: None,
-            check: false, effects: Vec::new()
+            check: false,
+            effects: Vec::new(),
         });
     }
 }
@@ -972,13 +979,8 @@ mod tests {
     #[test]
     fn timed() {
         for s in [
-            "[00:13.50 - 00:14.40] Kai: hi: you",
-            "[0:00:13,500 --> 0:00:14,400] Kai: hi: you",
-            "(00:13.5 – 00:14.4) **Kai:** hi: you",
-            "00:13.5 - 00:14.4 Kai: hi: you",
-            "Kai [00:13.5 - 00:14.4]: hi: you",
-            "00:13.5 --> 00:14.4 Kai: hi: you",
-            "[13.5 - 14.4] Kai: hi: you",
+            "[00:13.50 - 00:14.40] Kai: hi: you", "[0:00:13,500 --> 0:00:14,400] Kai: hi: you", "(00:13.5 – 00:14.4) **Kai:** hi: you",
+            "00:13.5 - 00:14.4 Kai: hi: you", "Kai [00:13.5 - 00:14.4]: hi: you", "00:13.5 --> 00:14.4 Kai: hi: you", "[13.5 - 14.4] Kai: hi: you",
         ] {
             let l = one(s);
             assert_eq!((l.speaker.as_str(), l.text.as_str()), ("Kai", "hi: you"), "{s}");
@@ -1062,20 +1064,21 @@ mod tests {
             assert!(parse(line).warnings.is_empty(), "{line}");
         }
         assert_eq!(parse("[00:01.00] - [00:02.00] Kai: hi").lines[0].end, Some(2.0));
-        is(&read("Kai: **loud** bit\n#1 victory royale\n#Kai: hey"), &[
-            ("Kai", "**loud** bit", None), (UNKNOWN, "#1 victory royale", None), ("#Kai", "hey", None),
-        ]);
+        is(
+            &read("Kai: **loud** bit\n#1 victory royale\n#Kai: hey"),
+            &[("Kai", "**loud** bit", None), (UNKNOWN, "#1 victory royale", None), ("#Kai", "hey", None)],
+        );
         assert_eq!(parse("# Transcript\nKai: hi").warnings.len(), 1);
     }
 
     #[test]
     fn only_real_names_become_people() {
-        is(&read("Kai: hi\nso here's the thing: we lost\nZach: see https://youtu.be/abc now"), &[
-            ("Kai", "hi", None), (UNKNOWN, "so here's the thing: we lost", None), ("Zach", "see https://youtu.be/abc now", None),
-        ]);
-        let srt = |lines: &[&str]| -> String {
-            lines.iter().enumerate().map(|(i, l)| format!("{}\n00:00:0{i},000 --> 00:00:0{i},900\n{l}\n\n", i + 1)).collect()
-        };
+        is(
+            &read("Kai: hi\nso here's the thing: we lost\nZach: see https://youtu.be/abc now"),
+            &[("Kai", "hi", None), (UNKNOWN, "so here's the thing: we lost", None), ("Zach", "see https://youtu.be/abc now", None)],
+        );
+        let srt =
+            |lines: &[&str]| -> String { lines.iter().enumerate().map(|(i, l)| format!("{}\n00:00:0{i},000 --> 00:00:0{i},900\n{l}\n\n", i + 1)).collect() };
         let p = parse(&srt(&["guys", "wait: no", "we need money", "so I was thinking: no", "ok"]));
         assert!(p.lines.iter().all(|l| l.speaker == UNKNOWN), "{:?}", p.lines);
         assert_eq!((p.lines[1].text.as_str(), p.warnings.len()), ("wait: no", 1));
@@ -1090,17 +1093,20 @@ mod tests {
     fn untidy_subtitle_files_keep_every_word() {
         let t = |a: f64| Some(a);
         // An empty line inside a caption.
-        is(&read("1\n00:00:01,000 --> 00:00:02,000\nKai: we need\n\nmore money\n\n2\n00:00:03,000 --> 00:00:04,000\nZach: yo\n"), &[
-            ("Kai", "we need more money", t(1.0)), ("Zach", "yo", t(3.0)),
-        ]);
+        is(
+            &read("1\n00:00:01,000 --> 00:00:02,000\nKai: we need\n\nmore money\n\n2\n00:00:03,000 --> 00:00:04,000\nZach: yo\n"),
+            &[("Kai", "we need more money", t(1.0)), ("Zach", "yo", t(3.0))],
+        );
         // No empty lines at all, and one short arrow.
-        is(&read("1\n00:00:01,000 --> 00:00:02,000\nKai: hi\n2\n00:00:03,000 -> 00:00:04,000\nZach: 30\n30\n3\n00:00:05,000 --> 00:00:06,000\nKai: ok"), &[
-            ("Kai", "hi", t(1.0)), ("Zach", "30 30", t(3.0)), ("Kai", "ok", t(5.0)),
-        ]);
+        is(
+            &read("1\n00:00:01,000 --> 00:00:02,000\nKai: hi\n2\n00:00:03,000 -> 00:00:04,000\nZach: 30\n30\n3\n00:00:05,000 --> 00:00:06,000\nKai: ok"),
+            &[("Kai", "hi", t(1.0)), ("Zach", "30 30", t(3.0)), ("Kai", "ok", t(5.0))],
+        );
         // One time of that kind in an ordinary transcript.
-        is(&read("Kai: a\nKai: b\nZach: c\n00:01.0 --> 00:02.0\nKai: d\nZach: e\nKai: f"), &[
-            ("Kai", "a", None), ("Kai", "b", None), ("Zach", "c", None), ("Kai", "d", t(1.0)), ("Zach", "e", None), ("Kai", "f", None),
-        ]);
+        is(
+            &read("Kai: a\nKai: b\nZach: c\n00:01.0 --> 00:02.0\nKai: d\nZach: e\nKai: f"),
+            &[("Kai", "a", None), ("Kai", "b", None), ("Zach", "c", None), ("Kai", "d", t(1.0)), ("Zach", "e", None), ("Kai", "f", None)],
+        );
         is(&read("00:01.0 --> 00:02.0 Kai:hello\n00:03.0 --> 00:04.0 Zach:yo"), &[("Kai", "hello", t(1.0)), ("Zach", "yo", t(3.0))]);
         let p = parse("Here you go\n1\n00:00:01,000 --> 00:00:02,000\nKai: {\\an8}hi I <love> <b>it</b>\n");
         assert_eq!((p.lines[0].text.as_str(), p.warnings.len()), ("hi I <love> it", 1));
@@ -1117,7 +1123,15 @@ mod tests {
             let speaker = d.speaker_index(n);
             let start = (i % 2 == 0).then_some(i as f64);
             d.captions.push(Caption {
-                id: i as u64 + 1, speaker, text: format!("**oh** no: {i}"), start, end: start.map(|s| s + 0.5), pos: None, scale: None, check: false, effects: Vec::new()
+                id: i as u64 + 1,
+                speaker,
+                text: format!("**oh** no: {i}"),
+                start,
+                end: start.map(|s| s + 0.5),
+                pos: None,
+                scale: None,
+                check: false,
+                effects: Vec::new(),
             });
         }
         for form in [Form::Text, Form::Srt] {
@@ -1138,9 +1152,10 @@ mod tests {
                    00:00:02.990 --> 00:00:03.000 align:start position:0%\nguys we have\n \n\n00:00:03.000 --> 00:00:04.990 align:start position:0%\nguys we have\nno<00:00:03.300><c> money</c>\n\n\
                    00:00:04.990 --> 00:00:05.000 align:start position:0%\nno money\n \n\n00:00:05.000 --> 00:00:06.000 align:start position:0%\nno money\nyeah\n";
         is(&read(vtt), &[(UNKNOWN, "guys we have", Some(1.0)), (UNKNOWN, "no money", Some(3.0)), (UNKNOWN, "yeah", Some(5.0))]);
-        is(&read("0:03\n3 seconds\nguys we have\n1:05\n1 minute, 5 seconds\nno money"), &[
-            (UNKNOWN, "guys we have", Some(3.0)), (UNKNOWN, "no money", Some(65.0)),
-        ]);
+        is(
+            &read("0:03\n3 seconds\nguys we have\n1:05\n1 minute, 5 seconds\nno money"),
+            &[(UNKNOWN, "guys we have", Some(3.0)), (UNKNOWN, "no money", Some(65.0))],
+        );
         is(&read("Kai  0:12\nguys we have\n\nZach  0:14\nno money"), &[("Kai", "guys we have", Some(12.0)), ("Zach", "no money", Some(14.0))]);
         assert_eq!(parse("Kai: hi\n0:12").warnings.len(), 1);
     }
@@ -1149,17 +1164,15 @@ mod tests {
     fn names_and_times_above_the_words() {
         let t = |a: f64| Some(a);
         for text in [
-            "Kai (00:12):\nguys we need money\n\nZach (00:14):\nno such thing",
-            "Kai (00:00:12)\nguys we need money\n\nZach (00:00:14)\nno such thing",
-            "00:12 Kai\nguys we need money\n00:14 Zach\nno such thing",
-            "[00:12] Kai\nguys we need money\n[00:14] Zach:\nno such thing",
-            "**Kai** 00:12\nguys we need money\n**Zach** 00:14\nno such thing",
-            "00:12\nKai:\nguys we need money\n\n00:14\nZach:\nno such thing",
+            "Kai (00:12):\nguys we need money\n\nZach (00:14):\nno such thing", "Kai (00:00:12)\nguys we need money\n\nZach (00:00:14)\nno such thing",
+            "00:12 Kai\nguys we need money\n00:14 Zach\nno such thing", "[00:12] Kai\nguys we need money\n[00:14] Zach:\nno such thing",
+            "**Kai** 00:12\nguys we need money\n**Zach** 00:14\nno such thing", "00:12\nKai:\nguys we need money\n\n00:14\nZach:\nno such thing",
         ] {
             is(&read(text), &[("Kai", "guys we need money", t(12.0)), ("Zach", "no such thing", t(14.0))]);
             assert!(parse(text).warnings.is_empty(), "{text}: {:?}", parse(text).warnings);
         }
-        for text in ["Speaker 1  00:12\nhi\nSpeaker 2  00:14\nyo", "Speaker 1 (0:12)\nhi\n\nSpeaker 2 (0:14)\nyo", "[0:12] Speaker 1\nhi\n[0:14] Speaker 2\nyo"] {
+        for text in ["Speaker 1  00:12\nhi\nSpeaker 2  00:14\nyo", "Speaker 1 (0:12)\nhi\n\nSpeaker 2 (0:14)\nyo", "[0:12] Speaker 1\nhi\n[0:14] Speaker 2\nyo"]
+        {
             is(&read(text), &[("Speaker 1", "hi", t(12.0)), ("Speaker 2", "yo", t(14.0))]);
         }
         // Without times, and with more than one line for a person.
@@ -1171,9 +1184,15 @@ mod tests {
         is(&read("Kai:\nhi\n\nZach: yo\nok"), &[("Kai", "hi", None), ("Zach", "yo", None), (UNKNOWN, "ok", None)]);
         // Captions of one word, and a sentence, are not people.
         is(&read("[00:12] Money\n[00:14] No"), &[(UNKNOWN, "Money", t(12.0)), (UNKNOWN, "No", t(14.0))]);
-        is(&read("[00:12] Money\nplease\n[00:14] we have no money"), &[(UNKNOWN, "Money", t(12.0)), (UNKNOWN, "please", None), (UNKNOWN, "we have no money", t(14.0))]);
+        is(
+            &read("[00:12] Money\nplease\n[00:14] we have no money"),
+            &[(UNKNOWN, "Money", t(12.0)), (UNKNOWN, "please", None), (UNKNOWN, "we have no money", t(14.0))],
+        );
         assert_eq!(parse("Here is what they say:\nhi\nyo").lines[0].speaker, UNKNOWN);
-        is(&read("[00:12] Oh my\nGOD\n[00:14] No way\ndude"), &[(UNKNOWN, "Oh my", t(12.0)), (UNKNOWN, "GOD", None), (UNKNOWN, "No way", t(14.0)), (UNKNOWN, "dude", None)]);
+        is(
+            &read("[00:12] Oh my\nGOD\n[00:14] No way\ndude"),
+            &[(UNKNOWN, "Oh my", t(12.0)), (UNKNOWN, "GOD", None), (UNKNOWN, "No way", t(14.0)), (UNKNOWN, "dude", None)],
+        );
         for title in ["Transcript:", "Here's the transcript:", "**Captions:**"] {
             is(&read(&format!("{title}\n\nguys we need money\nno such thing")), &[(UNKNOWN, "guys we need money", None), (UNKNOWN, "no such thing", None)]);
             is(&read(&format!("{title}\n\nKai:\nguys\nZach:\nno")), &[("Kai", "guys", None), ("Zach", "no", None)]);
@@ -1185,7 +1204,10 @@ mod tests {
         let t = Some(12.0);
         for text in ["Kai: [00:12] hi", "**Kai:** (00:12) hi", "Kai: [00:12 - 00:13] hi", "Kai\u{ff1a}[00:12] hi"] {
             is(&read(text), &[("Kai", "hi", t)]);
-            is(&parse_with(text, &["Kai"], &|_| false).lines.iter().map(|l| (l.speaker.clone(), l.text.clone(), l.start)).collect::<Vec<_>>(), &[("Kai", "hi", t)]);
+            is(
+                &parse_with(text, &["Kai"], &|_| false).lines.iter().map(|l| (l.speaker.clone(), l.text.clone(), l.start)).collect::<Vec<_>>(),
+                &[("Kai", "hi", t)],
+            );
         }
         is(&read("Kai: 10:30 is late\nKai: [laughs] ok"), &[("Kai", "10:30 is late", None), ("Kai", "[laughs] ok", None)]);
         is(&read("Kai\u{ff1a} \u{4f60}\u{597d}\u{ff1a}\u{3002}"), &[("Kai", "\u{4f60}\u{597d}\u{ff1a}\u{3002}", None)]);
@@ -1296,7 +1318,10 @@ mod tests {
 
     #[test]
     fn odd_input_never_crashes() {
-        let bits = ["[", "]", "(", ":", "\u{ff1a}", "|", "\t", ",", "0:01.5", "-->", "->", "00:01", "1.5", "Kai", "\n", "\n\n", " ", "**", "<v ", ">", "{\\", "}", "é", "\u{1F602}", "WEBVTT", "1", "#", "- ", "&amp;", "<c>"];
+        let bits = [
+            "[", "]", "(", ":", "\u{ff1a}", "|", "\t", ",", "0:01.5", "-->", "->", "00:01", "1.5", "Kai", "\n", "\n\n", " ", "**", "<v ", ">", "{\\", "}", "é",
+            "\u{1F602}", "WEBVTT", "1", "#", "- ", "&amp;", "<c>",
+        ];
         let mut x = 12345u64;
         for _ in 0..20_000 {
             let mut s = String::new();

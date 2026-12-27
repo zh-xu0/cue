@@ -457,37 +457,49 @@ mod tests {
     #[test]
     fn each_level_adds_to_the_one_before() {
         let text = "fuck this shit, damn";
-        for (level, shown) in [(Level::Off, text), (Level::Own, text), (Level::Low, "f**k this shit, damn"), (Level::Medium, "f**k this s**t, damn"), (Level::High, "f**k this s**t, d**n")] {
+        for (level, shown) in [
+            (Level::Off, text),
+            (Level::Own, text),
+            (Level::Low, "f**k this shit, damn"),
+            (Level::Medium, "f**k this s**t, damn"),
+            (Level::High, "f**k this s**t, d**n"),
+        ] {
             is(&at(level, ""), &[(text, shown)]);
         }
     }
 
     #[test]
     fn words_can_still_be_known() {
-        is(&at(Level::High, ""), &[
-            ("FUCK! Fucking hell...", "F**K! F**king h**l..."),
-            ("fuckin' fucked-up", "f**kin' f**ked-up"),
-            ("You MOTHERFUCKER", "You MOTHERF**KER"),
-            ("absofuckinglutely", "absof**kinglutely"),
-            ("bullshit, bullshitting, shitty", "bulls**t, bulls**tting, s**tty"),
-            ("sons of bitches, bitch’s", "sons of b**ches, b**ch’s"),
-            ("dumbass, asses, ass", "dumba*s, a*ses, a*s"),
-            ("goddamn it, goddammit", "godd**n it, godd**mit"),
-            ("pussies, crapped, pissed", "p**sies, c**pped, p**sed"),
-        ]);
+        is(
+            &at(Level::High, ""),
+            &[
+                ("FUCK! Fucking hell...", "F**K! F**king h**l..."),
+                ("fuckin' fucked-up", "f**kin' f**ked-up"),
+                ("You MOTHERFUCKER", "You MOTHERF**KER"),
+                ("absofuckinglutely", "absof**kinglutely"),
+                ("bullshit, bullshitting, shitty", "bulls**t, bulls**tting, s**tty"),
+                ("sons of bitches, bitch’s", "sons of b**ches, b**ch’s"),
+                ("dumbass, asses, ass", "dumba*s, a*ses, a*s"),
+                ("goddamn it, goddammit", "godd**n it, godd**mit"),
+                ("pussies, crapped, pissed", "p**sies, c**pped, p**sed"),
+            ],
+        );
     }
 
     #[test]
     fn stretched_words_are_found_too() {
-        is(&at(Level::High, "god, poop"), &[
-            ("FUUUUCK shiiiit FFFFUCK", "F*****K s*****t FFFF**K"),
-            ("fuckkkk asssss", "f**kkkk a****s"),
-            ("fuuck", "f**ck"),
-            ("pooooop", "p*****p"),
-            // Only two of a letter may make another word.
-            ("oh my god, that is good", "oh my g*d, that is good"),
-            ("Shiite and Sunni, assess", "Shiite and Sunni, assess"),
-        ]);
+        is(
+            &at(Level::High, "god, poop"),
+            &[
+                ("FUUUUCK shiiiit FFFFUCK", "F*****K s*****t FFFF**K"),
+                ("fuckkkk asssss", "f**kkkk a****s"),
+                ("fuuck", "f**ck"),
+                ("pooooop", "p*****p"),
+                // Only two of a letter may make another word.
+                ("oh my god, that is good", "oh my g*d, that is good"),
+                ("Shiite and Sunni, assess", "Shiite and Sunni, assess"),
+            ],
+        );
     }
 
     #[test]
@@ -502,14 +514,17 @@ mod tests {
     fn words_of_ones_own() {
         let f = at(Level::Own, " poop, Pineapple ;kill\nson of a gun,y'all, up, X");
         assert_eq!(f.hide("poop on a pineapple. What the fuck"), "p**p on a p**eapple. What the fuck");
-        is(&f, &[
-            ("Poops, pooping, POOPED", "P**ps, p**ping, P**PED"),
-            ("popping, poopy, whoop", "popping, poopy, whoop"),
-            ("kills killed killer", "k**ls k**led killer"),
-            ("You son of\na gun!", "You s*n o*\na g*n!"),
-            ("Y’all come up. Supper", "Y’a*l come u*. Supper"),
-            ("x marks it", "x marks it"),
-        ]);
+        is(
+            &f,
+            &[
+                ("Poops, pooping, POOPED", "P**ps, p**ping, P**PED"),
+                ("popping, poopy, whoop", "popping, poopy, whoop"),
+                ("kills killed killer", "k**ls k**led killer"),
+                ("You son of\na gun!", "You s*n o*\na g*n!"),
+                ("Y’all come up. Supper", "Y’a*l come u*. Supper"),
+                ("x marks it", "x marks it"),
+            ],
+        );
         // They are found in names as well, which the levels leave alone.
         is(&at(Level::Medium, "dick"), &[("Moby Dick is a dick", "Moby D**k is a d**k")]);
         is(&at(Level::Medium, "moby"), &[("Moby Dick is a dick", "M**y Dick is a d**k")]);
@@ -518,11 +533,10 @@ mod tests {
     #[test]
     fn signs_in_words_of_ones_own() {
         // Around a word they do not belong to it. Within it they do.
-        is(&at(Level::Own, "\"poop\", (crap), s.o.b., a$$, $hit, sh!t"), &[
-            ("Poop! Crap?", "P**p! C**p?"),
-            ("You S.O.B., you a$$!", "You S.*.B., you a*$!"),
-            ("$hit costs $5, SH!T", "$**t costs $5, S*!T"),
-        ]);
+        is(
+            &at(Level::Own, "\"poop\", (crap), s.o.b., a$$, $hit, sh!t"),
+            &[("Poop! Crap?", "P**p! C**p?"), ("You S.O.B., you a$$!", "You S.*.B., you a*$!"), ("$hit costs $5, SH!T", "$**t costs $5, S*!T")],
+        );
         // Words that have stars already do not hide others, and nor do single
         // letters, which are there while a longer word is typed.
         let text = "She said so. It's a fact, a crappy one";
@@ -532,12 +546,15 @@ mod tests {
     #[test]
     fn languages_without_spaces() {
         let f = at(Level::Own, "เหี้ย, 馬鹿, バカ, 바보, ควย, Scheiße, блин");
-        is(&f, &[
-            ("ไอ้เหี้ยเอ๊ย", "ไอ้เ*ยเอ๊ย"),
-            ("お前は馬鹿だな、バカ!", "お前は馬*だな、バ*!"),
-            ("야 바보야", "야 바*야"),
-            ("SCHEISSE, Scheiße! Блин...", "SCHEISSE, S**eiße! Б**н..."),
-        ]);
+        is(
+            &f,
+            &[
+                ("ไอ้เหี้ยเอ๊ย", "ไอ้เ*ยเอ๊ย"),
+                ("お前は馬鹿だな、バカ!", "お前は馬*だな、バ*!"),
+                ("야 바보야", "야 바*야"),
+                ("SCHEISSE, Scheiße! Блин...", "SCHEISSE, S**eiße! Б**н..."),
+            ],
+        );
         // One letter can be a word here.
         is(&at(Level::Own, "操, 哈哈"), &[("我操你", "我*你"), ("哈哈你", "哈*你")]);
         // English words between them are found, and every one is counted.
@@ -571,12 +588,15 @@ mod tests {
         let found = f.found(texts.into_iter());
         let say = |f: &Found| (f.word.clone(), f.times, f.forms.iter().map(|(w, n)| format!("{w} {n}")).collect::<Vec<_>>().join(", "));
         let is = |w: &str, n: usize, forms: &str| (w.to_string(), n, forms.to_string());
-        assert_eq!(found.iter().map(say).collect::<Vec<_>>(), [
-            is("f**k", 5, "f**k 2, f**kf**k 1, f**king 1, motherf**ker 1"),
-            is("p**p", 2, "p**p 1, p**ps 1"),
-            is("s**t", 2, "s**t 1, s**tty 1"),
-            is("a*s", 1, "dumba*s 1"),
-        ]);
+        assert_eq!(
+            found.iter().map(say).collect::<Vec<_>>(),
+            [
+                is("f**k", 5, "f**k 2, f**kf**k 1, f**king 1, motherf**ker 1"),
+                is("p**p", 2, "p**p 1, p**ps 1"),
+                is("s**t", 2, "s**t 1, s**tty 1"),
+                is("a*s", 1, "dumba*s 1"),
+            ]
+        );
         assert!(f.found(["none of them"].into_iter()).is_empty());
     }
 

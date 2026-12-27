@@ -305,9 +305,8 @@ fn put_in_place(home: &Home, version: &str, wait: Duration) -> Result<(), String
             label()
         ));
     }
-    install(home, version, wait).map_err(|e| {
-        format!("CUE {version} could not be installed, so you still have CUE {}. Close other CUE windows and try again.\n\n{e}", label())
-    })
+    install(home, version, wait)
+        .map_err(|e| format!("CUE {version} could not be installed, so you still have CUE {}. Close other CUE windows and try again.\n\n{e}", label()))
 }
 
 /// Removes what earlier updates left behind.
@@ -477,9 +476,8 @@ fn install(home: &Home, version: &str, wait: Duration) -> Result<(), String> {
     let staged = home.staged(version);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let old = home.update().join(format!("old-{nanos}"));
-    let mut names: Vec<OsString> = std::fs::read_dir(&staged)
-        .and_then(|dir| dir.map(|e| e.map(|e| e.file_name())).collect())
-        .map_err(|e| format!("{}: {e}", staged.display()))?;
+    let mut names: Vec<OsString> =
+        std::fs::read_dir(&staged).and_then(|dir| dir.map(|e| e.map(|e| e.file_name())).collect()).map_err(|e| format!("{}: {e}", staged.display()))?;
     // The program goes last: until then the old one still starts.
     names.sort_by_key(|n| n == PROGRAM);
     if names.last().is_none_or(|n| n != PROGRAM) {
@@ -544,13 +542,16 @@ mod tests {
         let r = parse(&answer("sha256:ab")).unwrap();
         assert_eq!((r.version.as_str(), r.megabytes()), ("9.1.0", Some(110)));
         assert_eq!(r.file.as_ref().map(|f| (f.url.as_str(), f.sha.as_str())), Some(("https://x/b", "ab")));
-        assert_eq!(r.news, [
-            News::Text("Hello, a new one.".into()),
-            News::Heading("New since 1.0.0".into()),
-            News::Heading("Captions".into()),
-            News::Point("See the page or [this].".into()),
-            News::Point("Two".into()),
-        ]);
+        assert_eq!(
+            r.news,
+            [
+                News::Text("Hello, a new one.".into()),
+                News::Heading("New since 1.0.0".into()),
+                News::Heading("Captions".into()),
+                News::Point("See the page or [this].".into()),
+                News::Point("Two".into()),
+            ]
+        );
         // A file that cannot be checked is not offered.
         assert_eq!(parse(&answer("md5:ab")).unwrap().file, None);
         assert!(parse(r#"{"message": "Not Found"}"#).is_err() && parse("").is_err());

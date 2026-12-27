@@ -242,8 +242,12 @@ fn shortcuts_begin_with_a_few_and_all_can_be_found() {
     // Each tab is seen without scrolling, and the window keeps its size.
     let close = h.get_by_label("Close").rect();
     for (tab, last) in [
-        ("Play", "Start or end of the video"), ("Words", "Previous or next one to fix"), ("Captions", "Choose none, or close"),
-        ("Timing", "Stop"), ("Mouse", "Open a video or a transcript"), ("Other", "Fullscreen, this list"),
+        ("Play", "Start or end of the video"),
+        ("Words", "Previous or next one to fix"),
+        ("Captions", "Choose none, or close"),
+        ("Timing", "Stop"),
+        ("Mouse", "Open a video or a transcript"),
+        ("Other", "Fullscreen, this list"),
     ] {
         h.get_by_role_and_label(egui::accesskit::Role::RadioButton, tab).click();
         settle(&mut h);

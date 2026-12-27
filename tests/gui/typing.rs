@@ -143,7 +143,8 @@ fn lines_and_spaces_can_be_typed_on_the_video() {
 #[test]
 fn every_language_can_be_typed_from_the_video() {
     let (mut h, _d, _v) = ready_in(build(true), 5, TWO);
-    for (i, words) in ["ที่นี่มีน้ำ กินข้าว", "नमस्ते दोस्त", "你好 👨\u{200D}👩\u{200D}👧 hi", "fiancé"].into_iter().enumerate() {
+    for (i, words) in ["ที่นี่มีน้ำ กินข้าว", "नमस्ते दोस्त", "你好 👨\u{200D}👩\u{200D}👧 hi", "fiancé"].into_iter().enumerate()
+    {
         app(&mut h).doc.captions[0].text = words.into();
         begin(&mut h, 0, 0.999);
         assert!(typing(&mut h), "{words}");

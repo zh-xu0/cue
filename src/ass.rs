@@ -34,7 +34,11 @@ fn escape(s: &str) -> String {
 fn short(v: f32) -> String {
     let t = format!("{v:.2}");
     let t = t.trim_end_matches('0').trim_end_matches('.');
-    if t == "-0" { "0".into() } else { t.into() }
+    if t == "-0" {
+        "0".into()
+    } else {
+        t.into()
+    }
 }
 
 /// Commands that go through these values, one after the other.
@@ -82,7 +86,10 @@ fn rectangle(w: f32, h: f32, r: f32) -> String {
     format!(
         "m {r8} 0 l {a} 0 b {b} 0 {w8} {c} {w8} {r8} l {w8} {d} b {w8} {e} {b} {h8} {a} {h8} \
          l {r8} {h8} b {c} {h8} 0 {e} 0 {d} l 0 {r8} b 0 {c} {c} 0 {r8} 0",
-        a = w8 - r8, b = w8 - c, d = h8 - r8, e = h8 - c
+        a = w8 - r8,
+        b = w8 - c,
+        d = h8 - r8,
+        e = h8 - c
     )
 }
 
@@ -141,8 +148,14 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u
         }
         None => ("", text),
     };
-    let emoji: Vec<(Spot, Vec<Shape>)> =
-        font.emoji(&p.lines, p.fs).into_iter().map(|s| { let shapes = emoji::shapes(s.glyph); (s, shapes) }).collect();
+    let emoji: Vec<(Spot, Vec<Shape>)> = font
+        .emoji(&p.lines, p.fs)
+        .into_iter()
+        .map(|s| {
+            let shapes = emoji::shapes(s.glyph);
+            (s, shapes)
+        })
+        .collect();
     let m = p.motion(p.end - p.start);
     let (here, behind) = (placed(p, &m, 0.0), placed(p, &m, st.shadow_offset * p.fs));
     if let Some((w, h, r)) = p.back(st) {
@@ -150,7 +163,8 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u
         let _ = writeln!(
             out,
             "Dialogue: 0,{a},{b},D,,0,0,0,,{{{here}\\1c&H{b8:02X}{g:02X}{r8:02X}&\\1a&H{:02X}&\\p4}}{}",
-            alpha(st.back_opacity), rectangle(w, h, r)
+            alpha(st.back_opacity),
+            rectangle(w, h, r)
         );
     }
     let border = |c: [u8; 3]| match st.outline {
@@ -166,22 +180,20 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u
         let _ = writeln!(
             out,
             "Dialogue: 1,{a},{b},D,,0,0,0,,{{{corner}{behind}\\fs{:.2}\\blur{blur:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&}}{text}",
-            p.fs, border([0; 3])
+            p.fs,
+            border([0; 3])
         );
         for (spot, shapes) in &emoji {
             let _ = writeln!(
                 out,
                 "Dialogue: 1,{a},{b},D,,0,0,0,,{{\\an7{behind}\\blur{blur:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&\\p4}}{}",
-                border([0; 3]), drawing(spot, shapes)
+                border([0; 3]),
+                drawing(spot, shapes)
             );
         }
     }
     let [r, g, bl] = tone(p.color);
-    let _ = writeln!(
-        out,
-        "Dialogue: 2,{a},{b},D,,0,0,0,,{{{corner}{here}\\fs{:.2}{}\\1c&H{bl:02X}{g:02X}{r:02X}&}}{text}",
-        p.fs, border(st.outline_color)
-    );
+    let _ = writeln!(out, "Dialogue: 2,{a},{b},D,,0,0,0,,{{{corner}{here}\\fs{:.2}{}\\1c&H{bl:02X}{g:02X}{r:02X}&}}{text}", p.fs, border(st.outline_color));
     for (spot, shapes) in &emoji {
         let at = format!("Dialogue: 2,{a},{b},D,,0,0,0,,{{\\an7{here}");
         if st.outline {
@@ -247,7 +259,15 @@ mod tests {
         let s = d.speaker_index("K");
         d.speakers[s].color = [0x11, 0x22, 0x33];
         d.captions.push(Caption {
-            id: 1, speaker: s, text: "hi".into(), start: Some(0.0), end: Some(1.0), pos: None, scale: None, check: false, effects: Vec::new()
+            id: 1,
+            speaker: s,
+            text: "hi".into(),
+            start: Some(0.0),
+            end: Some(1.0),
+            pos: None,
+            scale: None,
+            check: false,
+            effects: Vec::new(),
         });
         let a = script(&d, &Font::bundled(), 1920, 1080, None, None);
         assert_eq!(a.matches("Dialogue:").count(), 2);
@@ -270,7 +290,15 @@ mod tests {
         let mut d = Doc::default();
         let s = d.speaker_index("K");
         d.captions.push(Caption {
-            id: 1, speaker: s, text: "hi".into(), start: Some(0.0), end: Some(1.0), pos: None, scale: None, check: false, effects: Vec::new(),
+            id: 1,
+            speaker: s,
+            text: "hi".into(),
+            start: Some(0.0),
+            end: Some(1.0),
+            pos: None,
+            scale: None,
+            check: false,
+            effects: Vec::new(),
         });
         let text = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, None).lines().find(|l| l.starts_with("Dialogue: 2")).unwrap().to_string();
         assert!(text(&d).contains("\\fscx30\\fscy30\\t(0,70,\\fscx120\\fscy120)\\t(70,120,\\fscx100\\fscy100)"), "{}", text(&d));
@@ -288,7 +316,15 @@ mod tests {
         let mut d = Doc::default();
         let s = d.speaker_index("K");
         d.captions.push(Caption {
-            id: 1, speaker: s, text: "oh shit".into(), start: Some(0.0), end: Some(1.0), pos: None, scale: None, check: false, effects: Vec::new()
+            id: 1,
+            speaker: s,
+            text: "oh shit".into(),
+            start: Some(0.0),
+            end: Some(1.0),
+            pos: None,
+            scale: None,
+            check: false,
+            effects: Vec::new(),
         });
         let all = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, None);
         assert_eq!(all(&d).matches("oh shit").count(), 2);

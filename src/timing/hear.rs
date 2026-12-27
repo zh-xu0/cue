@@ -36,7 +36,11 @@ fn run_into(mut c: std::process::Command, cancel: &AtomicBool, name: &str, outpu
     if status.success() {
         Ok(())
     } else {
-        let what = if name == "ffmpeg" { "CUE could not read the sound of this video." } else { "CUE could not finish listening to this video. Try again, or tap along instead." };
+        let what = if name == "ffmpeg" {
+            "CUE could not read the sound of this video."
+        } else {
+            "CUE could not finish listening to this video. Try again, or tap along instead."
+        };
         Err(format!("{what}\n\n{name}: {status}\n{}", tools::tail(&log)))
     }
 }
@@ -58,7 +62,13 @@ pub fn check(program: &str) -> Result<(), String> {
 }
 
 pub fn transcribe(
-    video: &Path, sound: usize, model: Model, language: &str, duration: f64, cancel: &AtomicBool, say: impl Fn(&str),
+    video: &Path,
+    sound: usize,
+    model: Model,
+    language: &str,
+    duration: f64,
+    cancel: &AtomicBool,
+    say: impl Fn(&str),
 ) -> Result<(Vec<Word>, String), String> {
     // These programs cannot open a path with letters foreign to this copy of
     // Windows, such as a user name. So it runs beside the models, and is
@@ -69,10 +79,19 @@ pub fn transcribe(
     let file = Path::new("..").join("..").join("models").join(model.file());
     say("Reading the sound");
     let mut c = tools::command("ffmpeg");
-    c.current_dir(tmp.path())
-        .args(["-v", "error", "-nostdin", "-i"])
-        .arg(tools::absolute(video))
-        .args(["-map", &format!("0:a:{sound}"), "-af", &format!("{},{HISS}", crate::media::IN_STEP), "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "audio.wav"]);
+    c.current_dir(tmp.path()).args(["-v", "error", "-nostdin", "-i"]).arg(tools::absolute(video)).args([
+        "-map",
+        &format!("0:a:{sound}"),
+        "-af",
+        &format!("{},{HISS}", crate::media::IN_STEP),
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-c:a",
+        "pcm_s16le",
+        "audio.wav",
+    ]);
     run(c, cancel, "ffmpeg")?;
     say(&format!("Listening to {} of sound", crate::ui::short_clock(duration)));
     // One for each real core. Using the second half of every core as well makes
@@ -92,7 +111,8 @@ pub fn transcribe(
         // Aligned word times; Whisper's ordinary ones can be a second or more early.
         .args(["--dtw", preset, "-nfa"]);
     run(c, cancel, model.program())?;
-    let json = std::fs::read(tmp.path().join("words.json")).map_err(|e| format!("CUE could not hear any words in this video. Try again, or tap along instead.\n\nWhisper gave no result: {e}"))?;
+    let json = std::fs::read(tmp.path().join("words.json"))
+        .map_err(|e| format!("CUE could not hear any words in this video. Try again, or tap along instead.\n\nWhisper gave no result: {e}"))?;
     parse_words(&json)
 }
 

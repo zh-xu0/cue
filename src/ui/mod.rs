@@ -89,7 +89,11 @@ thread_local! {
 }
 
 fn colours() -> &'static Colours {
-    if is_light() { &LATTE } else { &MACCHIATO }
+    if is_light() {
+        &LATTE
+    } else {
+        &MACCHIATO
+    }
 }
 pub fn is_light() -> bool {
     LIGHT.get()
@@ -102,7 +106,11 @@ pub fn accent_text() -> Color32 {
 }
 /// For thin lines that must be seen: the accent, or a darker one on white.
 pub fn mark() -> Color32 {
-    if is_light() { accent_text() } else { accent() }
+    if is_light() {
+        accent_text()
+    } else {
+        accent()
+    }
 }
 pub fn ink() -> Color32 {
     colours().ink
@@ -231,12 +239,9 @@ pub fn theme(ctx: &egui::Context, light: bool) {
         v.weak_text_color = Some(c.muted);
         v.widgets.noninteractive.fg_stroke.color = c.text;
         v.widgets.noninteractive.bg_stroke.color = c.raised;
-        for (w, fill) in [
-            (&mut v.widgets.inactive, c.raised),
-            (&mut v.widgets.hovered, c.hover),
-            (&mut v.widgets.active, c.press),
-            (&mut v.widgets.open, c.hover),
-        ] {
+        for (w, fill) in
+            [(&mut v.widgets.inactive, c.raised), (&mut v.widgets.hovered, c.hover), (&mut v.widgets.active, c.press), (&mut v.widgets.open, c.hover)]
+        {
             w.weak_bg_fill = fill;
             w.bg_fill = fill;
             w.fg_stroke.color = c.text;
@@ -334,7 +339,8 @@ fn drop_here(app: &App, ui: &egui::Ui) {
     let (p, all) = (ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("drop"))), ui.max_rect());
     p.rect_filled(all, 0.0, colours().back.gamma_multiply(0.95));
     p.rect_stroke(all.shrink(16.0), 20.0, Stroke::new(3.0, mark()), egui::StrokeKind::Inside);
-    let (text, small) = if app.info.is_some() { ("Drop it here", "A video, or a transcript for this one") } else { ("Drop it here", "A video or a transcript") };
+    let (text, small) =
+        if app.info.is_some() { ("Drop it here", "A video, or a transcript for this one") } else { ("Drop it here", "A video or a transcript") };
     p.text(all.center() - vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, text, FontId::new(28.0, bold_family()), self::text());
     p.text(all.center() + vec2(0.0, 18.0), egui::Align2::CENTER_CENTER, small, FontId::proportional(14.0), muted());
 }
@@ -489,7 +495,11 @@ fn version(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn theme_choice(app: &App) -> (Icon, &'static str) {
-    if app.settings.light { (Icon::Moon, "Dark theme") } else { (Icon::Sun, "Light theme") }
+    if app.settings.light {
+        (Icon::Moon, "Dark theme")
+    } else {
+        (Icon::Sun, "Light theme")
+    }
 }
 
 fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {

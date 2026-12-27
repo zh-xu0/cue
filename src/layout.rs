@@ -172,11 +172,8 @@ pub fn place_with(doc: &Doc, font: &Font, w: u32, h: u32, typed: Option<u64>, wr
     }
     // Only needed for texts that are new.
     let filter = LazyCell::new(|| doc.censor.filter());
-    let mut order: Vec<usize> =
-        (0..doc.captions.len()).filter(|&i| doc.captions[i].span().is_some()).collect();
-    order.sort_by(|&a, &b| {
-        doc.captions[a].start.partial_cmp(&doc.captions[b].start).unwrap().then(a.cmp(&b))
-    });
+    let mut order: Vec<usize> = (0..doc.captions.len()).filter(|&i| doc.captions[i].span().is_some()).collect();
+    order.sort_by(|&a, &b| doc.captions[a].start.partial_cmp(&doc.captions[b].start).unwrap().then(a.cmp(&b)));
     let mut out: Vec<Placed> = Vec::new();
     let (side, above) = back_pad(st).unwrap_or_default();
     // Captions at an automatic position, which later ones must not cover.
@@ -196,16 +193,31 @@ pub fn place_with(doc: &Doc, font: &Font, w: u32, h: u32, typed: Option<u64>, wr
             let room = 2.0 * px.min(1.0 - px) * wf - 2.0 * side * fs;
             let max = (st.max_width * wf).min(room.max(0.3 * wf));
             let key = (text.to_string(), fs.to_bits(), max.to_bits());
-            let (lines, width) = wraps.lines.entry(key).or_insert_with(|| {
-                let lines = wrap(text, max, |s| font.width(&face, s, fs));
-                let width = lines.iter().map(|l| font.width(&face, l, fs)).fold(0.0, f32::max);
-                (lines, width)
-            }).clone();
+            let (lines, width) = wraps
+                .lines
+                .entry(key)
+                .or_insert_with(|| {
+                    let lines = wrap(text, max, |s| font.width(&face, s, fs));
+                    let width = lines.iter().map(|l| font.width(&face, l, fs)).fold(0.0, f32::max);
+                    (lines, width)
+                })
+                .clone();
             if lines.is_empty() {
                 return None;
             }
             let half = (width / 2.0 + side * fs).min(wf / 2.0);
-            Some(Placed { index: i, lines, x: (px * wf).clamp(half, wf - half), y: py * hf, fs, width, color: sp.color, start, end, effects: [&st.effects[..], &c.effects].concat() })
+            Some(Placed {
+                index: i,
+                lines,
+                x: (px * wf).clamp(half, wf - half),
+                y: py * hf,
+                fs,
+                width,
+                color: sp.color,
+                start,
+                end,
+                effects: [&st.effects[..], &c.effects].concat(),
+            })
         };
         let size = (st.size * wf.min(hf) * c.scale.or(sp.scale).unwrap_or(1.0)).max(4.0);
         let Some(mut p) = set(size) else { continue };
@@ -213,7 +225,11 @@ pub fn place_with(doc: &Doc, font: &Font, w: u32, h: u32, typed: Option<u64>, wr
         // taller than the picture.
         let framed = |y: f32, p: &Placed| {
             let half = p.height() / 2.0 + above * p.fs;
-            if 2.0 * half <= hf { y.clamp(half, hf - half) } else { y }
+            if 2.0 * half <= hf {
+                y.clamp(half, hf - half)
+            } else {
+                y
+            }
         };
         if c.pos.is_some() {
             p.y = framed(p.y, &p);
@@ -234,11 +250,7 @@ pub fn place_with(doc: &Doc, font: &Font, w: u32, h: u32, typed: Option<u64>, wr
             let first = p.y - fs / 2.0;
             p.y = (p.y - (p.height() - fs) / 2.0).max(first.min(above * fs) + p.height() / 2.0);
             p.y = framed(p.y, &p);
-            let mut busy: Vec<&Placed> = auto
-                .iter()
-                .map(|&k| &out[k])
-                .filter(|o| (o.x - p.x).abs() < (o.width + p.width) / 2.0 + side * (o.fs + fs))
-                .collect();
+            let mut busy: Vec<&Placed> = auto.iter().map(|&k| &out[k]).filter(|o| (o.x - p.x).abs() < (o.width + p.width) / 2.0 + side * (o.fs + fs)).collect();
             // Moves past the others, up or down.
             let mut stack = |up: bool| {
                 busy.sort_by(|a, b| if up { b.y.total_cmp(&a.y) } else { a.y.total_cmp(&b.y) });
@@ -283,8 +295,15 @@ mod tests {
         for (i, (who, text, a, b)) in items.iter().enumerate() {
             let speaker = d.speaker_index(who);
             d.captions.push(Caption {
-                id: i as u64, speaker, text: text.to_string(), start: Some(*a), end: Some(*b),
-                pos: None, scale: None, check: false, effects: Vec::new()
+                id: i as u64,
+                speaker,
+                text: text.to_string(),
+                start: Some(*a),
+                end: Some(*b),
+                pos: None,
+                scale: None,
+                check: false,
+                effects: Vec::new(),
             });
         }
         d

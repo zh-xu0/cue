@@ -1,7 +1,4 @@
 //! Runs real ffmpeg renders and compares them with the preview's own drawing.
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::AtomicBool;
 use cue::export::{self, run, Card, Format, Kind, State, Video};
 use cue::font::Font;
 use cue::layout::place;
@@ -9,6 +6,9 @@ use cue::media::{self, probe, VideoInfo};
 use cue::model::{Doc, Style};
 use cue::tools::TempDir;
 use cue::{raster, transcript};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::AtomicBool;
 
 fn clip(dir: &Path, name: &str, w: u32, h: u32, secs: f32, color: &str) -> VideoInfo {
     let p = dir.join(name);
@@ -252,10 +252,7 @@ fn the_sound_is_drawn_where_it_is() {
     let tmp = TempDir::new().unwrap();
     let path = tmp.path().join("s.mp4");
     let sound = "sine=300:d=4,volume=8,volume=0:enable='between(t,1,3)'";
-    let made = Command::new("ffmpeg")
-        .args(["-v", "error", "-f", "lavfi", "-i", "color=gray:s=320x240:d=4", "-f", "lavfi", "-i", sound])
-        .arg(&path)
-        .status();
+    let made = Command::new("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i", "color=gray:s=320x240:d=4", "-f", "lavfi", "-i", sound]).arg(&path).status();
     assert!(made.unwrap().success());
     let wave = cue::media::Wave::start(&probe(&path).unwrap(), || ()).unwrap();
     let clock = std::time::Instant::now();
@@ -316,8 +313,10 @@ fn preview_matches_export_emoji() {
 fn other_formats_keep_the_colours() {
     let tmp = TempDir::new().unwrap();
     for (name, size, pix, curve) in [
-        ("odd", "321x241", "yuv444p", "bt709"), ("ten", "320x240", "yuv420p10le", "bt709"),
-        ("pq", "320x240", "yuv420p10le", "smpte2084"), ("hlg", "320x240", "yuv420p10le", "arib-std-b67"),
+        ("odd", "321x241", "yuv444p", "bt709"),
+        ("ten", "320x240", "yuv420p10le", "bt709"),
+        ("pq", "320x240", "yuv420p10le", "smpte2084"),
+        ("hlg", "320x240", "yuv420p10le", "arib-std-b67"),
         // HDR is always exported with more than 8 bits, or skies get stripes.
         ("hlg8", "320x240", "yuv420p", "arib-std-b67"),
     ] {
@@ -430,9 +429,12 @@ fn overlay_colours_are_right_in_an_editor() {
     assert_eq!(said, "tv,bt709");
     // Read as HD whatever the tags say.
     let raw = Command::new("ffmpeg")
-        .args(["-v", "error", "-i"]).arg(&out)
+        .args(["-v", "error", "-i"])
+        .arg(&out)
         .args(["-frames:v", "1", "-vf", "scale=in_color_matrix=bt709:in_range=tv,format=rgba", "-f", "rawvideo", "-"])
-        .output().unwrap().stdout;
+        .output()
+        .unwrap()
+        .stdout;
     let solid: Vec<_> = raw.chunks(4).filter(|p| p[3] == 255).collect();
     assert!(solid.len() > 1000);
     let off = solid.iter().filter(|p| p[0] > 12 || p[1] < 243 || p[2] > 12).count();
@@ -443,10 +445,13 @@ fn overlay_colours_are_right_in_an_editor() {
 #[test]
 fn every_sound_track_survives() {
     let tmp = TempDir::new().unwrap();
-    let info = make(&tmp.path().join("in.mkv"), &[
-        "-f", "lavfi", "-i", "testsrc2=s=320x240:d=0.5", "-f", "lavfi", "-i", "sine=300:d=0.5", "-f", "lavfi", "-i", "sine=600:d=0.5",
-        "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-c:a:0", "aac", "-c:a:1", "wmav2",
-    ]);
+    let info = make(
+        &tmp.path().join("in.mkv"),
+        &[
+            "-f", "lavfi", "-i", "testsrc2=s=320x240:d=0.5", "-f", "lavfi", "-i", "sine=300:d=0.5", "-f", "lavfi", "-i", "sine=600:d=0.5", "-map", "0:v",
+            "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-c:a:0", "aac", "-c:a:1", "wmav2",
+        ],
+    );
     assert_eq!(info.tracks, ["aac", "wmav2"]);
     let d = doc("[00:00.00 - 00:00.30] Kai: hi", &info);
     let out = probe(&render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("o.mp4"))).unwrap();
@@ -478,8 +483,13 @@ fn captions_start_on_the_right_frame() {
             for n in [7u32, 8, 13] {
                 d.captions[0].start = Some(n as f64 / info.fps);
                 let out = render(&d, &info, kind, tmp.path().join(name));
-                let raw = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&out)
-                    .args(["-vf", "format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"]).output().unwrap().stdout;
+                let raw = Command::new("ffmpeg")
+                    .args(["-v", "error", "-i"])
+                    .arg(&out)
+                    .args(["-vf", "format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"])
+                    .output()
+                    .unwrap()
+                    .stdout;
                 let first = raw.chunks(320 * 240).position(|f| f.iter().filter(|p| **p > 150).count() > 50);
                 assert_eq!(first, Some(n as usize), "{rate} {name}");
                 std::fs::remove_file(out).unwrap();
@@ -530,7 +540,10 @@ fn the_paused_picture_is_the_right_one() {
 #[test]
 fn camcorder_files_show_the_right_moment() {
     let tmp = TempDir::new().unwrap();
-    let from = make(&tmp.path().join("a.mp4"), &["-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=14", "-c:v", "libx264", "-g", "50", "-qp", "8", "-pix_fmt", "yuv420p"]);
+    let from = make(
+        &tmp.path().join("a.mp4"),
+        &["-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=14", "-c:v", "libx264", "-g", "50", "-qp", "8", "-pix_fmt", "yuv420p"],
+    );
     let ts = tmp.path().join("a.ts");
     let info = make(&ts, &["-i", from.path.to_str().unwrap(), "-c", "copy"]);
     assert!(info.blind && !from.blind);
@@ -560,7 +573,13 @@ fn a_picture_from_close_by_comes_first_while_dragging() {
 fn a_sound_track_that_nobody_can_read_is_left_out() {
     let tmp = TempDir::new().unwrap();
     let path = tmp.path().join("iphone.mp4");
-    make(&path, &["-f", "lavfi", "-i", "testsrc2=s=320x180:d=1", "-f", "lavfi", "-i", "sine=300:d=1", "-map", "0", "-map", "1", "-map", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]);
+    make(
+        &path,
+        &[
+            "-f", "lavfi", "-i", "testsrc2=s=320x180:d=1", "-f", "lavfi", "-i", "sine=300:d=1", "-map", "0", "-map", "1", "-map", "1", "-c:v", "libx264",
+            "-pix_fmt", "yuv420p", "-c:a", "aac",
+        ],
+    );
     // The second track becomes one like Apple's Spatial Audio.
     let mut b = std::fs::read(&path).unwrap();
     for (old, new) in [(b"mp4a", b"apac"), (b"esds", b"dapa")] {
@@ -637,7 +656,8 @@ fn captions_only_say_which_colours_they_use() {
 #[test]
 fn old_video_in_half_pictures_has_no_combs() {
     let tmp = TempDir::new().unwrap();
-    let args = ["-f", "lavfi", "-i", "testsrc2=s=720x576:r=50:d=1,interlace", "-c:v", "libx264", "-flags", "+ilme+ildct", "-x264opts", "tff=1", "-pix_fmt", "yuv420p"];
+    let args =
+        ["-f", "lavfi", "-i", "testsrc2=s=720x576:r=50:d=1,interlace", "-c:v", "libx264", "-flags", "+ilme+ildct", "-x264opts", "tff=1", "-pix_fmt", "yuv420p"];
     let info = make(&tmp.path().join("dv.mkv"), &args);
     assert!(info.woven, "ffprobe says it is woven");
     let f = media::grab(&info, 0.5).unwrap();
@@ -656,7 +676,10 @@ fn old_video_in_half_pictures_has_no_combs() {
 fn nearly_steady_video_gets_a_usual_rate() {
     let tmp = TempDir::new().unwrap();
     // One frame a second is left out.
-    let a = make(&tmp.path().join("a.mp4"), &["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-vf", "select='mod(n,30)'", "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+    let a = make(
+        &tmp.path().join("a.mp4"),
+        &["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-vf", "select='mod(n,30)'", "-fps_mode", "vfr", "-c:v", "libx264", "-pix_fmt", "yuv420p"],
+    );
     assert_eq!((a.steady.as_str(), a.fps < 29.9), ("30/1", true));
 }
 
@@ -723,7 +746,17 @@ fn other_languages_look_the_same_in_the_export() {
     (d.style.shadow, d.style.effects) = (false, Vec::new());
     for (i, (_, text)) in texts.iter().enumerate() {
         let (a, b) = (i as f64, i as f64 + 1.0);
-        d.captions.push(cue::model::Caption { id: i as u64, speaker: who, text: text.to_string(), start: Some(a), end: Some(b), pos: None, scale: None, check: false, effects: Vec::new() });
+        d.captions.push(cue::model::Caption {
+            id: i as u64,
+            speaker: who,
+            text: text.to_string(),
+            start: Some(a),
+            end: Some(b),
+            pos: None,
+            scale: None,
+            check: false,
+            effects: Vec::new(),
+        });
     }
     for (kind, font) in [("borrowed", Font::bundled()), ("thick", Font::open(Path::new("cue:Noto Sans Bold")).unwrap())] {
         let out = tmp.path().join(format!("{kind}.mov"));
@@ -759,7 +792,8 @@ fn other_languages_look_the_same_in_the_export() {
                 let (x, y) = ((a % w as usize) as i32, (a / w as usize) as i32);
                 let near = |v: &dyn Fn(usize) -> u8| {
                     let all = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (x + dx, y + dy)));
-                    let all: Vec<u8> = all.filter(|q| (0..w as i32).contains(&q.0) && (0..h as i32).contains(&q.1)).map(|q| v((q.1 * w as i32 + q.0) as usize)).collect();
+                    let all: Vec<u8> =
+                        all.filter(|q| (0..w as i32).contains(&q.0) && (0..h as i32).contains(&q.1)).map(|q| v((q.1 * w as i32 + q.0) as usize)).collect();
                     (*all.iter().min().unwrap(), *all.iter().max().unwrap())
                 };
                 let (lo, hi) = near(&|i| mine[i]);
@@ -788,8 +822,13 @@ fn still_parts_with(path: &Path, more: &[&str]) -> VideoInfo {
 
 /// When there is a caption in a finished video, looking 30 times a second.
 fn captioned(path: &Path) -> Vec<(f64, f64)> {
-    let raw = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(path)
-        .args(["-vf", "fps=30:start_time=0,format=gray", "-f", "rawvideo", "-"]).output().unwrap().stdout;
+    let raw = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-vf", "fps=30:start_time=0,format=gray", "-f", "rawvideo", "-"])
+        .output()
+        .unwrap()
+        .stdout;
     let seen: Vec<bool> = raw.chunks(320 * 240).map(|f| f.iter().filter(|p| **p > 150).count() > 50).collect();
     let mut found = Vec::new();
     for part in seen.iter().enumerate().collect::<Vec<_>>().chunk_by(|a, b| a.1 == b.1).filter(|c| *c[0].1) {
@@ -888,30 +927,40 @@ fn most_memory(video: &Path, work: impl FnOnce()) -> u64 {
 #[cfg(target_os = "linux")]
 fn a_long_still_part_does_not_fill_the_memory() {
     let tmp = TempDir::new().unwrap();
-    let args = ["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=34", "-f", "lavfi", "-i", "sine=d=34", "-vf", "select='lt(t,2)+between(t,20,21)',format=yuv420p"];
+    let args =
+        ["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=34", "-f", "lavfi", "-i", "sine=d=34", "-vf", "select='lt(t,2)+between(t,20,21)',format=yuv420p"];
     let info = make(&tmp.path().join("slides.mp4"), &[&args[..], &["-fps_mode", "vfr", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]].concat());
     assert!(info.gappy && info.duration > 33.0);
     let mut needs = Vec::new();
-    needs.push(("export", most_memory(&info.path, || {
-        render(&doc("[00:03.00 - 00:05.00] Kai: MMMM", &info), &info, Kind::Burned(Default::default()), tmp.path().join("out.mp4"));
-    })));
-    needs.push(("playing", most_memory(&info.path, || {
-        let mut p = media::Player::start(&info, 1.5, 1.0, 0.0, false).unwrap();
-        let begun = std::time::Instant::now();
-        while begun.elapsed().as_secs_f64() < 2.5 {
-            let t = p.time();
-            p.frame(t);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    })));
-    needs.push(("steps", most_memory(&info.path, || {
-        let s = media::Scrubber::new(&info, || {});
-        for n in 0..4 {
-            s.request(10.0 + n as f64 / 30.0);
-            assert!(s.frames.recv_timeout(std::time::Duration::from_secs(20)).is_ok());
-        }
-        std::thread::sleep(std::time::Duration::from_secs(1));
-    })));
+    needs.push((
+        "export",
+        most_memory(&info.path, || {
+            render(&doc("[00:03.00 - 00:05.00] Kai: MMMM", &info), &info, Kind::Burned(Default::default()), tmp.path().join("out.mp4"));
+        }),
+    ));
+    needs.push((
+        "playing",
+        most_memory(&info.path, || {
+            let mut p = media::Player::start(&info, 1.5, 1.0, 0.0, false).unwrap();
+            let begun = std::time::Instant::now();
+            while begun.elapsed().as_secs_f64() < 2.5 {
+                let t = p.time();
+                p.frame(t);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }),
+    ));
+    needs.push((
+        "steps",
+        most_memory(&info.path, || {
+            let s = media::Scrubber::new(&info, || {});
+            for n in 0..4 {
+                s.request(10.0 + n as f64 / 30.0);
+                assert!(s.frames.recv_timeout(std::time::Duration::from_secs(20)).is_ok());
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }),
+    ));
     println!("{needs:?}");
     // Most of what the export needs is for the encoder.
     assert!(needs.iter().all(|n| n.1 > 20 && n.1 < if n.0 == "export" { 800 } else { 450 }), "{needs:?}");
@@ -925,26 +974,43 @@ fn hdr_with_a_still_part_still_says_how_bright_it_is() {
     let bright = "log-level=error:hdr10=1:repeat-headers=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:\
         master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400";
     let vf = "select='lt(t,1)+gt(t,3)',format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc";
-    let args = ["-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=4", "-vf", vf, "-fps_mode", "vfr", "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", bright];
+    let args =
+        ["-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=4", "-vf", vf, "-fps_mode", "vfr", "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", bright];
     let info = make(&tmp.path().join("a.mp4"), &args);
-    let out = render(&doc("[00:01.50 - 00:02.50] Kai: MMMM", &info), &info, Kind::Burned(Video { format: Format::H265, ..Default::default() }), tmp.path().join("o.mp4"));
+    let out = render(
+        &doc("[00:01.50 - 00:02.50] Kai: MMMM", &info),
+        &info,
+        Kind::Burned(Video { format: Format::H265, ..Default::default() }),
+        tmp.path().join("o.mp4"),
+    );
     assert_eq!(times(&out).len(), 120);
     let says = |p: &Path| {
-        let said = Command::new("ffprobe").args(["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames"]).arg(p).output().unwrap().stdout;
+        let said =
+            Command::new("ffprobe").args(["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames"]).arg(p).output().unwrap().stdout;
         let said = String::from_utf8_lossy(&said);
         said.contains("Mastering display metadata") && said.contains("Content light level metadata")
     };
     assert!(says(&info.path));
     // Older ones than FFmpeg 7.1 leave it out of every video that they make.
     let plain = tmp.path().join("plain.mp4");
-    let done = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&info.path).args(["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error"]).arg(&plain).status();
+    let done = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&info.path)
+        .args(["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error"])
+        .arg(&plain)
+        .status();
     assert!(done.unwrap().success());
     assert_eq!(says(&out), says(&plain));
 }
 
 /// When each picture of a video is shown.
 fn times(p: &Path) -> Vec<f64> {
-    let out = Command::new("ffprobe").args(["-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts_time", "-of", "csv=p=0"]).arg(p).output().unwrap().stdout;
+    let out = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts_time", "-of", "csv=p=0"])
+        .arg(p)
+        .output()
+        .unwrap()
+        .stdout;
     String::from_utf8(out).unwrap().lines().filter_map(|l| l.trim_end_matches(',').parse().ok()).collect()
 }
 
@@ -1054,12 +1120,16 @@ fn two_exports_to_one_name_do_not_disturb_each_other() {
 fn the_place_stays_out_and_the_colours_keep_their_label() {
     let tmp = TempDir::new().unwrap();
     let place = "location=+13.7563+100.5018/";
-    let info = make(&tmp.path().join("phone.mp4"), &[
-        "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=0.4", "-vf", "setparams=colorspace=bt470bg:color_primaries=bt470bg:color_trc=smpte170m",
-        "-pix_fmt", "yuv420p", "-metadata", place, "-metadata", "title=my trip",
-    ]);
+    let info = make(
+        &tmp.path().join("phone.mp4"),
+        &[
+            "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=0.4", "-vf", "setparams=colorspace=bt470bg:color_primaries=bt470bg:color_trc=smpte170m",
+            "-pix_fmt", "yuv420p", "-metadata", place, "-metadata", "title=my trip",
+        ],
+    );
     let tags = |p: &Path| {
-        let o = Command::new("ffprobe").args(["-v", "error", "-show_entries", "format_tags:stream=color_space", "-of", "default=nw=1"]).arg(p).output().unwrap();
+        let o =
+            Command::new("ffprobe").args(["-v", "error", "-show_entries", "format_tags:stream=color_space", "-of", "default=nw=1"]).arg(p).output().unwrap();
         String::from_utf8_lossy(&o.stdout).into_owned()
     };
     assert!(tags(&info.path).contains("13.7563"));
@@ -1131,7 +1201,11 @@ fn sound_that_is_stored_again_stays_good() {
     let info = make(&tmp.path().join("in.mkv"), &[&noise[..], &["-c:v", "libx264", "-c:a", "libopus"]].concat());
     let d = doc("[00:00.00 - 00:00.50] Kai: hi", &info);
     let out = render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("out.mp4"));
-    let said = Command::new("ffprobe").args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name,bit_rate", "-of", "csv=p=0"]).arg(&out).output().unwrap();
+    let said = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name,bit_rate", "-of", "csv=p=0"])
+        .arg(&out)
+        .output()
+        .unwrap();
     let said = String::from_utf8(said.stdout).unwrap();
     let rate: u32 = said.trim().strip_prefix("aac,").unwrap().parse().unwrap();
     assert!(rate > 250_000, "{said}");
@@ -1165,7 +1239,13 @@ fn movements_look_the_same_in_the_export() {
     use cue::model::Caption;
     // Those of all captions, and those of this one on top.
     let all: [(&[_], &[_]); 8] = [
-        (&[Pop], &[]), (&[FadeIn, FadeOut], &[]), (&[SlideIn], &[]), (&[SwingIn], &[]), (&[Pop], &[Shake]), (&[SlideIn], &[Sway]), (&[FadeIn], &[Pulse]),
+        (&[Pop], &[]),
+        (&[FadeIn, FadeOut], &[]),
+        (&[SlideIn], &[]),
+        (&[SwingIn], &[]),
+        (&[Pop], &[Shake]),
+        (&[SlideIn], &[Sway]),
+        (&[FadeIn], &[Pulse]),
         (&[Pop, SlideIn, FadeOut], &[SwingIn, Shake, Sway, Pulse]),
     ];
     let (w, h) = (1280u32, 720u32);
@@ -1180,7 +1260,17 @@ fn movements_look_the_same_in_the_export() {
             d.speakers[who].color = [255; 3];
             let new = |all: &[_]| all.iter().map(|k| Effect::new(*k)).collect::<Vec<_>>();
             (d.style.shadow, d.style.effects) = (false, new(every));
-            d.captions.push(Caption { id: 1, speaker: who, text: "WE DROVE FOUR HOURS".into(), start: Some(0.0), end: Some(1.5), pos: None, scale: None, check: false, effects: new(own) });
+            d.captions.push(Caption {
+                id: 1,
+                speaker: who,
+                text: "WE DROVE FOUR HOURS".into(),
+                start: Some(0.0),
+                end: Some(1.5),
+                pos: None,
+                scale: None,
+                check: false,
+                effects: new(own),
+            });
             let out = dir.join(format!("{i}.mov"));
             assert_eq!(run(&d, font, info, Kind::Burned(Default::default()), &out, &AtomicBool::new(false), |_| {}), Ok(Some(out.clone())));
             let p = place(&d, font, w, h).remove(0);
@@ -1196,7 +1286,11 @@ fn movements_look_the_same_in_the_export() {
                     let (ux, uy) = (dx * cos + dy * sin, dy * cos - dx * sin + PIVOT * p.fs - look.below);
                     let (mx, my) = (ux / look.scale + mask.w as f32 / 2.0, uy / look.scale + mask.h as f32 / 2.0);
                     let inside = mx >= 0.0 && my >= 0.0 && (mx as usize) < mask.w && (my as usize) < mask.h;
-                    if inside { mask.a[my as usize * mask.w + mx as usize] as f32 * look.opacity } else { 0.0 }
+                    if inside {
+                        mask.a[my as usize * mask.w + mx as usize] as f32 * look.opacity
+                    } else {
+                        0.0
+                    }
                 };
                 let got = |x: i32, y: i32| real[((y * w as i32 + x) * 4 + 1) as usize] as f32;
                 let (mut ink, mut wrong) = (0, 0);
@@ -1223,17 +1317,21 @@ fn movements_look_the_same_in_the_export() {
 fn another_sound_track_can_be_chosen() {
     let tmp = TempDir::new().unwrap();
     let path = tmp.path().join("game.mkv");
-    make(&path, &[
-        "-f", "lavfi", "-i", "testsrc2=s=320x180:d=2", "-f", "lavfi", "-i", "anullsrc=d=2", "-f", "lavfi", "-i", "sine=300:d=2",
-        "-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-metadata:s:a:1", "title=Mic",
-    ]);
+    make(
+        &path,
+        &[
+            "-f", "lavfi", "-i", "testsrc2=s=320x180:d=2", "-f", "lavfi", "-i", "anullsrc=d=2", "-f", "lavfi", "-i", "sine=300:d=2", "-map", "0", "-map", "1",
+            "-map", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-metadata:s:a:1", "title=Mic",
+        ],
+    );
     let mut info = probe(&path).unwrap();
     assert_eq!((info.sound, info.sound_name(0), info.sound_name(1)), (0, "Track 1".into(), "Track 2: Mic".into()));
     let loud = |info: &media::VideoInfo| {
         let (tx, rx) = std::sync::mpsc::channel();
         let wave = media::Wave::start(info, move || {
             let _ = tx.send(());
-        }).unwrap();
+        })
+        .unwrap();
         rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
         wave.shape(0.5, 1.5, 1)[0]
     };

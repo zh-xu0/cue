@@ -1,8 +1,8 @@
 //! Caption list, the customising panel and the tap-to-time strip.
+use super::effect_list::{self, Of};
 use super::*;
 use crate::app::{App, Naming, Scope, Tab, TypedTime};
 use crate::font::Lacks;
-use super::effect_list::{self, Of};
 use crate::model::Style;
 use crate::{tools, transcript};
 use eframe::egui::{Align2, StrokeKind, Widget};
@@ -230,11 +230,14 @@ fn find(app: &mut App, ui: &mut egui::Ui) {
         }
         all = ui.add_enabled(found > 0, plain("Replace all")).clicked();
         if !f.what.is_empty() {
-            note(ui, match (f.changed, found) {
-                (Some(n), _) => format!("{} made", tools::count(n, "change")),
-                (None, 0) => "Not found".into(),
-                _ => format!("{found} found. Enter or F3 goes to the next."),
-            });
+            note(
+                ui,
+                match (f.changed, found) {
+                    (Some(n), _) => format!("{} made", tools::count(n, "change")),
+                    (None, 0) => "Not found".into(),
+                    _ => format!("{found} found. Enter or F3 goes to the next."),
+                },
+            );
         }
     });
     ui.add_space(4.0);
@@ -378,30 +381,33 @@ pub fn inspector(app: &mut App, ui: &mut egui::Ui) {
     ui.spacing_mut().scroll.floating_allocated_width = 0.0;
     let area = egui::ScrollArea::vertical().id_salt(app.tab as u8).auto_shrink([false, false]);
     area.show(&mut ui, |ui| {
-    ui.set_max_width(width);
-    match app.tab {
-        Tab::Caption if app.chosen().len() > 1 => several(app, ui),
-        Tab::Caption => match chosen {
-            Some(i) => selected(app, ui, i),
-            None => {
-                ui.vertical_centered(|ui| {
-                    ui.add_space((ui.available_height() * 0.35).max(8.0));
-                    note(ui, "Click a caption to change it");
+        ui.set_max_width(width);
+        match app.tab {
+            Tab::Caption if app.chosen().len() > 1 => several(app, ui),
+            Tab::Caption => match chosen {
+                Some(i) => selected(app, ui, i),
+                None => {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space((ui.available_height() * 0.35).max(8.0));
+                        note(ui, "Click a caption to change it");
+                    });
+                }
+            },
+            Tab::People => {
+                card(ui, |ui| {
+                    speakers(app, ui, false);
+                    add_person(app, ui, false);
                 });
+                if app.doc.speakers.len() > 1 {
+                    note(
+                        ui,
+                        "The fastest way: play the video, and press each person's number while they talk. Give two people the same name to make them one.",
+                    );
+                }
             }
-        },
-        Tab::People => {
-            card(ui, |ui| {
-                speakers(app, ui, false);
-                add_person(app, ui, false);
-            });
-            if app.doc.speakers.len() > 1 {
-                note(ui, "The fastest way: play the video, and press each person's number while they talk. Give two people the same name to make them one.");
-            }
+            Tab::Style => style(app, ui),
         }
-        Tab::Style => style(app, ui),
-    }
-    follow_focus(ui);
+        follow_focus(ui);
     });
     // Something was done for this caption, so the next key is for it as well.
     if app.tab == Tab::Caption && ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(room) {
@@ -492,7 +498,9 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
             match app.font.lacks(&app.doc.captions[i].text) {
                 Lacks::Nothing => {}
                 Lacks::Some => note(ui, "This font does not have some of these letters, so they come from another font."),
-                Lacks::All => note(ui, "No font on this computer was found for some of these characters. The exported video may look different from the preview."),
+                Lacks::All => {
+                    note(ui, "No font on this computer was found for some of these characters. The exported video may look different from the preview.")
+                }
             }
             if censored {
                 note(ui, "The video shows stars in this one.");
@@ -500,10 +508,8 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
             ui.horizontal(|ui| {
                 let doc = &mut app.doc;
                 let width = ui.available_width() - 40.0;
-                let list = egui::ComboBox::from_id_salt("who")
-                    .selected_text(doc.speakers[doc.captions[i].speaker].name.clone())
-                    .width(width)
-                    .show_ui(ui, |ui| {
+                let list =
+                    egui::ComboBox::from_id_salt("who").selected_text(doc.speakers[doc.captions[i].speaker].name.clone()).width(width).show_ui(ui, |ui| {
                         for (k, s) in doc.speakers.iter().enumerate() {
                             let who = &mut doc.captions[i].speaker;
                             if person_item(ui, s, "", *who == k, &s.name).clicked() {
@@ -552,7 +558,11 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
                 if ui.add_enabled_ui(timed, |ui| icon_button(ui, icon, tip)).inner.clicked() {
                     app.toggle_loop();
                 }
-                let split = ui.add_enabled_ui(app.split_point().is_some(), |ui| icon_button(ui, Icon::Split, "Split at the playhead (S, or Ctrl+B while typing to split at the cursor)")).inner;
+                let split = ui
+                    .add_enabled_ui(app.split_point().is_some(), |ui| {
+                        icon_button(ui, Icon::Split, "Split at the playhead (S, or Ctrl+B while typing to split at the cursor)")
+                    })
+                    .inner;
                 if split.on_disabled_hover_text(app.why_no_split()).clicked() {
                     app.split();
                 }
@@ -607,16 +617,11 @@ fn time_box(app: &mut App, ui: &mut egui::Ui, id: u64, start: bool) {
     let good = std::cell::Cell::new(typed.is_none_or(|t| t.good));
     ui.spacing_mut().interact_size.x = ui.available_width();
     // A time outside the range stays until it is changed by hand.
-    let edit = egui::DragValue::new(&mut v)
-        .speed(0.01)
-        .range(0.0..=max)
-        .clamp_existing_to_range(false)
-        .custom_formatter(|v, _| clock(v))
-        .custom_parser(|s| {
-            let t = transcript::parse_time(s).or_else(|| s.parse().ok()).filter(|v| v.is_finite());
-            good.set(t.is_some());
-            t
-        });
+    let edit = egui::DragValue::new(&mut v).speed(0.01).range(0.0..=max).clamp_existing_to_range(false).custom_formatter(|v, _| clock(v)).custom_parser(|s| {
+        let t = transcript::parse_time(s).or_else(|| s.parse().ok()).filter(|v| v.is_finite());
+        good.set(t.is_some());
+        t
+    });
     let r = named(edit.ui(ui), name).on_hover_text(name);
     if r.has_focus() {
         app.aim_here();

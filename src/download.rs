@@ -147,9 +147,7 @@ fn leftover(path: &Path) -> Option<PathBuf> {
 }
 
 /// Downloads a file and checks it. `what` it is goes into error messages.
-pub fn download(
-    what: &str, url: &str, path: &Path, sha: &str, cancel: &AtomicBool, progress: impl Fn(Download),
-) -> Result<(), String> {
+pub fn download(what: &str, url: &str, path: &Path, sha: &str, cancel: &AtomicBool, progress: impl Fn(Download)) -> Result<(), String> {
     fetch(url, path, sha, cancel, (PATIENCE, RETRY), progress).map_err(|e| match e.as_str() {
         CANCELLED => e,
         _ => format!("{what} could not be downloaded: {e}"),
@@ -164,9 +162,7 @@ fn hex(hash: Sha256) -> String {
 pub const CANCELLED: &str = "cancelled";
 
 /// A connection that drops or goes silent is picked up again where it stopped.
-fn fetch(
-    url: &str, path: &Path, sha: &str, cancel: &AtomicBool, (patience, retry): (Duration, Duration), progress: impl Fn(Download),
-) -> Result<(), String> {
+fn fetch(url: &str, path: &Path, sha: &str, cancel: &AtomicBool, (patience, retry): (Duration, Duration), progress: impl Fn(Download)) -> Result<(), String> {
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     // Named after this process, so two copies of CUE do not write to one file.
     let part = path.with_extension(format!("{}.part", std::process::id()));

@@ -293,7 +293,8 @@ fn any_installed_font_can_be_chosen() {
     assert!(app(&mut h).font.bold && app(&mut h).font_note.is_none());
     shot(&mut h, "35-font-chosen");
     // An installed one with several weights, found by typing.
-    let family = app(&mut h).fonts.families.as_ref().unwrap().iter().find(|f| f.faces.len() > 2 && f.name.is_ascii() && f.letters & cue::fonts::ENGLISH != 0).cloned();
+    let family =
+        app(&mut h).fonts.families.as_ref().unwrap().iter().find(|f| f.faces.len() > 2 && f.name.is_ascii() && f.letters & cue::fonts::ENGLISH != 0).cloned();
     if let Some(f) = family {
         app(&mut h).fonts.search = f.name.clone();
         settle(&mut h);
@@ -385,7 +386,10 @@ fn all_settings_can_be_reset() {
     let a = app(&mut h);
     assert!(!cue::ui::is_light() && a.settings.sizes == fresh.settings.sizes && a.settings.export == fresh.settings.export);
     assert!(!a.settings.light && !a.settings.use_card && !a.settings.no_update_check);
-    assert_eq!((a.volume, a.speed, a.scope, a.settings.export_as, a.language), (fresh.volume, fresh.speed, fresh.scope, fresh.settings.export_as, fresh.language));
+    assert_eq!(
+        (a.volume, a.speed, a.scope, a.settings.export_as, a.language),
+        (fresh.volume, fresh.speed, fresh.scope, fresh.settings.export_as, fresh.language)
+    );
     // Work stays, and the look of this video can be brought back.
     assert_eq!((&a.doc.captions, &a.doc.speakers), (&before.captions, &before.speakers));
     assert_eq!((a.settings.friends.len(), a.settings.recent.len()), (3, 1), "{:?} {:?}", a.settings.friends, a.settings.recent);

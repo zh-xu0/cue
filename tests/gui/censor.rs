@@ -116,7 +116,10 @@ fn words_of_ones_own_can_be_added() {
 #[test]
 fn every_word_is_counted() {
     let script: String = ["fuck this", "FUCKING hell", "you motherfucker", "oh shit", "no poop, no poops", "fuck fuck"]
-        .iter().enumerate().map(|(i, w)| format!("[00:0{i}.00 - 00:0{i}.90] Kai: {w}\n")).collect();
+        .iter()
+        .enumerate()
+        .map(|(i, w)| format!("[00:0{i}.00 - 00:0{i}.90] Kai: {w}\n"))
+        .collect();
     let (mut h, _d, _v) = ready(7, &script);
     click(&mut h, "Censor");
     click(&mut h, "Medium");

@@ -15,13 +15,10 @@ impl App {
                 Picked::Words(f, p) => self.export_words(f, &p),
             }
         }
-        let dropped: Vec<PathBuf> =
-            self.ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        let dropped: Vec<PathBuf> = self.ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !self.locked() {
             // Video first, so a transcript dropped with it is not overwritten.
-            let (text, video): (Vec<_>, Vec<_>) = dropped.into_iter().partition(|p| {
-                TEXTS.contains(&ending(p).as_str())
-            });
+            let (text, video): (Vec<_>, Vec<_>) = dropped.into_iter().partition(|p| TEXTS.contains(&ending(p).as_str()));
             for p in video.iter().chain(&text) {
                 self.open_path(p);
             }

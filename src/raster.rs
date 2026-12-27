@@ -79,10 +79,7 @@ pub fn text(font: &Font, lines: &[String], fs: f32, pad: f32) -> Mask {
             let g = c.and_then(|c| face.glyph_index(c).or((!crate::shape::seen(c)).then(GlyphId::default)));
             // The rasterizer needs outlines to stay inside its bounds.
             let fits = g.and_then(|g| face.glyph_bounding_box(g)).is_some_and(|b| {
-                x + b.x_min as f32 * k >= 0.0
-                    && x + (b.x_max as f32) * k < w as f32
-                    && y - b.y_max as f32 * k >= 0.0
-                    && y - (b.y_min as f32) * k < h as f32
+                x + b.x_min as f32 * k >= 0.0 && x + (b.x_max as f32) * k < w as f32 && y - b.y_max as f32 * k >= 0.0 && y - (b.y_min as f32) * k < h as f32
             });
             if let (Some(g), true) = (g, fits) {
                 let zero = point(0.0, 0.0);

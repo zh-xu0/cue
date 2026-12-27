@@ -60,7 +60,12 @@ fn masks<'a>(app: &'a mut App, p: &Placed, px: f32) -> &'a Masks {
     let sigma = app.doc.style.shadow_blur * fs;
     let st = &app.doc.style;
     let border = if st.outline { st.outline_width * fs } else { 0.0 };
-    let key = MaskKey { lines: p.lines.clone(), size: (fs * 4.0) as u32, blur: if st.shadow { (sigma * 8.0) as u32 } else { u32::MAX }, outline: (border * 8.0) as u32 };
+    let key = MaskKey {
+        lines: p.lines.clone(),
+        size: (fs * 4.0) as u32,
+        blur: if st.shadow { (sigma * 8.0) as u32 } else { u32::MAX },
+        outline: (border * 8.0) as u32,
+    };
     let now = app.ctx.cumulative_pass_nr();
     if app.masks.len() > 64 {
         app.masks.retain(|_, m| m.used + 2 >= now);
@@ -81,14 +86,7 @@ fn masks<'a>(app: &'a mut App, p: &Placed, px: f32) -> &'a Masks {
             let (m, f) = raster::shadow(thick.as_ref().unwrap_or(&all), sigma);
             (upload(ctx, &m), vec2((m.w * f) as f32, (m.h * f) as f32))
         });
-        Masks {
-            size: vec2(text.w as f32, text.h as f32),
-            text: upload(ctx, &text),
-            outline: thick.map(|t| upload(ctx, &t)),
-            shadow,
-            emoji,
-            used: now,
-        }
+        Masks { size: vec2(text.w as f32, text.h as f32), text: upload(ctx, &text), outline: thick.map(|t| upload(ctx, &t)), shadow, emoji, used: now }
     });
     m.used = now;
     m
@@ -140,7 +138,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
         secs + hidden
     };
     let longest = now.iter().map(long).fold(0.0, f64::max);
-    let demo = app.demo.as_ref().map(|d| (d.0.clone(), d.1.elapsed().as_secs_f64())).filter(|d| d.1 < longest && app.player.is_none() && app.drag.is_none() && app.resize.is_none());
+    let demo = app
+        .demo
+        .as_ref()
+        .map(|d| (d.0.clone(), d.1.elapsed().as_secs_f64()))
+        .filter(|d| d.1 < longest && app.player.is_none() && app.drag.is_none() && app.resize.is_none());
     match demo {
         Some(_) => ui.ctx().request_repaint(),
         None => app.demo = None,
@@ -278,7 +280,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, enabled: bool) {
             let c = &app.doc.captions[p.index];
             // Captions that were chosen together move together, and only those.
             let several = chosen.len() > 1 && chosen.contains(&c.id);
-            let scope = if several { Scope::Caption } else if app.selected == Some(c.id) { app.scope } else { app.scope_of(c.id) };
+            let scope = if several {
+                Scope::Caption
+            } else if app.selected == Some(c.id) {
+                app.scope
+            } else {
+                app.scope_of(c.id)
+            };
             let from = match scope {
                 Scope::Caption => [p.x / vw, p.y / vh],
                 _ if c.pos.is_some() => [p.x / vw, (p.y + (p.height() - p.fs) / 2.0) / vh],

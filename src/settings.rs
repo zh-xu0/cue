@@ -115,8 +115,7 @@ impl Settings {
         }
         // CUE 0.1.0 kept the theme and the colours in files of their own.
         let old = |name: &str| std::fs::read(file.with_file_name(name)).ok();
-        let colours: std::collections::BTreeMap<String, [u8; 3]> =
-            old("colours.json").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let colours: std::collections::BTreeMap<String, [u8; 3]> = old("colours.json").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Settings {
             light: old("theme.txt").is_some_and(|t| t.trim_ascii() == b"light"),
             friends: colours.into_iter().filter(|c| !made_up(&c.0)).map(|(name, color)| Friend { name, color }).collect(),
@@ -225,7 +224,11 @@ impl Settings {
     /// Where to continue a video: from the start if it was watched to the end.
     pub fn place(&self, video: &Path, duration: f64) -> f64 {
         let t = self.places.iter().find(|p| p.0 == video).map_or(0.0, |p| p.1);
-        if t < duration - 0.5 { t.max(0.0) } else { 0.0 }
+        if t < duration - 0.5 {
+            t.max(0.0)
+        } else {
+            0.0
+        }
     }
 
     pub fn remember_video(&mut self, path: &Path) {
@@ -238,7 +241,11 @@ impl Settings {
     }
 
     pub fn style(&mut self, w: u32, h: u32) -> &mut Option<Style> {
-        if h > w { &mut self.tall } else { &mut self.wide }
+        if h > w {
+            &mut self.tall
+        } else {
+            &mut self.wide
+        }
     }
 }
 

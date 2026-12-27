@@ -54,7 +54,9 @@ fn set() -> &'static Set {
 /// Characters that are never seen: those that choose between the plain and
 /// coloured form, and marks that come along with text from web pages.
 pub fn hidden(c: char) -> bool {
-    c == COLOUR || c == PLAIN || matches!(c, '\u{200B}' | '\u{200C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{AD}')
+    c == COLOUR
+        || c == PLAIN
+        || matches!(c, '\u{200B}' | '\u{200C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{AD}')
 }
 
 /// One character, or one emoji made of several.
@@ -239,7 +241,8 @@ mod tests {
 
     #[test]
     fn emoji_are_found_whole() {
-        for s in ["😂", "❤️", "❤", "👍🏽", "👨‍👩‍👧‍👦", "🏳️‍🌈", "🇹🇭", "1️⃣", "🫨", "🩷", "☠️", "©️", "❤️‍🔥", "✨", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"] {
+        for s in ["😂", "❤️", "❤", "👍🏽", "👨‍👩‍👧‍👦", "🏳️‍🌈", "🇹🇭", "1️⃣", "🫨", "🩷", "☠️", "©️", "❤️‍🔥", "✨", "🏴󠁧󠁢󠁥󠁮󠁧󠁿"]
+        {
             assert_eq!(split(s), [(s, true)], "{s}");
         }
         assert_eq!(split("a😂😂!"), [("a", false), ("😂", true), ("😂", true), ("!", false)]);

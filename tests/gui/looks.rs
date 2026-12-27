@@ -158,7 +158,8 @@ fn the_sound_is_drawn_in_even_stripes() {
         // Between two lines of the ruler.
         let at = pos2(app(&mut h).timeline.block(1).unwrap().left() - 5.0, (top + bottom) / 2.0);
         let line = pixels(&mut h, at - vec2(50.0, 0.0), at);
-        let starts: Vec<usize> = (1..line.len()).filter(|i| line[*i] != line[0] && line[i - 1] == line[0] || line[*i] == line[0] && line[i - 1] != line[0]).collect();
+        let starts: Vec<usize> =
+            (1..line.len()).filter(|i| line[*i] != line[0] && line[i - 1] == line[0] || line[*i] == line[0] && line[i - 1] != line[0]).collect();
         let widths: Vec<usize> = starts.windows(3).map(|w| w[2] - w[0]).collect();
         assert!(widths.len() > 10 && widths.iter().all(|w| *w == widths[0]), "at {scale}: {widths:?}");
     }
@@ -178,7 +179,13 @@ fn every_message_can_be_read_to_its_end() {
             }
         }
     }
-    let all: Vec<String> = code.split("say(").skip(1).filter_map(|s| s.trim_start_matches("format!(").strip_prefix('"')).map(|s| s.replace("\\\"", "\u{1}")).map(|s| s[..s.find('"').unwrap()].replace('\u{1}', "\"")).collect();
+    let all: Vec<String> = code
+        .split("say(")
+        .skip(1)
+        .filter_map(|s| s.trim_start_matches("format!(").strip_prefix('"'))
+        .map(|s| s.replace("\\\"", "\u{1}"))
+        .map(|s| s[..s.find('"').unwrap()].replace('\u{1}', "\""))
+        .collect();
     assert!(all.len() > 20, "{all:?}");
     let (mut h, _d, _v) = ready(3, TWO);
     // The button of the censor is as wide as it gets.

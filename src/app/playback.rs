@@ -110,7 +110,13 @@ impl App {
     /// Switches the sound off, or on again as loud as it was.
     pub fn mute(&mut self) {
         let was = std::mem::replace(&mut self.muted, self.volume);
-        self.set_volume(if self.volume > 0.0 { 0.0 } else if was > 0.0 { was } else { 1.0 });
+        self.set_volume(if self.volume > 0.0 {
+            0.0
+        } else if was > 0.0 {
+            was
+        } else {
+            1.0
+        });
     }
 
     pub fn stop(&mut self) {

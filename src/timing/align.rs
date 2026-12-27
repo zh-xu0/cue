@@ -7,7 +7,11 @@ fn normal(w: &str) -> String {
     let mut out: Vec<char> = w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
     out.dedup_by(|a, b| a == b && !a.is_ascii_digit());
     let out: String = out.into_iter().collect();
-    if out == "ok" { "okay".into() } else { out }
+    if out == "ok" {
+        "okay".into()
+    } else {
+        out
+    }
 }
 
 /// The longest run of matches with no long silence inside it. A word matched
@@ -24,7 +28,11 @@ fn cluster(hits: Vec<(usize, &Word)>) -> Vec<(usize, &Word)> {
         }
         cur.push(h);
     }
-    if cur.len() >= best.len() { cur } else { best }
+    if cur.len() >= best.len() {
+        cur
+    } else {
+        best
+    }
 }
 
 fn similarity(a: &str, b: &str) -> f32 {
@@ -97,8 +105,7 @@ pub fn align(doc: &mut Doc, heard: &[Word], replace: bool) -> Outcome {
     for (i, c) in doc.captions.iter().enumerate() {
         words.extend(words_of(&c.text).into_iter().map(|w| (i, w)));
     }
-    let ears: Vec<(String, &Word)> =
-        heard.iter().map(|w| (normal(&w.text), w)).filter(|(n, _)| !n.is_empty()).collect();
+    let ears: Vec<(String, &Word)> = heard.iter().map(|w| (normal(&w.text), w)).filter(|(n, _)| !n.is_empty()).collect();
     let (n, m) = (words.len(), ears.len());
     // People repeat themselves, so each pair of different words is compared once.
     let (mine, my_words) = number(words.iter().map(|w| w.1.as_str()));
@@ -152,10 +159,8 @@ pub fn align(doc: &mut Doc, heard: &[Word], replace: bool) -> Outcome {
         if c.span().is_some() && !replace {
             continue;
         }
-        let mine: Vec<Option<usize>> =
-            words.iter().zip(&matched).filter(|((k, _), _)| *k == ci).map(|(_, m)| *m).collect();
-        let hits: Vec<(usize, &Word)> =
-            cluster(mine.iter().enumerate().filter_map(|(p, m)| m.map(|m| (p, ears[m].1))).collect());
+        let mine: Vec<Option<usize>> = words.iter().zip(&matched).filter(|((k, _), _)| *k == ci).map(|(_, m)| *m).collect();
+        let hits: Vec<(usize, &Word)> = cluster(mine.iter().enumerate().filter_map(|(p, m)| m.map(|m| (p, ears[m].1))).collect());
         let ok = !hits.is_empty() && hits.len() * 2 >= mine.len();
         if !ok {
             c.check = true;

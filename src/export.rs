@@ -137,7 +137,14 @@ impl Drop for Job {
 pub fn start(doc: &Doc, font: &Font, info: &VideoInfo, kind: Kind, output: &Path, wake: impl Fn() + Send + 'static) -> Job {
     let state = Arc::new(Mutex::new(State::Running(0.0)));
     let cancel = Arc::new(AtomicBool::new(false));
-    let job = Job { state: state.clone(), cancel: cancel.clone(), output: output.to_path_buf(), kind, without_card: Arc::default(), since: Arc::new(Mutex::new(Instant::now())) };
+    let job = Job {
+        state: state.clone(),
+        cancel: cancel.clone(),
+        output: output.to_path_buf(),
+        kind,
+        without_card: Arc::default(),
+        since: Arc::new(Mutex::new(Instant::now())),
+    };
     let (without_card, since) = (job.without_card.clone(), job.since.clone());
     let (doc, font, info, output) = (doc.clone(), font.clone(), info.clone(), output.to_path_buf());
     std::thread::spawn(move || {
@@ -204,8 +211,13 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// Returns where the file is, or none if cancelled. It appears only once it is
 /// complete, under another name if the chosen one is in use.
 pub fn run(
-    doc: &Doc, font: &Font, info: &VideoInfo, kind: Kind, output: &Path,
-    cancel: &AtomicBool, progress: impl Fn(f32),
+    doc: &Doc,
+    font: &Font,
+    info: &VideoInfo,
+    kind: Kind,
+    output: &Path,
+    cancel: &AtomicBool,
+    progress: impl Fn(f32),
 ) -> Result<Option<PathBuf>, String> {
     let output = tools::absolute(output);
     if same_file(&info.path, &output) {
@@ -413,7 +425,14 @@ fn args(c: &mut Command, info: &VideoInfo, kind: Kind, even: &str, pictures: Pic
                 Format::ProRes => ("format=yuv422p10le,".into(), "yuv422p10le"),
             };
             // Recordings of a screen may be stored as red, green and blue.
-            let before = if info.is_rgb() { format!("scale=out_color_matrix=bt709:out_range=tv,format={},{USUAL},", if v.format == Format::ProRes || info.deep() && v.format == Format::H265 { "yuv422p10le" } else { "yuv420p" }) } else { before };
+            let before = if info.is_rgb() {
+                format!(
+                    "scale=out_color_matrix=bt709:out_range=tv,format={},{USUAL},",
+                    if v.format == Format::ProRes || info.deep() && v.format == Format::H265 { "yuv422p10le" } else { "yuv420p" }
+                )
+            } else {
+                before
+            };
             c.arg("-vf").arg(format!("{filled}{}{before}{ASS},{whole},format={after}", info.prepare()));
             c.args(encoder(v, info.deep()));
             if v.format == Format::ProRes {
@@ -440,10 +459,7 @@ fn args(c: &mut Command, info: &VideoInfo, kind: Kind, even: &str, pictures: Pic
             }
         }
         Kind::Overlay => {
-            let src = format!(
-                "color=c=black@0:s={}x{}:r={}:d={:.6},format=gbrap",
-                info.width, info.height, even, info.duration
-            );
+            let src = format!("color=c=black@0:s={}x{}:r={}:d={:.6},format=gbrap", info.width, info.height, even, info.duration);
             // Not in `src`: ffmpeg would make its times begin at 0 again.
             let part = match pictures {
                 Pictures::Only(from, to) => format!("trim=start_frame={from}{},", to.map_or(String::new(), |to| format!(":end_frame={to}"))),
@@ -452,8 +468,10 @@ fn args(c: &mut Command, info: &VideoInfo, kind: Kind, even: &str, pictures: Pic
             let multiplied = if knows_alpha_mode() { "setparams=alpha_mode=premultiplied," } else { "" };
             // Blending onto clear black gives premultiplied colour; editors expect
             // straight alpha in ProRes 4444, otherwise edges go dark.
-            let vf = format!("{part}{ASS}:alpha=1,{multiplied}unpremultiply=inplace=1,\
-                 scale=out_color_matrix=bt709:out_range=tv,format=yuva444p10le,{USUAL},setpts=PTS-STARTPTS");
+            let vf = format!(
+                "{part}{ASS}:alpha=1,{multiplied}unpremultiply=inplace=1,\
+                 scale=out_color_matrix=bt709:out_range=tv,format=yuva444p10le,{USUAL},setpts=PTS-STARTPTS"
+            );
             // With the rate again, or FFmpeg 7 forgets how long the last picture is.
             c.args(["-f", "lavfi", "-i", &src, "-vf", &vf, "-r", even]);
             // 4 is 4444, which has transparency.

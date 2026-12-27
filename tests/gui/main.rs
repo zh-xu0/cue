@@ -742,11 +742,8 @@ fn model_download_shows_amount_and_speed() {
 
 #[test]
 fn system_clipboard_and_links_are_built_in() {
-    let out = Command::new(env!("CARGO"))
-        .args(["tree", "--offline", "-e", "normal", "--prefix", "none"])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .unwrap();
+    let out =
+        Command::new(env!("CARGO")).args(["tree", "--offline", "-e", "normal", "--prefix", "none"]).current_dir(env!("CARGO_MANIFEST_DIR")).output().unwrap();
     let tree = String::from_utf8_lossy(&out.stdout);
     for lib in ["arboard ", "webbrowser "] {
         assert!(tree.contains(lib), "missing {lib}");

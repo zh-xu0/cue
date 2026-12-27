@@ -127,10 +127,12 @@ fn the_export_says_how_far_it_is() {
     assert!(asked(&h).contains(&ViewportCommand::Title("Export finished - CUE".into())));
     h.step();
     h.get_by_label("Close").click();
-    let titles: Vec<ViewportCommand> = (0..4).flat_map(|_| {
-        h.step();
-        asked(&h)
-    }).collect();
+    let titles: Vec<ViewportCommand> = (0..4)
+        .flat_map(|_| {
+            h.step();
+            asked(&h)
+        })
+        .collect();
     assert_eq!(titles, [ViewportCommand::Title("CUE".into())]);
 }
 
@@ -311,7 +313,8 @@ fn escape_only_ends_typing_and_keeps_the_caption_chosen() {
 
 #[test]
 fn chosen_captions_are_joined_with_each_other() {
-    let (mut h, _d, _v) = ready(6, "[00:00.50 - 00:01.00] Kai: one\n[00:01.50 - 00:02.00] Kai: two\n[00:02.50 - 00:03.00] Zach: no\n[00:04.50 - 00:05.00] Kai: three\n");
+    let (mut h, _d, _v) =
+        ready(6, "[00:00.50 - 00:01.00] Kai: one\n[00:01.50 - 00:02.00] Kai: two\n[00:02.50 - 00:03.00] Zach: no\n[00:04.50 - 00:05.00] Kai: three\n");
     let id: Vec<u64> = (0..4).map(|i| app_id(&mut h, i)).collect();
     app(&mut h).select_only(Some(id[3]));
     app(&mut h).choose(id[0], Modifiers::COMMAND);
@@ -492,7 +495,8 @@ fn somebody_with_captions_has_a_bin_that_explains_itself() {
 
 #[test]
 fn captions_of_one_person_at_the_same_time_are_all_seen() {
-    let script = "[00:00.50 - 00:01.50] Kai: we need money\n[00:01.00 - 00:02.00] Kai: no money\n[00:02.00 - 00:02.80] Kai: give it\n[00:01.00 - 00:02.00] Zach: what\n";
+    let script =
+        "[00:00.50 - 00:01.50] Kai: we need money\n[00:01.00 - 00:02.00] Kai: no money\n[00:02.00 - 00:02.80] Kai: give it\n[00:01.00 - 00:02.00] Zach: what\n";
     let (mut h, _d, _v) = ready(3, script);
     let block = |h: &mut H, text: &str| {
         let id = app(h).doc.captions.iter().find(|c| c.text == text).unwrap().id;

@@ -103,10 +103,28 @@ pub fn listen(info: &VideoInfo, model: Model, language: &'static str, task: Task
 
 /// Languages offered in the app, with Whisper's codes.
 pub const LANGUAGES: &[(&str, &str)] = &[
-    ("auto", "Detect language"), ("en", "English"), ("ar", "Arabic"), ("zh", "Chinese"), ("nl", "Dutch"),
-    ("tl", "Filipino"), ("fr", "French"), ("de", "German"), ("hi", "Hindi"), ("id", "Indonesian"), ("it", "Italian"),
-    ("ja", "Japanese"), ("ko", "Korean"), ("ms", "Malay"), ("pl", "Polish"), ("pt", "Portuguese"), ("ru", "Russian"),
-    ("es", "Spanish"), ("th", "Thai"), ("tr", "Turkish"), ("uk", "Ukrainian"), ("vi", "Vietnamese"),
+    ("auto", "Detect language"),
+    ("en", "English"),
+    ("ar", "Arabic"),
+    ("zh", "Chinese"),
+    ("nl", "Dutch"),
+    ("tl", "Filipino"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("hi", "Hindi"),
+    ("id", "Indonesian"),
+    ("it", "Italian"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("ms", "Malay"),
+    ("pl", "Polish"),
+    ("pt", "Portuguese"),
+    ("ru", "Russian"),
+    ("es", "Spanish"),
+    ("th", "Thai"),
+    ("tr", "Turkish"),
+    ("uk", "Ukrainian"),
+    ("vi", "Vietnamese"),
 ];
 
 /// Letters from scripts that do not put spaces between words.
@@ -144,9 +162,6 @@ mod testing {
         d
     }
     pub fn heard(s: &str) -> Vec<Word> {
-        s.split_whitespace()
-            .enumerate()
-            .map(|(i, w)| Word { text: w.into(), joined: false, start: i as f64 * 0.5, end: i as f64 * 0.5 + 0.4 })
-            .collect()
+        s.split_whitespace().enumerate().map(|(i, w)| Word { text: w.into(), joined: false, start: i as f64 * 0.5, end: i as f64 * 0.5 + 0.4 }).collect()
     }
 }

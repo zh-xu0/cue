@@ -121,35 +121,43 @@ fn blank(ui: &egui::Ui, font: &Font, text: &str, lines: &[String], fs: f32) -> (
     let half = rows.iter().map(|r| (long(r) - r.width / 2.0).max(r.width / 2.0)).fold(0.0, f32::max);
     let (mut done, mut after, mut bottom) = (0, 0, fs);
     let count = rows.len();
-    let placed = rows.into_iter().enumerate().map(|(i, r)| {
-        let (y, tall) = match r.line {
-            Some(_) => {
-                done += 1;
-                ((before + done - 1) as f32, 1.0)
-            }
-            None if done == 0 && shown > 0 => (i as f32, 1.0),
-            // The caption leaves out an empty line between two others.
-            None if done < shown => ((before + done) as f32 - 0.1, 0.2),
-            None => {
-                after += 1;
-                ((before + shown + after - 1) as f32, 1.0)
-            }
-        };
-        let mut row = (*mould.rows[0].row).clone();
-        let glyph = row.glyphs[0];
-        row.visuals = Default::default();
-        row.size = vec2(long(&r), tall * fs);
-        row.glyphs = r.chars.iter().map(|&(chr, [a, b])| {
-            let mut g = glyph;
-            (g.chr, g.pos, g.advance_width, g.line_height) = (chr, pos2(a, 0.0), b - a, tall * fs);
-            (g.font_ascent, g.font_height, g.first_vertex) = (0.0, tall * fs, 0);
-            g
-        }).collect();
-        bottom = f32::max(bottom, (y + tall) * fs);
-        let mut place = mould.rows[0].clone();
-        (place.pos, place.row, place.ends_with_newline) = (pos2(half - r.width / 2.0, y * fs), Arc::new(row), r.last && i + 1 < count);
-        place
-    }).collect();
+    let placed = rows
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let (y, tall) = match r.line {
+                Some(_) => {
+                    done += 1;
+                    ((before + done - 1) as f32, 1.0)
+                }
+                None if done == 0 && shown > 0 => (i as f32, 1.0),
+                // The caption leaves out an empty line between two others.
+                None if done < shown => ((before + done) as f32 - 0.1, 0.2),
+                None => {
+                    after += 1;
+                    ((before + shown + after - 1) as f32, 1.0)
+                }
+            };
+            let mut row = (*mould.rows[0].row).clone();
+            let glyph = row.glyphs[0];
+            row.visuals = Default::default();
+            row.size = vec2(long(&r), tall * fs);
+            row.glyphs = r
+                .chars
+                .iter()
+                .map(|&(chr, [a, b])| {
+                    let mut g = glyph;
+                    (g.chr, g.pos, g.advance_width, g.line_height) = (chr, pos2(a, 0.0), b - a, tall * fs);
+                    (g.font_ascent, g.font_height, g.first_vertex) = (0.0, tall * fs, 0);
+                    g
+                })
+                .collect();
+            bottom = f32::max(bottom, (y + tall) * fs);
+            let mut place = mould.rows[0].clone();
+            (place.pos, place.row, place.ends_with_newline) = (pos2(half - r.width / 2.0, y * fs), Arc::new(row), r.last && i + 1 < count);
+            place
+        })
+        .collect();
     galley.rows = placed;
     galley.job = Arc::new(LayoutJob::simple(text.into(), FontId::proportional(12.0), Color32::TRANSPARENT, f32::INFINITY));
     galley.rect = Rect::from_min_size(Pos2::ZERO, vec2(2.0 * half, bottom));
@@ -199,25 +207,27 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, view: Rect, k: f32, p: &Placed) ->
         let lines = layout::place(&alone, &font, w, h).pop().map_or(Vec::new(), |p| p.lines);
         blank(ui, &font, text.as_str(), &lines, fs).0
     };
-    let out = ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-        ui.set_clip_rect(ui.clip_rect().intersect(view));
-        let v = ui.visuals_mut();
-        // Over the letters, which can have any colour, but are often white.
-        v.selection.bg_fill = Color32::from_rgba_unmultiplied(30, 100, 255, 130);
-        // The cursor is drawn below, so that it shows on any picture.
-        v.text_cursor.stroke = Stroke::NONE;
-        TextEdit::multiline(&mut text)
-            .id(field)
-            .frame(egui::Frame::NONE)
-            .font(FontId::proportional(6.0))
-            .desired_rows(1)
-            .desired_width(area.width())
-            .align(egui::Align2::CENTER_TOP)
-            // Enter is done, Shift+Enter starts a new line, as in the other box.
-            .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
-            .layouter(&mut layouter)
-            .show(ui)
-    }).inner;
+    let out = ui
+        .scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(view));
+            let v = ui.visuals_mut();
+            // Over the letters, which can have any colour, but are often white.
+            v.selection.bg_fill = Color32::from_rgba_unmultiplied(30, 100, 255, 130);
+            // The cursor is drawn below, so that it shows on any picture.
+            v.text_cursor.stroke = Stroke::NONE;
+            TextEdit::multiline(&mut text)
+                .id(field)
+                .frame(egui::Frame::NONE)
+                .font(FontId::proportional(6.0))
+                .desired_rows(1)
+                .desired_width(area.width())
+                .align(egui::Align2::CENTER_TOP)
+                // Enter is done, Shift+Enter starts a new line, as in the other box.
+                .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
+                .layouter(&mut layouter)
+                .show(ui)
+        })
+        .inner;
     let changed = out.response.changed();
     let focus = out.response.has_focus();
     let now = ui.input(|i| i.time);

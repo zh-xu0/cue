@@ -101,7 +101,8 @@ fn changes(font: &Font, text: &str) -> bool {
         let script = p.chars().map(|c| c.script()).find(|s| !matches!(s, Script::Common | Script::Inherited)).unwrap_or(Script::Common);
         let Some(b) = shaped(font, p, script, false) else { return false };
         let same = |c: char, g: &harfrust::GlyphInfo, at: &harfrust::GlyphPosition| {
-            face.glyph_index(c).is_some_and(|own| own.0 as u32 == g.glyph_id && face.glyph_hor_advance(own) == u16::try_from(at.x_advance).ok()) && (at.x_offset, at.y_offset) == (0, 0)
+            face.glyph_index(c).is_some_and(|own| own.0 as u32 == g.glyph_id && face.glyph_hor_advance(own) == u16::try_from(at.x_advance).ok())
+                && (at.x_offset, at.y_offset) == (0, 0)
         };
         b.glyph_infos().len() != p.chars().count() || !p.chars().zip(b.glyph_infos().iter().zip(b.glyph_positions())).all(|(c, (g, at))| same(c, g, at))
     })
@@ -268,9 +269,9 @@ impl Line {
 
 /// Tried after the font that the system suggests.
 const OTHERS: [&str; 20] = [
-    "Segoe UI Symbol", "Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Sans Symbols2", "Noto Sans Math", "Segoe UI", "Tahoma", "Arial",
-    "Leelawadee UI", "Nirmala UI", "Ebrima", "Gadugi", "Microsoft YaHei", "Yu Gothic", "Meiryo", "Malgun Gothic", "Noto Sans CJK SC",
-    "Noto Sans CJK JP", "DejaVu Sans", "Arial Unicode MS",
+    "Segoe UI Symbol", "Noto Sans Symbols", "Noto Sans Symbols 2", "Noto Sans Symbols2", "Noto Sans Math", "Segoe UI", "Tahoma", "Arial", "Leelawadee UI",
+    "Nirmala UI", "Ebrima", "Gadugi", "Microsoft YaHei", "Yu Gothic", "Meiryo", "Malgun Gothic", "Noto Sans CJK SC", "Noto Sans CJK JP", "DejaVu Sans",
+    "Arial Unicode MS",
 ];
 
 /// The fonts that can stand in for another, looked for once.
@@ -477,7 +478,17 @@ mod tests {
         // A build without optimisation is many times slower, so it does less.
         for i in 0..if cfg!(debug_assertions) { 100 } else { 2000 } {
             let text = format!("we did not find any of the {i} fish in office number {}", i * 7);
-            d.captions.push(crate::model::Caption { id: i, speaker: who, text, start: Some(i as f64), end: Some(i as f64 + 1.0), pos: None, scale: None, check: false, effects: Vec::new() });
+            d.captions.push(crate::model::Caption {
+                id: i,
+                speaker: who,
+                text,
+                start: Some(i as f64),
+                end: Some(i as f64 + 1.0),
+                pos: None,
+                scale: None,
+                check: false,
+                effects: Vec::new(),
+            });
         }
         for font in crate::font::INCLUDED {
             let (font, mut wraps) = (Font::open(std::path::Path::new(font.1)).unwrap(), Wraps::default());
@@ -495,7 +506,17 @@ mod tests {
         let who = d.speaker_index("A");
         for i in 0..2000 {
             let text = format!("\u{E27}\u{E31}\u{E19}\u{E19}\u{E35}\u{E49}\u{E40}\u{E23}\u{E32}\u{E44}\u{E1B}\u{E17}\u{E30}\u{E40}\u{E25}\u{E01}\u{E31}\u{E1A}\u{E40}\u{E1E}\u{E37}\u{E48}\u{E2D}\u{E19} {i}");
-            d.captions.push(crate::model::Caption { id: i, speaker: who, text, start: Some(i as f64), end: Some(i as f64 + 1.0), pos: None, scale: None, check: false, effects: Vec::new() });
+            d.captions.push(crate::model::Caption {
+                id: i,
+                speaker: who,
+                text,
+                start: Some(i as f64),
+                end: Some(i as f64 + 1.0),
+                pos: None,
+                scale: None,
+                check: false,
+                effects: Vec::new(),
+            });
         }
         let (font, mut wraps) = (Font::bundled(), Wraps::default());
         let clock = std::time::Instant::now();

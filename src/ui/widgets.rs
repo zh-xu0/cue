@@ -1,7 +1,7 @@
 //! The controls the panels and windows are built from.
 use super::icons::{self, Icon};
 use super::*;
-use eframe::egui::{Align2, Response, StrokeKind, WidgetInfo, Role};
+use eframe::egui::{Align2, Response, Role, StrokeKind, WidgetInfo};
 
 pub fn heading(ui: &mut egui::Ui, text: &str) {
     ui.label(bold(text, 18.0));
@@ -60,7 +60,11 @@ pub fn plain(text: &str) -> egui::Button<'static> {
 }
 
 fn dim(ui: &egui::Ui, c: Color32) -> Color32 {
-    if ui.is_enabled() { c } else { c.gamma_multiply(0.5) }
+    if ui.is_enabled() {
+        c
+    } else {
+        c.gamma_multiply(0.5)
+    }
 }
 
 /// Draws an icon, fainter if it cannot be used. Its parts lie over each other,
@@ -377,7 +381,11 @@ pub fn colour_dot(ui: &mut egui::Ui, color: &mut [u8; 3], inside: &str, tip: &st
 /// Black or white, whichever can be read on this colour.
 pub fn on_colour(c: [u8; 3]) -> Color32 {
     let on = |ink| contrast(ink, rgb(c));
-    if on(ON_ACCENT) >= on(Color32::WHITE) { ON_ACCENT } else { Color32::WHITE }
+    if on(ON_ACCENT) >= on(Color32::WHITE) {
+        ON_ACCENT
+    } else {
+        Color32::WHITE
+    }
 }
 
 /// The quick colours. `of` says what they colour, for screen readers.

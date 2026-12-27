@@ -255,14 +255,11 @@ pub fn button(app: &mut App, ui: &mut egui::Ui) {
     let Some(family) = family.filter(|f| f.faces.len() > 1) else { return };
     labelled(ui, "Weight", |ui| {
         let face = family.faces.iter().find(|f| Some(&f.font) == now.as_ref());
-        let list = egui::ComboBox::from_id_salt("weight")
-            .selected_text(face.map_or("", |f| f.name.as_str()))
-            .width(ui.available_width())
-            .show_ui(ui, |ui| {
-                for f in &family.faces {
-                    ui.selectable_value(&mut app.doc.style.font, Some(f.font.clone()), &f.name);
-                }
-            });
+        let list = egui::ComboBox::from_id_salt("weight").selected_text(face.map_or("", |f| f.name.as_str())).width(ui.available_width()).show_ui(ui, |ui| {
+            for f in &family.faces {
+                ui.selectable_value(&mut app.doc.style.font, Some(f.font.clone()), &f.name);
+            }
+        });
         named(list.response, "Weight");
     });
 }

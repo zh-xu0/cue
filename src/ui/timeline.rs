@@ -92,8 +92,19 @@ impl Timeline {
 impl Default for Timeline {
     fn default() -> Self {
         Timeline {
-            zoom: 0.0, scroll: 0.0, down: 0.0, drag: None, scrubbing: false, ignore: false, blocks: Vec::new(), span: 0.0, width: 0.0,
-            handle: Rect::ZERO, hold: None, top: 0.0, was: (0.0, false),
+            zoom: 0.0,
+            scroll: 0.0,
+            down: 0.0,
+            drag: None,
+            scrubbing: false,
+            ignore: false,
+            blocks: Vec::new(),
+            span: 0.0,
+            width: 0.0,
+            handle: Rect::ZERO,
+            hold: None,
+            top: 0.0,
+            was: (0.0, false),
         }
     }
 }
@@ -219,10 +230,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     wave(app, &ui.painter_at(track.intersect(Rect::everything_below(rect.top() + RULER))), scroll, span);
 
     // Ruler
-    let step = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0]
-        .into_iter()
-        .find(|s| *s as f32 * pps > 70.0)
-        .unwrap_or(1800.0);
+    let step = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0].into_iter().find(|s| *s as f32 * pps > 70.0).unwrap_or(1800.0);
     let mut n = (scroll / step).floor();
     while n * step <= scroll + span {
         let x = x_of(n * step);

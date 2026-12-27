@@ -1,9 +1,9 @@
 //! Font loading and the metrics libass uses, so preview and export agree.
 use crate::emoji::{self, Seg};
 use crate::shape::{self, Line};
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use ttf_parser::{name_id, Face, GlyphId};
 
@@ -193,15 +193,9 @@ impl Font {
                     .filter_map(|n| n.to_string())
                     .find(|n| !n.is_empty() && !n.contains(','))
             };
-            let family = names(name_id::FAMILY)
-                .or_else(|| names(name_id::FULL_NAME))
-                .ok_or("the font has no readable name")?;
+            let family = names(name_id::FAMILY).or_else(|| names(name_id::FULL_NAME)).ok_or("the font has no readable name")?;
             // libass sizes text by the OS/2 "win" metrics, falling back to hhea.
-            let win = face
-                .tables()
-                .os2
-                .map(|o| (o.windows_ascender() as f32, -o.windows_descender() as f32))
-                .filter(|(a, d)| a + d > 0.0);
+            let win = face.tables().os2.map(|o| (o.windows_ascender() as f32, -o.windows_descender() as f32)).filter(|(a, d)| a + d > 0.0);
             let (a, d) = win.unwrap_or((face.ascender() as f32, -face.descender() as f32));
             if a + d <= 0.0 {
                 return Err("the font has no usable size information".into());
@@ -313,7 +307,9 @@ impl Font {
             for gsub in face.tables().gsub.iter() {
                 let wanted = gsub.features.into_iter().filter(|f| RULES.contains(&&f.tag.to_bytes()));
                 let lookups: std::collections::BTreeSet<u16> = wanted.flat_map(|f| f.lookup_indices).collect();
-                for table in lookups.into_iter().filter_map(|i| gsub.lookups.get(i)).flat_map(|l| l.subtables.into_iter::<ttf_parser::gsub::SubstitutionSubtable>()) {
+                for table in
+                    lookups.into_iter().filter_map(|i| gsub.lookups.get(i)).flat_map(|l| l.subtables.into_iter::<ttf_parser::gsub::SubstitutionSubtable>())
+                {
                     match table.coverage() {
                         Coverage::Format1 { glyphs } => all.extend(glyphs.into_iter().map(|g| g.0)),
                         Coverage::Format2 { records } => all.extend(records.into_iter().flat_map(|r| r.start.0..=r.end.0)),
@@ -360,7 +356,11 @@ impl Font {
         }
         let found = |l: &str| self.shaped(l, false).is_some_and(|l| l.whole);
         // Line by line, as each is remembered.
-        if text.split('\n').filter(|l| shape::needed(self, l)).all(found) { Lacks::Some } else { Lacks::All }
+        if text.split('\n').filter(|l| shape::needed(self, l)).all(found) {
+            Lacks::Some
+        } else {
+            Lacks::All
+        }
     }
 
     /// The outlines of a caption's letters around its centre, in pixels. None if

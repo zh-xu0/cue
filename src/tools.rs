@@ -179,9 +179,7 @@ pub fn tie(_c: &std::process::Child) {
 
 pub fn available(name: &str) -> bool {
     let p = find(name);
-    p.components().count() > 1
-        || std::env::var_os("PATH")
-            .is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(&p).is_file()))
+    p.components().count() > 1 || std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(&p).is_file()))
 }
 
 /// The size of a file in round numbers: "0.8 GB" or "330 MB".
@@ -218,11 +216,7 @@ pub fn no_temp(e: &std::io::Error) -> String {
 /// Per-user folder for the speech models and everything CUE remembers.
 pub fn data_dir() -> PathBuf {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let base = if cfg!(windows) {
-        var("LOCALAPPDATA")
-    } else {
-        var("XDG_DATA_HOME").or_else(|| var("HOME").map(|h| h.join(".local/share")))
-    };
+    let base = if cfg!(windows) { var("LOCALAPPDATA") } else { var("XDG_DATA_HOME").or_else(|| var("HOME").map(|h| h.join(".local/share"))) };
     base.unwrap_or_else(std::env::temp_dir).join("CUE")
 }
 
@@ -234,14 +228,8 @@ impl TempDir {
         Self::inside(&std::env::temp_dir())
     }
     pub fn inside(folder: &Path) -> std::io::Result<Self> {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.subsec_nanos());
-        let p = folder.join(format!(
-            "cue-{}-{}-{nanos}",
-            std::process::id(),
-            number()
-        ));
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let p = folder.join(format!("cue-{}-{}-{nanos}", std::process::id(), number()));
         std::fs::create_dir(&p)?;
         Ok(TempDir(p))
     }
@@ -325,8 +313,10 @@ mod tests {
     fn the_time_that_is_left_is_told_in_words() {
         assert_eq!(time_left(0.5, 1.0), None);
         for (done, secs, text) in [
-            (0.9, 60.0, "less than a minute left"), (0.5, 60.0, "about 1 minute left"),
-            (0.25, 60.0, "about 3 minutes left"), (0.01, 120.0, "about 3 hours left"),
+            (0.9, 60.0, "less than a minute left"),
+            (0.5, 60.0, "about 1 minute left"),
+            (0.25, 60.0, "about 3 minutes left"),
+            (0.01, 120.0, "about 3 hours left"),
         ] {
             assert_eq!(time_left(done, secs).as_deref(), Some(text));
         }
@@ -339,7 +329,11 @@ mod tests {
             let names = ["somebody-else.part", "cue-1-2-3", "cue-letters", "new.part"];
             for n in names {
                 let p = dir.path().join(n);
-                if n.ends_with(".part") { std::fs::write(&p, "x").unwrap() } else { std::fs::create_dir(&p).unwrap() }
+                if n.ends_with(".part") {
+                    std::fs::write(&p, "x").unwrap()
+                } else {
+                    std::fs::create_dir(&p).unwrap()
+                }
                 if n != "new.part" {
                     age(&p, 5);
                 }

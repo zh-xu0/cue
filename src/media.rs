@@ -75,9 +75,7 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
     }
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
     let streams = v["streams"].as_array().cloned().unwrap_or_default();
-    let of = |kind: &str| {
-        streams.iter().find(|s| s["codec_type"] == kind && s["disposition"]["attached_pic"] != 1)
-    };
+    let of = |kind: &str| streams.iter().find(|s| s["codec_type"] == kind && s["disposition"]["attached_pic"] != 1);
     let s = of("video").ok_or_else(|| match of("audio") {
         Some(_) => "This file has only sound in it. CUE needs a video.".to_string(),
         None => cannot_open(&path, "No video was found in it."),
@@ -93,12 +91,13 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
     let stretch = (shape - 1.0).abs() > 0.005;
     if stretch {
         let even = |v: f64| ((v / 2.0).round() as u32 * 2).max(2);
-        if shape > 1.0 { width = even(width as f64 * shape) } else { height = even(height as f64 / shape) }
+        if shape > 1.0 {
+            width = even(width as f64 * shape)
+        } else {
+            height = even(height as f64 / shape)
+        }
     }
-    let rotation = s["side_data_list"]
-        .as_array()
-        .and_then(|l| l.iter().find_map(|d| d["rotation"].as_f64()))
-        .unwrap_or(0.0);
+    let rotation = s["side_data_list"].as_array().and_then(|l| l.iter().find_map(|d| d["rotation"].as_f64())).unwrap_or(0.0);
     if (rotation.abs() as i64) % 180 == 90 {
         std::mem::swap(&mut width, &mut height); // phone video; ffmpeg turns it upright
     }
@@ -145,8 +144,7 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
     // People may go on talking after the last picture that was saved.
     let whole = secs(&v["format"]["duration"]).filter(|w| uneven && !mkv && *w > duration + 0.5);
     let duration = whole.unwrap_or(duration);
-    let tracks: Vec<String> =
-        streams.iter().filter(|s| s["codec_type"] == "audio").map(|s| s["codec_name"].as_str().unwrap_or("").to_string()).collect();
+    let tracks: Vec<String> = streams.iter().filter(|s| s["codec_type"] == "audio").map(|s| s["codec_name"].as_str().unwrap_or("").to_string()).collect();
     let title = |s: &serde_json::Value| s["tags"]["title"].as_str().or(s["tags"]["TITLE"].as_str()).unwrap_or("").trim().to_string();
     let track_names = streams.iter().filter(|s| s["codec_type"] == "audio").map(title).collect();
     let sound = tracks.iter().position(|t| readable(t));
@@ -196,7 +194,11 @@ pub fn one_by_one(rate: &str) -> String {
 /// hair slower than a whole number.
 fn usual(fps: f64, american: bool) -> (f64, String) {
     let whole = [24.0, 25.0, 30.0, 50.0, 60.0, 120.0].into_iter().min_by(|a: &f64, b| (a / fps).ln().abs().total_cmp(&(b / fps).ln().abs())).unwrap();
-    if american { (whole / 1.001, format!("{whole}000/1001")) } else { (whole, format!("{whole}/1")) }
+    if american {
+        (whole / 1.001, format!("{whole}000/1001"))
+    } else {
+        (whole, format!("{whole}/1"))
+    }
 }
 
 /// How the pictures of a video come.
@@ -294,7 +296,11 @@ impl VideoInfo {
     /// Pictures a second while something moves. The average is less if the
     /// recorder saves none while the screen stands still.
     pub fn pictures(&self) -> f64 {
-        if self.uneven { rate(&self.steady).unwrap_or(30.0) } else { self.fps }
+        if self.uneven {
+            rate(&self.steady).unwrap_or(30.0)
+        } else {
+            self.fps
+        }
     }
 
     /// Has ffmpeg open the video at time `t`. What this returns goes in front
@@ -312,7 +318,11 @@ impl VideoInfo {
         c.arg("-i").arg(&self.path);
         let cut = t - from;
         let (picture, sound) = (format!("trim=start={cut:.6},setpts=PTS-{cut:.6}/TB,"), format!("atrim=start={cut:.6},asetpts=PTS-{cut:.6}/TB,"));
-        if cut > 0.0 { (picture, sound) } else { Default::default() }
+        if cut > 0.0 {
+            (picture, sound)
+        } else {
+            Default::default()
+        }
     }
 
     /// Has ffmpeg open a video in which a picture may be on the screen for long.
@@ -369,14 +379,14 @@ impl VideoInfo {
 pub fn to_hdr(curve: &str, rgb: [u8; 3]) -> [u8; 3] {
     let [r, g, b] = rgb.map(|v| {
         let v = v as f32 / 255.0;
-        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
     });
     // From the colours of ordinary video to the wider ones of HDR (BT.2087).
-    let wide = [
-        0.6274 * r + 0.3293 * g + 0.0433 * b,
-        0.0691 * r + 0.9195 * g + 0.0114 * b,
-        0.0164 * r + 0.0880 * g + 0.8956 * b,
-    ];
+    let wide = [0.6274 * r + 0.3293 * g + 0.0433 * b, 0.0691 * r + 0.9195 * g + 0.0114 * b, 0.0164 * r + 0.0880 * g + 0.8956 * b];
     wide.map(|v| {
         // White becomes 203 nits, the usual level for text (BT.2408).
         let code = if curve == "smpte2084" {
@@ -384,7 +394,11 @@ pub fn to_hdr(curve: &str, rgb: [u8; 3]) -> [u8; 3] {
             ((0.835_937_5 + 18.851_563 * p) / (1.0 + 18.6875 * p)).powf(78.84375)
         } else {
             let v = v * 0.265;
-            if v <= 1.0 / 12.0 { (3.0 * v).sqrt() } else { 0.178_832_77 * (12.0 * v - 0.284_668_92).ln() + 0.559_910_7 }
+            if v <= 1.0 / 12.0 {
+                (3.0 * v).sqrt()
+            } else {
+                0.178_832_77 * (12.0 * v - 0.284_668_92).ln() + 0.559_910_7
+            }
         };
         (code.clamp(0.0, 1.0) * 255.0).round() as u8
     })
@@ -1063,7 +1077,12 @@ impl Reel {
         let (at, early, tell) = if info.gappy { (from, 0.002, "showinfo=checksum=0,") } else { ((from - 1.0 / info.fps + 0.001).max(0.0), 0.001, "") };
         let (cut, _) = info.open_at(&mut cmd, at);
         let time = format!("settb=AVTB,setpts=PTS-{:.6}/TB,", from - at + early);
-        let filters = format!("{cut}{tell}{time}{}fps={fps}:start_time=0:round=up{}scale={w}:{h}:flags=bilinear,{}null", info.prepare(), one_by_one(&fps.to_string()), info.flatten());
+        let filters = format!(
+            "{cut}{tell}{time}{}fps={fps}:start_time=0:round=up{}scale={w}:{h}:flags=bilinear,{}null",
+            info.prepare(),
+            one_by_one(&fps.to_string()),
+            info.flatten()
+        );
         cmd.args(["-map", "0:v:0", "-vf", &filters, "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
             .stdin(Stdio::null())
             .stderr(if info.gappy { Stdio::piped() } else { Stdio::null() })
@@ -1704,7 +1723,11 @@ pub(crate) mod tests {
     fn a_card_that_does_not_work_is_left_alone() {
         let dir = tools::TempDir::new().unwrap();
         let path = dir.path().join("n.mp4");
-        let ok = tools::command("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=3", "-pix_fmt", "yuv420p"]).arg(&path).status().unwrap();
+        let ok = tools::command("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=3", "-pix_fmt", "yuv420p"])
+            .arg(&path)
+            .status()
+            .unwrap();
         assert!(ok.success());
         let info = probe(&path).unwrap();
         assert!(!info.heavy() && VideoInfo { width: 3840, height: 2160, fps: 60.0, ..info.clone() }.heavy());
