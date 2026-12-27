@@ -72,7 +72,7 @@ const LATTE: Colours = Colours {
     ink: hex(0xdce0e8),         // crust
     raised: hex(0xccd0da),      // surface0
     hover: hex(0xbcc0cc),       // surface1
-    press: hex(0xacb0be),       // surface2
+    press: hex(0xc4c8d3),       // mix: surface0 and surface1
     rail: hex(0x84879a),        // mix: overlay1 and overlay2
     text: hex(0x4c4f69),        // text
     muted: hex(0x5c5f77),       // subtext1
@@ -169,7 +169,7 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
 pub fn edge(c: [u8; 3]) -> Stroke {
     let lost = [panel(), ink()].iter().any(|back| contrast(rgb(c), *back) < 1.6);
     if is_light() {
-        Stroke::new(1.0, colours().press)
+        Stroke::new(1.0, Color32::from_rgb(0x6c, 0x6f, 0x85))
     } else if lost {
         Stroke::new(1.0, colours().rail)
     } else {
@@ -316,7 +316,7 @@ pub fn places(app: &App, all: Rect) -> Places {
     let s = &app.settings.sizes;
     let room = Rect::from_min_max(pos2(all.left() + GAP, all.top() + BAR), all.max - vec2(GAP, GAP));
     // The video keeps some room, and so does the strip for tapping along.
-    let above = 230.0 + if app.tap.is_some() { panels::TAP - 30.0 } else { 0.0 };
+    let above = 230.0 + if app.tap.is_some() { panels::tap_height(all.height()) - 30.0 } else { 0.0 };
     let tall = s.timeline.unwrap_or(timeline::height(app)).clamp(130.0, (room.height() - above).max(130.0));
     let bottom = room.bottom() - tall - GAP;
     let wide = room.width() - 2.0 * GAP - 280.0;
@@ -337,7 +337,7 @@ fn drop_here(app: &App, ui: &egui::Ui) {
         return;
     }
     let (p, all) = (ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("drop"))), ui.max_rect());
-    p.rect_filled(all, 0.0, colours().back.gamma_multiply(0.95));
+    p.rect_filled(all, 0.0, colours().back);
     p.rect_stroke(all.shrink(16.0), 20.0, Stroke::new(3.0, mark()), egui::StrokeKind::Inside);
     let (text, small) =
         if app.info.is_some() { ("Drop it here", "A video, or a transcript for this one") } else { ("Drop it here", "A video or a transcript") };
@@ -396,7 +396,7 @@ pub fn draw(app: &mut App, root: &mut egui::Ui) {
     });
     let mut stage = p.middle;
     if tapping {
-        stage.max.y -= panels::TAP + GAP;
+        stage.max.y -= panels::tap_height(all.height()) + GAP;
         let strip = Rect::from_min_max(pos2(stage.left(), stage.bottom() + GAP), p.middle.max);
         sheet(root, "tap", strip, panel(), 12.0, |ui| panels::tap(app, ui));
     }
@@ -459,6 +459,7 @@ fn welcome(app: &mut App, ui: &mut egui::Ui) {
                     ui.set_max_width(420.0);
                     ui.add(b)
                 });
+                focus_ring(ui, &r.inner, r.inner.rect.expand(3.0), 8.0);
                 if r.inner.on_hover_text(p.to_string_lossy()).on_hover_cursor(CursorIcon::PointingHand).clicked() {
                     open = Some(p.clone());
                 }
@@ -487,7 +488,9 @@ fn version(app: &mut App, ui: &mut egui::Ui) {
     let corner = Rect::from_min_max(max - vec2(440.0, 32.0), max);
     ui.scope_builder(egui::UiBuilder::new().max_rect(corner).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
         let b = egui::Button::new(RichText::new(format!("Version {}", update::label())).color(muted()).size(12.5)).frame(false);
-        if ui.add(b).on_hover_text("Look for updates").on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        let r = ui.add(b);
+        focus_ring(ui, &r, r.rect.expand(3.0), 8.0);
+        if r.on_hover_text("Look for updates").on_hover_cursor(CursorIcon::PointingHand).clicked() {
             app.dialog = Some(Dialog::Update);
         }
         update_button(app, ui);
@@ -551,19 +554,21 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            let ready = free && app.doc.captions.iter().any(|c| c.span().is_some());
-            let export = ui.add_enabled(ready, primary("Export").min_size(vec2(92.0, 34.0)));
-            let export = export.on_hover_text("Export the video, the captions or a transcript (Ctrl+E)");
-            if export.on_disabled_hover_text("Needs at least one caption with a time").clicked() {
-                app.open_export();
-            }
-            ui.add_enabled_ui(free, |ui| {
-                if icon_button(ui, Icon::Keyboard, "Shortcuts (F1)").clicked() {
-                    app.stop();
-                    app.dialog = Some(Dialog::Shortcuts);
+            at_right(ui, "right", |ui| {
+                ui.add_enabled_ui(free, |ui| update_button(app, ui));
+                ui.add_enabled_ui(free, |ui| {
+                    if icon_button(ui, Icon::Keyboard, "Shortcuts (F1)").clicked() {
+                        app.stop();
+                        app.dialog = Some(Dialog::Shortcuts);
+                    }
+                });
+                let ready = free && app.doc.captions.iter().any(|c| c.span().is_some());
+                let export = ui.add_enabled(ready, primary("Export").min_size(vec2(92.0, 34.0)));
+                let export = export.on_hover_text("Export the video, the captions or a transcript (Ctrl+E)");
+                if export.on_disabled_hover_text("Needs at least one caption with a time").clicked() {
+                    app.open_export();
                 }
             });
-            ui.add_enabled_ui(free, |ui| update_button(app, ui));
             if let Some(e) = &app.unsaved {
                 let warning = egui::Label::new(bold("Not saved", 12.5).color(warn())).sense(Sense::hover());
                 ui.add(warning).on_hover_text(format!("CUE keeps trying. Is the drive full or unplugged?\n{e}"));
@@ -653,6 +658,31 @@ fn menu(app: &mut App, ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_chosen_can_be_seen_on_the_light_theme() {
+        LIGHT.set(true);
+        for back in [picked(), panel(), ink()] {
+            assert!(contrast(mark(), back) >= 3.0, "{back:?}");
+        }
+        for c in crate::model::PALETTE {
+            assert!(contrast(edge(c).color, ink()) >= 3.0);
+        }
+        // The words on a button that is pressed, or has the keyboard.
+        assert!(contrast(text(), colours().press) >= 4.5);
+        LIGHT.set(false);
+    }
+
+    #[test]
+    fn the_words_on_the_timeline_can_be_read() {
+        for light in [false, true] {
+            LIGHT.set(light);
+            for c in crate::model::PALETTE {
+                assert!(contrast(on_colour(c), timeline::pale(c)) >= 4.5, "{c:?}, light: {light}");
+            }
+        }
+        LIGHT.set(false);
+    }
 
     #[test]
     fn small_text_can_be_read() {

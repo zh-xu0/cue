@@ -42,6 +42,21 @@ impl egui::Widget for Primary {
     }
 }
 
+/// Controls at the right end of the room that is left. The Tab key goes through
+/// them from left to right, unlike in a layout that begins at the right.
+pub fn at_right(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
+    let (id, room) = (ui.scope_id().with(name), ui.available_rect_before_wrap());
+    let was = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(room.width());
+    let area = room.with_min_x(room.right() - was);
+    let place = egui::UiBuilder::new().max_rect(area).layout(egui::Layout::left_to_right(egui::Align::Center));
+    let now = ui.scope_builder(place, add).response.rect.width();
+    // How wide they are is only known afterwards.
+    if (now - was).abs() > 0.1 {
+        ui.data_mut(|d| d.insert_temp(id, now));
+        ui.ctx().request_discard("the controls at the right have another size");
+    }
+}
+
 /// Shows which control the keyboard is on.
 pub fn focus_ring(ui: &egui::Ui, r: &Response, area: Rect, round: f32) {
     if r.has_focus() {
@@ -289,7 +304,7 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut egui::Ui, now: &mut T, choices: &[(T, 
             ui.painter().rect_filled(one, 10.0, if on { picked() } else { raised() });
         }
         if on && is_light() {
-            ui.painter().rect_stroke(one, 10.0, Stroke::new(1.0, accent()), StrokeKind::Inside);
+            ui.painter().rect_stroke(one, 10.0, Stroke::new(1.5, mark()), StrokeKind::Inside);
         }
         focus_ring(ui, &resp, one.shrink(1.0), 9.0);
         let font = FontId::new(12.5, super::bold_family());
@@ -419,8 +434,9 @@ fn picker(ui: &mut egui::Ui, color: &mut [u8; 3]) {
         _ => to_hsv(*color),
     };
     let wide = 8.0 * 22.0 + 7.0 * 5.0;
-    let (square, a) = ui.allocate_exact_size(vec2(wide, 130.0), Sense::click_and_drag());
-    let (bar, b) = ui.allocate_exact_size(vec2(wide, 16.0), Sense::click_and_drag());
+    // For the mouse. With the keyboard, the code below does the same.
+    let (square, a) = ui.allocate_exact_size(vec2(wide, 130.0), Sense::CLICK | Sense::DRAG);
+    let (bar, b) = ui.allocate_exact_size(vec2(wide, 16.0), Sense::CLICK | Sense::DRAG);
     let mut moved = false;
     if let Some(m) = a.interact_pointer_pos() {
         c.s = ((m.x - square.left()) / square.width()).clamp(0.0, 1.0);
@@ -462,10 +478,17 @@ fn picker(ui: &mut egui::Ui, color: &mut [u8; 3]) {
     let typed = id.with("code");
     let code = format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]);
     let mut text = ui.data(|d| d.get_temp::<String>(typed)).unwrap_or(code);
-    // Another colour while this is not a code, as nothing happens then.
-    let col = if parse_code(&text).is_some() { super::text() } else { super::warn() };
-    let edit = ui.add(egui::TextEdit::singleline(&mut text).text_color(col).desired_width(90.0).margin(vec2(10.0, 5.0)));
-    let edit = named(edit, "Colour code");
+    // Nothing happens while this is not a code.
+    let good = parse_code(&text).is_some();
+    let col = if good { super::text() } else { super::warn() };
+    let edit = ui.horizontal(|ui| {
+        let edit = ui.add(egui::TextEdit::singleline(&mut text).text_color(col).desired_width(90.0).margin(vec2(10.0, 5.0)));
+        if !good {
+            ui.label(RichText::new("Not a colour").color(super::warn()));
+        }
+        edit
+    });
+    let edit = named(edit.inner, "Colour code");
     if edit.has_focus() {
         if let Some(c) = parse_code(&text) {
             *color = c;

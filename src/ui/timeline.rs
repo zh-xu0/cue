@@ -1,6 +1,6 @@
 //! Transport controls and the caption blocks, one row per person.
 use super::icons::Icon;
-use super::{accent, clock, edge, end_typing, icon_button, icons, ink, is_light, line, mark, muted, name_colour, on_colour, rgb, short_line};
+use super::{accent, at_right, clock, edge, end_typing, icon_button, icons, ink, is_light, line, mark, muted, name_colour, on_colour, rgb, short_line};
 use crate::app::App;
 use eframe::egui::emath::GuiRounding;
 use eframe::egui::{self, pos2, vec2, FontId, PointerButton, Rect, Sense, Stroke, StrokeKind};
@@ -300,7 +300,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let col = rgb(colour);
         let sel = chosen.contains(&c.id);
         let round = if of > 1 { 4.0 } else { 7.0 };
-        clip.rect_filled(r, round, col.gamma_multiply(if sel { 1.0 } else { 0.72 }));
+        clip.rect_filled(r, round, if sel { col } else { pale(colour) });
         clip.rect_stroke(r, round, edge(colour), StrokeKind::Inside);
         if sel {
             clip.rect_stroke(r, round, Stroke::new(2.0, mark()), StrokeKind::Outside);
@@ -555,12 +555,19 @@ fn drag_block(app: &mut App, d: &Drag, by: f64, reach: f64, total: f64, alone: b
     }
 }
 
+/// A caption that is not chosen is paler, unless its words could not be read then.
+pub fn pale(colour: [u8; 3]) -> egui::Color32 {
+    let pale = ink().lerp_to_gamma(rgb(colour), 0.72);
+    if super::contrast(on_colour(colour), pale) < 4.5 {
+        rgb(colour)
+    } else {
+        pale
+    }
+}
+
 fn transport(app: &mut App, ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
-    let layout = |right: bool| {
-        let l = egui::Align::Center;
-        egui::UiBuilder::new().max_rect(r).layout(if right { egui::Layout::right_to_left(l) } else { egui::Layout::left_to_right(l) })
-    };
+    let whole = || egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center));
     // Play sits in the middle of the window, under the video.
     let middle = Rect::from_center_size(r.center(), vec2(40.0, 40.0));
     let play = ui.interact(middle, ui.scope_id().with("play"), Sense::click());
@@ -573,7 +580,7 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
     if play.on_hover_text(format!("{name} ({})", if app.tap.is_some() { "P" } else { "Space" })).clicked() {
         app.toggle_play();
     }
-    ui.scope_builder(layout(false), |ui| {
+    ui.scope_builder(whole(), |ui| {
         ui.add_space(4.0);
         ui.monospace(clock(app.t));
         ui.label(egui::RichText::new(format!("/ {}", clock(app.duration()))).color(muted()));
@@ -589,17 +596,10 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
             app.play();
         }
     });
-    ui.scope_builder(layout(true), |ui| {
-        if app.tap.is_none() {
-            if icon_button(ui, Icon::Fit, "Show the whole video (Ctrl+0)").clicked() {
-                app.timeline.fit();
-            }
-            for (icon, tip, f) in [(Icon::Plus, "Zoom in (Ctrl+Plus)", 1.6f32), (Icon::Minus, "Zoom out (Ctrl+Minus)", 1.0 / 1.6)] {
-                if icon_button(ui, icon, tip).clicked() {
-                    zoom(app, f);
-                }
-            }
-            ui.add_space(8.0);
+    let right = |ui: &mut egui::Ui| {
+        let quiet = app.volume <= 0.0;
+        if icon_button(ui, if quiet { Icon::Mute } else { Icon::Sound }, if quiet { "Sound on" } else { "Sound off" }).clicked() {
+            app.mute();
         }
         ui.spacing_mut().slider_width = 80.0;
         ui.spacing_mut().interact_size.y = 24.0;
@@ -609,11 +609,19 @@ fn transport(app: &mut App, ui: &mut egui::Ui) {
         if v.changed() {
             app.set_volume(app.volume);
         }
-        let quiet = app.volume <= 0.0;
-        if icon_button(ui, if quiet { Icon::Mute } else { Icon::Sound }, if quiet { "Sound on" } else { "Sound off" }).clicked() {
-            app.mute();
+        if app.tap.is_none() {
+            ui.add_space(8.0);
+            for (icon, tip, f) in [(Icon::Minus, "Zoom out (Ctrl+Minus)", 1.0 / 1.6f32), (Icon::Plus, "Zoom in (Ctrl+Plus)", 1.6)] {
+                if icon_button(ui, icon, tip).clicked() {
+                    zoom(app, f);
+                }
+            }
+            if icon_button(ui, Icon::Fit, "Show the whole video (Ctrl+0)").clicked() {
+                app.timeline.fit();
+            }
         }
-    });
+    };
+    ui.scope_builder(whole(), |ui| at_right(ui, "right", right));
 }
 
 pub fn zoom(app: &mut App, f: f32) {

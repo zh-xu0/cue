@@ -181,6 +181,9 @@ pub fn show(app: &mut App, root: &mut egui::Ui) {
     if app.dialog != Some(Dialog::Shortcuts) {
         app.shortcuts = ShortcutList::default();
     }
+    if app.dialog != Some(Dialog::Credits) {
+        app.show_licences = false;
+    }
     let Some(d) = app.dialog else { return ctx.data_mut(|d| d.remove::<(Id, f64)>(Id::unique("opened"))) };
     let busy = app.locked();
     let settled = settled(&ctx, Id::unique("dialog").with(d as u8));
@@ -272,7 +275,7 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
         if !p.warnings.is_empty() {
             egui::ScrollArea::vertical().id_salt("warnings").max_height(90.0).show(ui, |ui| {
                 for w in &p.warnings {
-                    ui.label(RichText::new(w).color(warn()).size(12.5));
+                    ui.label(RichText::new(w).color(warn()));
                 }
             });
         }
@@ -520,7 +523,7 @@ fn ways(app: &mut App, ui: &mut egui::Ui, left: usize) -> bool {
             note(ui, about.trim_end());
         }
         ui.horizontal(|ui| {
-            let b = ui.add_enabled(any && can_listen(app), primary("Auto-time"));
+            let b = ui.add_enabled(any && can_listen(app), plain("Auto-time"));
             let why = reason(app).unwrap_or("Nothing is left to time".into());
             if b.on_disabled_hover_text(why).clicked() {
                 app.start_listening(false);

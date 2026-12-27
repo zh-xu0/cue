@@ -73,6 +73,9 @@ pub fn captions(app: &mut App, ui: &mut egui::Ui) {
             if on || resp.hovered() {
                 p.rect_filled(box_, 12.0, if on { picked() } else { card_fill() });
             }
+            if on && is_light() {
+                p.rect_stroke(box_, 12.0, Stroke::new(1.5, mark()), StrokeKind::Inside);
+            }
             let bar = Rect::from_center_size(pos2(r.left() + 11.0, r.center().y), vec2(if showing { 6.0 } else { 4.0 }, 28.0));
             p.rect_filled(bar, 3.0, rgb(s.color));
             p.rect_stroke(bar, 3.0, edge(s.color), StrokeKind::Outside);
@@ -278,7 +281,7 @@ pub fn speakers(app: &mut App, ui: &mut egui::Ui, wide: bool) {
                 let key = if i < 9 { (i + 1).to_string() } else { String::new() };
                 let of = format!("Colour of {}", s.name);
                 colour_dot(ui, &mut s.color, &key, &of);
-                let extra = if wide { 230.0 } else { 0.0 } + if bins { 40.0 } else { 0.0 };
+                let extra = if wide { 216.0 } else { 0.0 } + if bins { 40.0 } else { 0.0 };
                 let width = (ui.available_width() - extra).max(80.0);
                 let old = s.name.clone();
                 let name = egui::TextEdit::singleline(&mut s.name).id(name_box(i, wide)).desired_width(width).margin(vec2(10.0, 6.0));
@@ -426,7 +429,7 @@ fn several(app: &mut App, ui: &mut egui::Ui) {
         small_heading(ui, &tools::count(ids.len(), "caption"));
         ui.horizontal(|ui| {
             let mut to = None;
-            let list = egui::ComboBox::from_id_salt("who").selected_text("Give to").width(ui.available_width() - 80.0).show_ui(ui, |ui| {
+            let list = egui::ComboBox::from_id_salt("who").selected_text("Give to").width(ui.available_width() - 120.0).show_ui(ui, |ui| {
                 for (k, s) in app.doc.speakers.iter().enumerate() {
                     if person_item(ui, s, "", false, &s.name).clicked() {
                         to = Some(k);
@@ -436,6 +439,10 @@ fn several(app: &mut App, ui: &mut egui::Ui) {
             named(list.response, "Give these captions to");
             if let Some(k) = to {
                 app.assign(k);
+            }
+            let shout = if app.shouted() { "Usual size (H)" } else { "Bigger, for shouting (H)" };
+            if icon_button(ui, Icon::Bigger, shout).clicked() {
+                app.shout();
             }
             let join = ui.add_enabled_ui(app.one_person(), |ui| icon_button(ui, Icon::Merge, "Join them (M)")).inner;
             if join.on_disabled_hover_text("Only captions of the same person can be joined").clicked() {
@@ -449,10 +456,14 @@ fn several(app: &mut App, ui: &mut egui::Ui) {
         let first = app.selected.and_then(|id| app.doc.captions.iter().position(|c| c.id == id));
         if let Some(i) = first {
             if let Some(size) = size(app, ui, i) {
-                for id in ids {
-                    super::preview::set_size(app, id, Scope::Caption, size);
+                for id in &ids {
+                    super::preview::set_size(app, *id, Scope::Caption, size);
                 }
             }
+        }
+        let moved = app.doc.captions.iter().any(|c| ids.contains(&c.id) && (c.pos.is_some() || c.scale.is_some()));
+        if moved && ui.add(plain("Reset")).on_hover_text("Go back to the position and size of each person").clicked() {
+            app.doc.captions.iter_mut().filter(|c| ids.contains(&c.id)).for_each(|c| (c.pos, c.scale) = (None, None));
         }
         note(ui, "Drag one of them on the timeline or on the video to move them all.");
     });
@@ -512,16 +523,22 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
             ui.horizontal(|ui| {
                 let doc = &mut app.doc;
                 let width = ui.available_width() - 40.0;
-                let list =
-                    egui::ComboBox::from_id_salt("who").selected_text(doc.speakers[doc.captions[i].speaker].name.clone()).width(width).show_ui(ui, |ui| {
-                        for (k, s) in doc.speakers.iter().enumerate() {
-                            let who = &mut doc.captions[i].speaker;
-                            if person_item(ui, s, "", *who == k, &s.name).clicked() {
-                                *who = k;
+                // A long name must not push the bin out of the panel.
+                let list = ui.scope(|ui| {
+                    ui.set_max_width(width);
+                    egui::ComboBox::from_id_salt("who").selected_text(doc.speakers[doc.captions[i].speaker].name.clone()).width(width).truncate().show_ui(
+                        ui,
+                        |ui| {
+                            for (k, s) in doc.speakers.iter().enumerate() {
+                                let who = &mut doc.captions[i].speaker;
+                                if person_item(ui, s, "", *who == k, &s.name).clicked() {
+                                    *who = k;
+                                }
                             }
-                        }
-                    });
-                named(list.response, "Who says it");
+                        },
+                    )
+                });
+                named(list.inner.response, "Who says it");
                 if icon_button(ui, Icon::Bin, "Delete this caption (Delete)").clicked() {
                     app.delete_selected();
                 }
@@ -536,7 +553,7 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
                 });
                 let c = &mut app.doc.captions[i];
                 if c.check {
-                    ui.label(RichText::new("CUE was not sure about this time.").color(warn()).size(12.5));
+                    ui.label(RichText::new("CUE was not sure about this time.").color(warn()));
                     if ui.add(soft("Looks right")).clicked() {
                         c.check = false;
                     }
@@ -663,7 +680,7 @@ fn style(app: &mut App, ui: &mut egui::Ui) {
     section(ui, "Text", None, |ui| {
         super::font_list::button(app, ui);
         if let Some(n) = &app.font_note {
-            ui.add(egui::Label::new(RichText::new(n).color(warn()).size(12.5)).wrap());
+            ui.add(egui::Label::new(RichText::new(n).color(warn())).wrap());
         }
         let s = &mut app.doc.style;
         slider(ui, "Size", &mut s.size, 30.0, 300.0, 1000.0, "");
@@ -705,8 +722,19 @@ fn style(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Whether the window is so low that the video needs the room of every line.
+fn low(window: f32) -> bool {
+    window < 640.0
+}
+
 /// Height of the tap-to-time strip.
-pub const TAP: f32 = 172.0;
+pub fn tap_height(window: f32) -> f32 {
+    if low(window) {
+        120.0
+    } else {
+        172.0
+    }
+}
 
 pub fn tap(app: &mut App, ui: &mut egui::Ui) {
     let filter = app.filter();
@@ -720,6 +748,8 @@ pub fn tap(app: &mut App, ui: &mut egui::Ui) {
     let (held, done, total) = (tap.pressed.is_some(), tap.done, tap.queue.len());
     let playing = app.player.is_some();
     let over = !playing && app.t >= app.duration() - 0.05;
+    let low = low(ui.ctx().content_rect().height());
+    let after = next.map_or("Last caption".into(), |(n, t, _)| format!("Next: {n}: {t}"));
     let (mut key, mut back, mut skip, mut end) = (None, false, false, false);
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
@@ -728,21 +758,25 @@ pub fn tap(app: &mut App, ui: &mut egui::Ui) {
             let plain = |c| egui::TextFormat::simple(FontId::proportional(13.5), c);
             top.append(&name, 0.0, plain(name_colour(col)));
             top.append(&format!("{} of {total}", done + 1), 10.0, plain(muted()));
+            if low {
+                top.append(&after, 10.0, plain(muted()));
+            }
             ui.add(egui::Label::new(top).truncate());
             // Two smaller lines if it does not fit on one.
             let ink = if held { on_colour(col) } else { name_colour(col) };
             let (text, bold) = (text.replace('\n', " "), FontFamily::Name("bold".into()));
             let wide = ui.painter().layout_no_wrap(text.clone(), FontId::new(24.0, bold.clone()), ink).size().x;
-            let font = FontId::new(if wide > ui.available_width() { 17.0 } else { 24.0 }, bold);
+            let font = FontId::new(if low || wide > ui.available_width() { 17.0 } else { 24.0 }, bold);
             let mut line = egui::text::LayoutJob::simple(text, font, ink, 0.0);
-            line.wrap.max_rows = 2;
+            line.wrap.max_rows = if low { 1 } else { 2 };
             if held {
                 line.sections[0].format.background = rgb(col);
             }
             ui.add(egui::Label::new(line).wrap());
         }
-        let after = next.map_or("Last caption".into(), |(n, t, _)| format!("Next: {n}: {t}"));
-        ui.add(egui::Label::new(RichText::new(after).color(muted())).truncate());
+        if !low || total <= done {
+            ui.add(egui::Label::new(RichText::new(after).color(muted())).truncate());
+        }
         let hint = match (playing, over) {
             (true, _) => "Hold Space while this caption is spoken",
             (_, true) => "The video has ended. Redo a caption, or finish.",
@@ -755,10 +789,7 @@ pub fn tap(app: &mut App, ui: &mut egui::Ui) {
             if ui.available_width() < 420.0 {
                 ui.spacing_mut().button_padding.x = 10.0;
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                end = ui.add(primary("Finish")).on_hover_text("Esc").clicked();
-                back = ui.add_enabled(done > 0, plain("Redo last")).on_hover_text("Backspace. The left arrow only goes 2 seconds back.").clicked();
-                skip = ui.add(plain("Skip")).on_hover_text("Leave this caption as it is (Down)").clicked();
+            at_right(ui, "tap", |ui| {
                 let r = ui.add(plain("Hold here").sense(Sense::click_and_drag())).on_hover_text("Same as Space");
                 let down = r.is_pointer_button_down_on();
                 // Only a change counts: the press that starts the video times nothing.
@@ -766,6 +797,9 @@ pub fn tap(app: &mut App, ui: &mut egui::Ui) {
                     app.holding = down;
                     key = Some(down);
                 }
+                skip = ui.add(plain("Skip")).on_hover_text("Leave this caption as it is (Down)").clicked();
+                back = ui.add_enabled(done > 0, plain("Redo last")).on_hover_text("Backspace. The left arrow only goes 2 seconds back.").clicked();
+                end = ui.add(primary("Finish")).on_hover_text("Esc").clicked();
             });
         });
     });

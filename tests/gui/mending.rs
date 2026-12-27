@@ -1,10 +1,15 @@
 //! What the big check of version 1.6.0 found, so that it stays repaired.
 use super::fixes::ready;
+use super::looks::{pixels, tab};
 use super::*;
 use cue::app::Ask;
 use cue::effect::{Effect, Kind};
 use cue::raster;
 use cue::timing::{Listener, Status};
+use cue::ui;
+use eframe::egui::{accesskit::Role, Rect};
+
+const TWO: &str = "[00:01.00 - 00:02.00] Kai: we need money\n[00:02.00 - 00:02.40] Zach: no money\n";
 
 // ---- the preview
 
@@ -92,4 +97,152 @@ fn an_endless_video_does_not_stop_the_window() {
     let begun = Instant::now();
     h.run_steps(5);
     assert!(begun.elapsed().as_secs() < 5, "{:?}", begun.elapsed());
+}
+
+// ---- the windows
+
+#[test]
+fn a_long_name_stays_inside_the_panel() {
+    let long = "Zacharias Bartholomew Longname-Featherstonehaugh the Third";
+    let (mut h, _d, _v) = ready(3, &format!("{TWO}[00:02.00 - 00:02.50] {long}: hi\n"));
+    let id = app(&mut h).doc.captions[2].id;
+    app(&mut h).doc.speakers[2].name = long.into();
+    app(&mut h).select_only(Some(id));
+    settle(&mut h);
+    for label in ["Delete this caption", "This one", "End here"] {
+        let r = h.get_by_label(label).rect();
+        assert!(r.right() <= 1318.0, "{label}: {r:?}");
+    }
+}
+
+/// In the smallest window the video still has to be seen while tapping.
+#[test]
+fn the_strip_for_tapping_leaves_room_for_the_video() {
+    let (mut h, _d, _v) = ready(3, TWO);
+    h.set_size(vec2(960.0, 480.0));
+    app(&mut h).start_tap(true);
+    settle(&mut h);
+    let video = app(&mut h).stage;
+    assert!(video.height() > 95.0, "{video:?}");
+    let (hint, buttons) = (h.get_by_label("Press Space to start").rect(), h.get_by_label("Finish").rect());
+    assert!(hint.top() > video.bottom() && hint.bottom() <= buttons.top(), "{hint:?} {buttons:?}");
+}
+
+#[test]
+fn nothing_shows_through_where_a_file_is_dropped() {
+    let mut h = start();
+    settle(&mut h);
+    let title = h.get_by_label("CUE").rect();
+    h.input_mut().hovered_files.push(Default::default());
+    h.step();
+    let line = pixels(&mut h, title.left_center(), title.right_center());
+    assert!(line.iter().all(|c| *c == line[0]), "{line:?}");
+}
+
+#[test]
+fn the_window_for_colours_has_even_margins() {
+    let (mut h, _d, _v) = ready(3, TWO);
+    app(&mut h).dialog = Some(Dialog::Colours);
+    settle(&mut h);
+    let left = h.get_all_by_label_contains("Colour of Kai").next().unwrap().rect().left();
+    let right = h.get_all_by_label("Remove Kai").last().unwrap().rect().right();
+    assert!((left - (1360.0 - right)).abs() < 8.0, "{left} and {}", 1360.0 - right);
+}
+
+/// Only one button of a window has the main colour, and Enter presses that one.
+#[test]
+fn the_window_for_timing_has_one_main_button() {
+    let (mut h, _d, _v) = ready(3, "Kai: one\nZach: two\n");
+    app(&mut h).dialog = Some(Dialog::Timing);
+    settle(&mut h);
+    let mut main = |label: &str| {
+        let r = h.get_by_role_and_label(Role::Button, label).rect();
+        // Pink, even while it cannot be pressed. Every other button is bluish.
+        pixels(&mut h, r.left_center(), r.left_center() + vec2(12.0, 0.0)).iter().any(|c| c.r() > c.g() + 20)
+    };
+    assert_eq!((main("Start tapping"), main("Auto-time")), (true, false));
+}
+
+#[test]
+fn several_captions_can_be_made_bigger_and_reset() {
+    let (mut h, _d, _v) = ready(3, TWO);
+    let ids: Vec<u64> = app(&mut h).doc.captions.iter().map(|c| c.id).collect();
+    app(&mut h).select_only(Some(ids[0]));
+    app(&mut h).choose(ids[1], egui::Modifiers::COMMAND);
+    settle(&mut h);
+    assert!(h.query_by_label("Reset").is_none());
+    click(&mut h, "Bigger, for shouting");
+    assert!(app(&mut h).doc.captions.iter().all(|c| c.scale.is_some()));
+    click(&mut h, "Reset");
+    assert!(app(&mut h).doc.captions.iter().all(|c| c.scale.is_none() && c.pos.is_none()));
+}
+
+#[test]
+fn credits_begin_at_their_first_page() {
+    let mut h = start();
+    app(&mut h).dialog = Some(Dialog::Credits);
+    settle(&mut h);
+    click(&mut h, "Show all licence texts");
+    app(&mut h).dialog = None;
+    settle(&mut h);
+    app(&mut h).dialog = Some(Dialog::Credits);
+    settle(&mut h);
+    h.get_by_label("Show all licence texts");
+}
+
+#[test]
+fn the_keyboard_can_be_seen_on_the_first_screen() {
+    let mut h = start();
+    app(&mut h).recent = vec!["/videos/clip.mp4".into()];
+    settle(&mut h);
+    let wanted = [h.get_by_label("clip.mp4").rect(), h.get_by_label_contains("Version ").rect()];
+    let mut seen = 0;
+    for _ in 0..8 {
+        let r = tab(&mut h);
+        if wanted.contains(&r) {
+            seen += 1;
+            assert!(pixels(&mut h, r.left_center() - vec2(6.0, 0.0), r.left_center()).contains(&ui::text()), "{r:?}");
+            // It stays inside the window.
+            assert!(r.right() + 5.0 < 1360.0);
+        }
+    }
+    assert!(seen >= 2);
+}
+
+#[test]
+fn a_colour_can_be_chosen_with_the_keyboard() {
+    let (mut h, _d, _v) = ready(3, TWO);
+    app(&mut h).tab = cue::app::Tab::People;
+    h.run_steps(3);
+    h.get_all_by_label_contains("Colour of ").next().unwrap().click();
+    settle(&mut h);
+    let code = h.get_by_label("Colour code").rect();
+    let mut all = Vec::new();
+    while all.last() != Some(&code) {
+        all.push(tab(&mut h));
+        assert!(all.len() < 40, "{all:?}");
+    }
+    // The square and the bar of colours are for the mouse.
+    let above = |r: &&Rect| r.width() > 200.0 && r.bottom() <= code.top() && code.x_range().intersects(r.x_range());
+    assert_eq!(all.iter().find(above), None);
+    assert!(h.query_by_label("Not a colour").is_none());
+    h.event(egui::Event::Text("zz".into()));
+    settle(&mut h);
+    h.get_by_label("Not a colour");
+}
+
+/// From left to right, as they stand there.
+#[test]
+fn the_tab_key_goes_through_a_row_in_order() {
+    let (mut h, _d, _v) = ready(3, TWO);
+    let mut walk = |labels: &[&str]| {
+        let wanted: Vec<Rect> = labels.iter().map(|l| h.get_by_label(l).rect()).collect();
+        assert!(wanted.windows(2).all(|w| w[0].right() <= w[1].left()), "{wanted:?}");
+        let all: Vec<Rect> = (0..60).map(|_| tab(&mut h)).collect();
+        let seen: Vec<usize> = all.iter().filter_map(|r| wanted.iter().position(|w| w == r)).collect();
+        let first = seen.iter().position(|i| *i == 0).unwrap();
+        assert_eq!(seen[first..first + labels.len()], (0..labels.len()).collect::<Vec<_>>());
+    };
+    walk(&["Shortcuts", "Export"]);
+    walk(&["Zoom out", "Zoom in", "Show the whole video"]);
 }

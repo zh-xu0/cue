@@ -18,7 +18,7 @@ pub fn pixels(h: &mut H, from: Pos2, to: Pos2) -> Vec<Color32> {
         .map(|[r, g, b, _]| Color32::from_rgb(r, g, b))
         .collect()
 }
-fn tab(h: &mut H) -> Rect {
+pub fn tab(h: &mut H) -> Rect {
     press(h, Modifiers::NONE, Key::Tab);
     // The list glides to it.
     for _ in 0..12 {

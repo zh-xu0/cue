@@ -273,6 +273,8 @@ impl App {
         self.scrubber = Some(Scrubber::new(&info, move || ctx.request_repaint()));
         info.choose_sound(self.doc.sound);
         self.ready_sound(&info);
+        // Long before somebody exports, or the window for that would grow under the mouse.
+        self.find_cards();
         let place = self.settings.place(&info.path, info.duration);
         self.timeline = Default::default();
         let title = format!("{}  {}×{}  {}", info.path.file_name().unwrap_or_default().to_string_lossy(), info.width, info.height, ui::clock(info.duration));

@@ -312,7 +312,7 @@ fn landscape_flow() {
     assert_eq!(app(&mut h).dialog, None);
 
     // As if this computer had an AMD card.
-    app(&mut h).cards.set([Some(cue::export::Card::Amd); 2]).unwrap();
+    app(&mut h).cards = std::sync::Arc::new([Some(cue::export::Card::Amd); 2].into());
     click(&mut h, "Export");
     settle(&mut h);
     shot(&mut h, "7-export");
