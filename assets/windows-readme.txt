@@ -48,8 +48,9 @@ keeps a copy of the other.
 What it needs
 Windows 10 or 11, 64-bit, with an Intel or AMD processor. Nothing else has to be
 installed. Writing captions and Auto-time download a speech model the first
-time: 335 MB for English, up to 488 MB for other languages. After that they work
-offline. Your videos never leave your computer.
+time: 335 MB for English and the 12 other languages that CUE hears best, up to
+488 MB for the rest. After that they work offline. Your videos never leave your
+computer.
 
 Updates
 CUE asks GitHub for a newer version when it opens, and sends nothing about you
@@ -71,6 +72,8 @@ To remove CUE, delete the CUE folder and this one. Look in "projects" first. The
 .cue.json files next to your videos stay until you delete them.
 
 If something goes wrong
+CUE.exe is missing after an update: start "CUE (before the update).exe". It
+   repairs the rest.
 "Smart App Control blocked an app": some computers with Windows 11 refuse every
    app that is not signed, and have no button to allow just one. It is in Windows
    Security, under "App & browser control". Turning it off lets CUE run, but it
@@ -157,7 +160,7 @@ Credits
 CUE is made by Zachary Xu. It is free software under the GNU GPL, version 3 or
 later, with no warranty. The code is at https://github.com/zh-xu0/CUE
 Its colours are Catppuccin Macchiato and Latte. It listens with Cohere Transcribe
-by Cohere through transcribe.cpp for English, and with Whisper by OpenAI through
-whisper.cpp for other languages. The emoji are Twemoji by Twitter, Inc and other
-contributors (CC BY 4.0). "Credits" in the app's menu and the "licences" folder
-list everyone whose work is included.
+by Cohere through transcribe.cpp for English and 12 other languages, and with
+Whisper by OpenAI through whisper.cpp for the rest. The emoji are Twemoji by
+Twitter, Inc and other contributors (CC BY 4.0). "Credits" in the app's menu and
+the "licences" folder list everyone whose work is included.
