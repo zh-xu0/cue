@@ -146,13 +146,45 @@ fn parse_list(out: &[u8]) -> Vec<Word> {
         let (start, end) = (start.trim().parse::<f64>().ok()?, end.trim().parse::<f64>().ok()?);
         Some(Word { text: text.trim().into(), joined: false, start, end: end.max(start + 0.05) })
     };
-    // Chinese and Japanese come as whole passages.
-    let mut out: Vec<Word> = Vec::new();
-    for mut w in list.map_while(word).filter(|w| w.text.chars().any(char::is_alphanumeric)) {
-        w.joined = w.text.starts_with(spaceless) && out.last().is_some_and(|l| l.text.contains(spaceless));
-        out.extend(heard_letters(&w));
+    let mut words: Vec<Word> = list.map_while(word).filter(|w| w.text.chars().any(char::is_alphanumeric)).collect();
+    let text = out.lines().find_map(|l| l.strip_prefix("text: ")).unwrap_or("");
+    if text.chars().any(spaceless) {
+        restore(&mut words, text);
     }
-    out
+    // With another language chosen, Chinese and Japanese come as whole passages.
+    let long = |w: &Word| w.text.chars().filter(|c| spaceless(*c)).count() > 8;
+    let mut all: Vec<Word> = Vec::new();
+    for mut w in words {
+        w.joined |= text.is_empty() && w.text.starts_with(spaceless) && all.last().is_some_and(|l| l.text.contains(spaceless));
+        all.extend(if long(&w) { heard_letters(&w) } else { vec![w] });
+    }
+    all
+}
+
+/// In Chinese and Japanese the list of words lacks some characters, and all the
+/// punctuation, that the whole text has. This puts them back from the text, and
+/// notes where no space is written between two words.
+fn restore(words: &mut [Word], text: &str) {
+    // Marks that end what is before them.
+    const CLOSING: &str = "。、，．！？：；…」』）】》,.!?:;)";
+    let mut at = 0;
+    for i in 0..words.len() {
+        let Some(found) = text[at..].find(&words[i].text).map(|k| at + k) else { continue };
+        // Of what is missing here, everything up to the last closing mark
+        // belongs to the word before, and the rest to this one.
+        let gap = &text[at..found];
+        let cut = gap.char_indices().rfind(|c| i > 0 && CLOSING.contains(c.1)).map_or(0, |(k, c)| k + c.len_utf8());
+        if i > 0 {
+            words[i - 1].text.push_str(gap[..cut].trim());
+        }
+        let head = gap[cut..].rsplit(char::is_whitespace).next().unwrap_or("");
+        at = found + words[i].text.len();
+        words[i].joined = i > 0 && !text[..found - head.len()].ends_with(char::is_whitespace);
+        words[i].text.insert_str(0, head);
+    }
+    if let Some(w) = words.last_mut() {
+        w.text.push_str(text[at..].trim_end());
+    }
 }
 
 /// Aligned times trail the first sound of a word slightly.
@@ -306,6 +338,28 @@ mod tests {
             let (what, details) = e.split_once("\n\n").unwrap();
             assert!(what.contains("tap along instead.") && !details.is_empty(), "{e}");
         }
+    }
+
+    /// Cohere's list of Chinese or Japanese words lacks some characters.
+    #[test]
+    fn lost_characters_and_marks_are_put_back() {
+        let list = |text: &str, words: &str| {
+            let at = |(i, w): (usize, &str)| format!("  [ {i}.00 -> {i}.50] {w}\n");
+            let lines: String = words.split(' ').enumerate().map(at).collect();
+            parse_list(format!("text: {text}\nwords: 9\n{lines}").as_bytes())
+        };
+        // 「, 阻, 哺乳 and every mark are missing from these lists.
+        let w = list("没有人能阻止战争。陆地,哺乳动物。", "没有 人 能 止 战 争 陆 地 动 物");
+        let t: Vec<&str> = w.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(t, ["没有", "人", "能", "阻止", "战", "争。", "陆", "地,", "哺乳动", "物。"]);
+        assert!(!w[0].joined && w[1..].iter().all(|w| w.joined));
+        let w = list("「私は」とNSA の Carter", "私 は と NSA の Carter");
+        let t: Vec<(&str, bool)> = w.iter().map(|w| (w.text.as_str(), w.joined)).collect();
+        assert_eq!(t, [("「私", false), ("は」", true), ("と", true), ("NSA", true), ("の", false), ("Carter", false)]);
+        // Languages with spaces stay as the list has them.
+        let w = list("We haven't ... 5 ?", "We haven't 5");
+        let t: Vec<(&str, bool)> = w.iter().map(|w| (w.text.as_str(), w.joined)).collect();
+        assert_eq!(t, [("We", false), ("haven't", false), ("5", false)]);
     }
 
     #[test]

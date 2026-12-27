@@ -26,7 +26,7 @@ Captioning is the slowest part of making a video with friends. In most editors e
 
 ## What it does
 
-- **Writes the captions for you**, or reads your transcript: plain text, SRT, VTT, or one copied from YouTube. It hears English best, and 20 other languages too. If a recording has several sound tracks, such as the game and your voice, choose the one it listens to.
+- **Writes the captions for you**, or reads your transcript: plain text, SRT, VTT, or one copied from YouTube. It knows 21 languages, and hears these best: English, Arabic, Chinese, Dutch, French, German, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese. If a recording has several sound tracks, such as the game and your voice, choose the one it listens to.
 - **Gives each person a colour**, and remembers them for the next video.
 - **Finds the times:** let CUE listen, or hold Space while each caption is spoken.
 - **Lets you change everything on the video itself:** double-click a caption to type, drag it to move it, pull a corner to resize it. Use any font, emoji, an outline, or a box behind the text.
@@ -99,7 +99,7 @@ The first time takes 5 to 10 minutes and about 2 GB of space (on Debian and Ubun
 ## Your first video
 
 1. **Open your video**, or drop it on the window. The window "Add captions" opens by itself. If you were working on another video, CUE saves that one first.
-2. **Get the words in.** Press **Write captions from the video**. The first time, CUE downloads a speech model (335 MB for English, up to 488 MB for other languages). After that it works without the internet. Or paste a transcript that you already have, and press **Use this transcript**.
+2. **Get the words in.** Press **Write captions from the video**. The first time, CUE downloads a speech model (335 MB for English and the 12 other languages that it hears best, up to 488 MB for the rest). After that it works without the internet. Or paste a transcript that you already have, and press **Use this transcript**.
 3. **Say who is who.** Press **Add person** for everyone who speaks, choose their colours, and press **Continue**. If CUE wrote the captions, play the video and press 1, 2 or 3 to say who is speaking.
 4. **Fix the words.** Press Enter to type in a caption, Ctrl+Space to hear it again, and Ctrl+Enter to go on to the next.
 5. **Add missing times.** Only captions of a transcript can miss theirs. Press the button that says so at the top. Choose **Auto-time**, or **Start tapping** and hold Space while each caption is spoken.

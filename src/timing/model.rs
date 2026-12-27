@@ -6,9 +6,10 @@ use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Model {
-    /// Cohere Transcribe 2.0 nano. The best for English, by a test on a real gaming video.
+    /// Cohere Transcribe 2.0 nano. The best for English, by a test on a real gaming
+    /// video, and better and faster than Whisper Small in 12 other languages.
     Nano,
-    /// Whisper, for every other language.
+    /// Whisper, for the other languages, and for finding out which one is spoken.
     Base,
     Small,
 }
@@ -20,6 +21,11 @@ impl Model {
             Model::Base => "ggml-base.bin",
             Model::Small => "ggml-small.bin",
         }
+    }
+    /// Whether the Nano model knows this language. It cannot tell which language
+    /// it hears, so "auto" is left to Whisper.
+    pub fn nano_hears(language: &str) -> bool {
+        matches!(language, "en" | "ar" | "zh" | "nl" | "fr" | "de" | "it" | "ja" | "ko" | "pl" | "pt" | "es" | "vi")
     }
     pub fn megabytes(self) -> u64 {
         self.facts().0.div_ceil(1_000_000)

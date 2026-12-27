@@ -711,8 +711,8 @@ fn background_can_be_switched_on() {
 }
 
 #[test]
-fn english_has_its_own_speech_model() {
-    use cue::timing::Model;
+fn some_languages_have_one_speech_model() {
+    use cue::timing::{Model, LANGUAGES};
     let mut h = start();
     let dir = TempDir::new().unwrap();
     let video = clip(dir.path(), "v.mp4", "640x360", 3);
@@ -722,12 +722,22 @@ fn english_has_its_own_speech_model() {
     assert_eq!(app(&mut h).speech_model(), Model::Nano);
     assert!(h.query_by_label("Quick").is_none(), "there is only one model for English");
     shot(&mut h, "18-english");
-    app(&mut h).language = "fr";
+    app(&mut h).language = "de";
+    settle(&mut h);
+    assert_eq!(app(&mut h).speech_model(), Model::Nano);
+    assert!(h.query_by_label("Quick").is_none(), "nor for German");
+    assert_eq!(LANGUAGES.iter().filter(|l| Model::nano_hears(l.0)).count(), 13);
+    app(&mut h).language = "th";
     settle(&mut h);
     assert_eq!(app(&mut h).speech_model(), Model::Small);
     click(&mut h, "Quick");
     assert_eq!(app(&mut h).speech_model(), Model::Base);
-    shot(&mut h, "18-french");
+    shot(&mut h, "18-thai");
+    app(&mut h).language = "auto";
+    assert_eq!(app(&mut h).speech_model(), Model::Base);
+    app(&mut h).dialog = Some(Dialog::Transcript);
+    settle(&mut h);
+    assert!(h.query_by_label_contains("Choose the language if you know it").is_some());
     app(&mut h).language = "en";
     assert_eq!(app(&mut h).speech_model(), Model::Nano);
 }

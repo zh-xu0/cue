@@ -23,8 +23,10 @@ fn whole(words: &[Word]) -> Vec<Word> {
         let ends = if run.len() > 1 { shape::word_ends(&text) } else { Vec::new() };
         let mut at = 0;
         for w in run {
+            // Japanese never begins a line with a small letter or a long-sound mark.
+            let small = w.text.starts_with(|c| "ぁぃぅぇぉっゃゅょァィゥェォッャュョー".contains(c));
             match out.last_mut() {
-                Some(l) if at > 0 && !ends.contains(&at) && w.start - l.end <= PAUSE => {
+                Some(l) if at > 0 && (small || !ends.contains(&at)) && w.start - l.end <= PAUSE => {
                     l.text.push_str(&w.text);
                     l.end = w.end;
                 }
@@ -229,6 +231,18 @@ mod tests {
                 assert!(p.iter().any(|p| p.0.contains(word)), "{word} is torn apart: {p:?}");
             }
         }
+    }
+
+    #[test]
+    fn no_line_begins_with_a_small_kana() {
+        let words: Vec<Word> = "あいうえおかきくけこさしすせきゃくです"
+            .chars()
+            .enumerate()
+            .map(|(i, c)| Word { text: c.into(), joined: i > 0, start: i as f64 * 0.2, end: i as f64 * 0.2 + 0.2 })
+            .collect();
+        // Without the rule the second line would begin with ゃ.
+        let p = phrases(&words, false);
+        assert_eq!((p[0].0.as_str(), p[1].0.as_str()), ("あいうえおかきくけこさしすせきゃ", "くです"));
     }
 
     #[test]

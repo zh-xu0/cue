@@ -38,7 +38,7 @@ impl App {
 
     /// The model that hears the chosen language best.
     pub fn speech_model(&self) -> Model {
-        if self.language == "en" {
+        if Model::nano_hears(self.language) {
             Model::Nano
         } else {
             self.whisper_model

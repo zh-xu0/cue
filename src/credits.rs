@@ -24,7 +24,7 @@ pub const CREDITS: &[(&str, &[Credit])] = &[
         "Speech recognition",
         &[
             c(
-                "Cohere Transcribe 2.0 nano", "Cohere", "the speech model for English", "Apache 2.0",
+                "Cohere Transcribe 2.0 nano", "Cohere", "the speech model for English and 12 other languages", "Apache 2.0",
                 "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano",
             ),
             c("transcribe.cpp", "the transcribe.cpp authors", "running that model on your computer", "MIT", "https://github.com/handy-computer/transcribe.cpp"),
@@ -32,7 +32,13 @@ pub const CREDITS: &[(&str, &[Credit])] = &[
                 "Cohere Transcribe 2.0 nano for transcribe.cpp", "handy-computer", "the converted copy of that model, which CUE downloads", "Apache 2.0",
                 "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf",
             ),
-            c("Whisper", "OpenAI", "the speech models for other languages", "MIT", "https://github.com/openai/whisper"),
+            c(
+                "Whisper",
+                "OpenAI",
+                "the speech models for the other languages, and for detecting which one is spoken",
+                "MIT",
+                "https://github.com/openai/whisper",
+            ),
             c(
                 "whisper.cpp", "the ggml authors", "running Whisper on your computer, and the converted models", "MIT",
                 "https://github.com/ggml-org/whisper.cpp",

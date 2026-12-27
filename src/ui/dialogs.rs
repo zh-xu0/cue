@@ -345,6 +345,9 @@ fn write(app: &mut App, ui: &mut egui::Ui, title: &str) {
             named(list.response, "Length of the captions").on_hover_text("Short ones have about 3 words, as on phones. Usual ones have about 6.");
         });
         sound_track(app, ui);
+        if app.language == "auto" {
+            note(ui, "Choose the language if you know it. CUE then hears it better.");
+        }
         let m = app.speech_model();
         if !m.ready() {
             note(ui, format!("Downloads a speech model the first time ({} MB).", m.megabytes()));
