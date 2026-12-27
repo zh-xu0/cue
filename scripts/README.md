@@ -7,7 +7,7 @@
 | Part | Job |
 |---|---|
 | `src/model.rs` | a project: people, captions and style. What is saved, undone and exported |
-| `src/app.rs` | what the app is doing, and everything a button or key can start |
+| `src/app/` | what the app is doing, and everything a button or key can start |
 | `src/transcript.rs` | reads and writes transcripts, SRT and VTT |
 | `src/layout.rs` | the size, place, lines and animation of every caption, for both the preview and the export |
 | `src/effect.rs`, `src/ui/effect_list.rs` | the effects, such as Pop and Shake: how they move a caption, and where they are chosen |

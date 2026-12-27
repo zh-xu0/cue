@@ -167,7 +167,17 @@ fn the_sound_is_drawn_in_even_stripes() {
 #[test]
 fn every_message_can_be_read_to_its_end() {
     // The texts themselves are taken from the code, so new ones are looked at too.
-    let code = [include_str!("../../src/app.rs"), include_str!("../../src/ui/dialogs.rs"), include_str!("../../src/ui/timeline.rs")].concat();
+    let mut folders = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+    let mut code = String::new();
+    while let Some(folder) = folders.pop() {
+        for file in std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()) {
+            if file.is_dir() {
+                folders.push(file);
+            } else {
+                code += &std::fs::read_to_string(file).unwrap();
+            }
+        }
+    }
     let all: Vec<String> = code.split("say(").skip(1).filter_map(|s| s.trim_start_matches("format!(").strip_prefix('"')).map(|s| s.replace("\\\"", "\u{1}")).map(|s| s[..s.find('"').unwrap()].replace('\u{1}', "\"")).collect();
     assert!(all.len() > 20, "{all:?}");
     let (mut h, _d, _v) = ready(3, TWO);
