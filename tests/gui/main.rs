@@ -331,6 +331,12 @@ fn landscape_flow() {
     assert_eq!(app(&mut h).job.as_ref().unwrap().state(), cue::export::State::Done(out.clone()));
     assert!(out.is_file());
     shot(&mut h, "8-exported");
+    h.get_by_label(&format!("In {}", tmp.path().display()));
+    assert!(h.query_by_label_contains("The end may be missing").is_none());
+    app(&mut h).job.as_ref().unwrap().cut_off.store(true, std::sync::atomic::Ordering::Relaxed);
+    settle(&mut h);
+    h.get_by_label_contains("The end may be missing");
+    shot(&mut h, "8-exported-cut-off");
 }
 
 fn app_id(h: &mut H, i: usize) -> u64 {

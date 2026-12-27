@@ -81,7 +81,14 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
         None => cannot_open(&path, "No video was found in it."),
     })?;
     let dim = |k: &str| s[k].as_u64().filter(|v| *v > 0).ok_or_else(|| cannot_open(&path, "The size of the picture could not be read."));
-    let (mut width, mut height) = (dim("width")? as u32, dim("height")? as u32);
+    // Some files say that their edges are cut off. FFmpeg cuts them by itself.
+    let cut = |a: &str, b: &str| {
+        let of = |k: &str| s["side_data_list"].as_array().and_then(|l| l.iter().find_map(|d| d[k].as_u64())).unwrap_or(0);
+        of(a) + of(b)
+    };
+    let left = |whole: u64, cut: u64| if cut < whole { (whole - cut) as u32 } else { whole as u32 };
+    let mut width = left(dim("width")?, cut("crop_left", "crop_right"));
+    let mut height = left(dim("height")?, cut("crop_top", "crop_bottom"));
     // Old cameras and discs store pixels that are not square.
     let shape = s["sample_aspect_ratio"].as_str().and_then(|r| {
         let (a, b) = r.split_once(':')?;
@@ -207,6 +214,8 @@ pub struct Pace {
     pub still: f64,
     /// The usual rate for how fast they come while something moves.
     pub rate: String,
+    /// When each of them comes.
+    pub times: Vec<f64>,
 }
 
 /// Looks at the time of every picture. This reads the whole file, or only its
@@ -216,7 +225,7 @@ pub fn pace(info: &VideoInfo, all: bool, cancel: &AtomicBool) -> Option<Pace> {
     if !all {
         c.args(["-read_intervals", "%+120"]);
     }
-    c.args(["-v", "quiet", "-select_streams", "v:0", "-show_entries", "format=start_time:packet=pts_time", "-of", "csv"]).arg(&info.path);
+    c.args(["-v", "quiet", "-select_streams", "V:0", "-show_entries", "format=start_time:packet=pts_time", "-of", "csv"]).arg(&info.path);
     let mut child = Kill::new(c.stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().ok()?);
     let (mut times, mut begin) = (Vec::new(), 0.0);
     for line in std::io::BufReader::new(child.stdout.take()?).lines().map_while(Result::ok) {
@@ -240,12 +249,12 @@ pub fn pace(info: &VideoInfo, all: bool, cancel: &AtomicBool) -> Option<Pace> {
     // of those the fastest quarter.
     let mut four: Vec<f64> = times.windows(5).map(|w| (w[4] - w[0]) / 4.0).collect();
     four.sort_by(f64::total_cmp);
-    let Some(step) = four.get(four.len() / 4) else { return Some(Pace { still, rate: info.steady.clone() }) };
+    let Some(step) = four.get(four.len() / 4) else { return Some(Pace { still, rate: info.steady.clone(), times }) };
     // Slow ones are shown a few times each.
     let fast = if 1.0 / step < 19.0 { (23.5 * step).ceil() / step } else { 1.0 / step };
     let same = rate(&info.steady).is_some_and(|s| (s / fast - 1.0).abs() < 0.02);
     let rate = if same { info.steady.clone() } else { usual(fast, info.steady.ends_with("/1001")).1 };
-    Some(Pace { still, rate })
+    Some(Pace { still, rate, times })
 }
 
 /// Whether ffmpeg can turn this kind of sound into sound. New iPhones add a
@@ -258,7 +267,7 @@ fn readable(track: &str) -> bool {
 /// are: a recorder that crashed, or a web page. This reads the whole file.
 fn last_picture(path: &Path, begin: f64) -> Option<f64> {
     let mut c = tools::command("ffprobe");
-    c.args(["-v", "quiet", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0"]).arg(path);
+    c.args(["-v", "quiet", "-select_streams", "V:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0"]).arg(path);
     let out = c.stdin(Stdio::null()).output().ok()?;
     let times = out.stdout.split(|b| *b == b'\n').rev().take(100);
     let times = times.filter_map(|l| std::str::from_utf8(l).ok()?.trim().trim_end_matches(',').parse::<f64>().ok());
@@ -684,7 +693,7 @@ fn around(info: &VideoInfo, t: f64, looking: &Looking, kept: &mut Around, more: 
         c.args(["-hide_banner", "-nostats", "-v", "info", "-nostdin"]);
         let cut = if info.gappy { info.open_still(&mut c, from, back, count) } else { info.open_at(&mut c, from).0 };
         let filters = format!("{cut}showinfo=checksum=0,{}scale={w}:{h}:flags=bilinear,{}null", info.prepare(), info.flatten());
-        c.args(["-map", "0:v:0", "-frames:v", &count.to_string(), "-fps_mode", "passthrough", "-vf", &filters, "-pix_fmt", "rgba", "-f", "rawvideo", "-"]);
+        c.args(["-map", "0:V:0", "-frames:v", &count.to_string(), "-fps_mode", "passthrough", "-vf", &filters, "-pix_fmt", "rgba", "-f", "rawvideo", "-"]);
         let mut child = c.stdin(Stdio::null()).stderr(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
         tools::tie(&child);
         let (mut pipe, times) = (child.stdout.take()?, told_times(child.stderr.take()?));
@@ -781,7 +790,7 @@ fn near(info: &VideoInfo, t: f64, looking: &Looking) -> Option<Frame> {
 fn still(info: &VideoInfo, mut c: Command, cut: &str, looking: &Looking, similar: bool) -> Result<Frame, bool> {
     let (w, h) = preview_size(info);
     let filters = format!("{cut}{}scale={w}:{h}:flags=bilinear,{}null", info.prepare(), info.flatten());
-    c.args(["-map", "0:v:0", "-frames:v", "1", "-fps_mode", "passthrough", "-vf", &filters, "-pix_fmt", "rgba", "-f", "rawvideo", "-"]);
+    c.args(["-map", "0:V:0", "-frames:v", "1", "-fps_mode", "passthrough", "-vf", &filters, "-pix_fmt", "rgba", "-f", "rawvideo", "-"]);
     let mut child = c.stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().map_err(|_| true)?;
     tools::tie(&child);
     let mut pipe = child.stdout.take().ok_or(true)?;
@@ -1083,7 +1092,7 @@ impl Reel {
             one_by_one(&fps.to_string()),
             info.flatten()
         );
-        cmd.args(["-map", "0:v:0", "-vf", &filters, "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
+        cmd.args(["-map", "0:V:0", "-vf", &filters, "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
             .stdin(Stdio::null())
             .stderr(if info.gappy { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped());

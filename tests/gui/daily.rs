@@ -38,6 +38,7 @@ fn job(state: State, seconds: u64) -> Job {
         state: Arc::new(Mutex::new(state)),
         kind: Kind::Overlay,
         without_card: Arc::default(),
+        cut_off: Arc::default(),
         since: Arc::new(Mutex::new(Instant::now() - Duration::from_secs(seconds))),
     }
 }

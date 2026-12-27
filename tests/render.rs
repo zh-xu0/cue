@@ -498,6 +498,131 @@ fn captions_start_on_the_right_frame() {
     }
 }
 
+/// A caption is there from the picture that shows its time, also if the
+/// recorder left out one of them, which makes the average rate a little lower.
+#[test]
+fn a_missing_picture_does_not_make_captions_late() {
+    let tmp = TempDir::new().unwrap();
+    let src = "color=black:s=320x240:r=30:d=20,select='not(eq(n,590))'";
+    let more = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough"];
+    let info = make(&tmp.path().join("in.mp4"), &[&["-f", "lavfi", "-i", src][..], &more].concat());
+    assert!(!info.uneven && info.fps < 29.96, "{}", info.fps);
+    let mut d = doc("[00:10.00 - 00:15.00] Kai: MMMM", &info);
+    d.style = Style { shadow: false, effects: Vec::new(), size: 0.4, ..d.style };
+    let found = captioned(&render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("o.mp4")));
+    assert!(found.len() == 1 && (found[0].0 - 10.0).abs() < 0.01 && (found[0].1 - 15.0).abs() < 0.04, "{found:?}");
+}
+
+/// A long video that stands still once has nearly its usual rate. Nobody would
+/// see a caption that is only said in that time.
+#[test]
+fn captions_are_seen_while_a_long_video_stands_still_once() {
+    let tmp = TempDir::new().unwrap();
+    let src = "color=black:s=320x240:r=30:d=210,select='not(between(t,100,100.36))'";
+    let more = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough"];
+    let info = make(&tmp.path().join("in.mp4"), &[&["-f", "lavfi", "-i", src][..], &more].concat());
+    assert!(!info.uneven, "{}", info.fps);
+    let mut d = doc("[01:40.05 - 01:40.30] Kai: MMMM", &info);
+    d.style = Style { shadow: false, effects: Vec::new(), size: 0.4, ..d.style };
+    let found = captioned(&render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("o.mp4")));
+    assert!(found.len() == 1 && (found[0].0 - 100.05).abs() < 0.04, "{found:?}");
+}
+
+/// ffmpeg says that all is well if a video breaks off: a copy that was not
+/// finished, or a drive that went away. CUE keeps the file, but tells.
+#[test]
+fn a_video_that_breaks_off_is_exported_with_a_warning() {
+    let tmp = TempDir::new().unwrap();
+    let export = |path: &Path, warning: bool| {
+        let info = probe(path).unwrap();
+        let d = doc("[00:01.00 - 00:02.00] Kai: hi", &info);
+        let out = path.with_extension("out.mp4");
+        let job = export::start(&d, &Font::bundled(), &info, Kind::Burned(Default::default()), &out, || ());
+        while let State::Running(_) = job.state() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(job.state(), State::Done(out.clone()));
+        assert!(!job.without_card.load(std::sync::atomic::Ordering::Relaxed) && out.is_file());
+        assert_eq!(job.cut_off.load(std::sync::atomic::Ordering::Relaxed), warning, "{}", path.display());
+    };
+    let args = ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=8", "-f", "lavfi", "-i", "sine=d=8", "-c:v", "libx264", "-g", "30", "-pix_fmt", "yuv420p"];
+    for name in ["a.mp4", "a.mkv"] {
+        let whole = tmp.path().join(name);
+        make(&whole, &[&args[..], if name == "a.mp4" { &["-movflags", "+faststart"] } else { &[] }].concat());
+        export(&whole, false);
+        let bytes = std::fs::read(&whole).unwrap();
+        let half = tmp.path().join(format!("half {name}"));
+        std::fs::write(&half, &bytes[..bytes.len() / 2]).unwrap();
+        assert!((probe(&half).unwrap().duration - 8.0).abs() < 0.1, "it still says that it is 8 seconds long");
+        export(&half, true);
+    }
+    // A recorder that crashed: it ends too early as well, but nothing is missing.
+    let crashed = tmp.path().join("crashed.mkv");
+    let out = Command::new("ffmpeg").args(["-v", "error"]).args(args).args(["-f", "matroska", "-"]).output().unwrap().stdout;
+    std::fs::write(&crashed, &out[..out.len() / 2]).unwrap();
+    export(&crashed, false);
+}
+
+/// Some files say that a part of every picture is not to be seen. FFmpeg cuts
+/// it off, so CUE has to know.
+#[test]
+fn edges_that_are_cut_off_do_not_count() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("in.mkv");
+    let args = ["-f", "lavfi", "-i", "color=black:s=640x360:d=0.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-write_crc32", "0"];
+    make(&path, &args);
+    // What it says of its colours becomes: 200 off at the left, 120 at the right.
+    let mut b = std::fs::read(&path).unwrap();
+    let at = b.windows(3).position(|w| w == [0x9a, 0x81, 0x02]).unwrap();
+    assert_eq!(b[at + 3..at + 10], [0x55, 0xb0, 0x84, 0x55, 0xb9, 0x81, 0x01]);
+    b[at..at + 10].copy_from_slice(&[0x54, 0xcc, 0x81, 200, 0x54, 0xdd, 0x81, 120, 0xec, 0x80]);
+    std::fs::write(&path, b).unwrap();
+    let info = probe(&path).unwrap();
+    assert_eq!((info.width, info.height, info.stretch), (320, 360, false));
+    let d = doc("[00:00.00 - 00:00.50] Kai: hi", &info);
+    let out = probe(&render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("o.mp4"))).unwrap();
+    assert_eq!((out.width, out.height), (320, 360));
+}
+
+/// The cover of a video may come before the video itself.
+#[test]
+fn a_cover_picture_is_not_the_video() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("in.mp4");
+    let more =
+        ["-map", "0", "-map", "1", "-frames:v:1", "1", "-c:v:0", "libx264", "-pix_fmt:v:0", "yuv420p", "-c:v:1", "mjpeg", "-disposition:v:1", "attached_pic"];
+    make(&path, &[&["-f", "lavfi", "-i", "color=white:s=320x240:d=0.5", "-f", "lavfi", "-i", "color=red:s=64x64:d=0.1"][..], &more].concat());
+    // Put the part with the cover in front of the one with the tracks.
+    let b = std::fs::read(&path).unwrap();
+    let find = |name: &[u8; 4]| b.windows(4).position(|w| w == name).unwrap() - 4;
+    let (trak, udta) = (find(b"trak"), find(b"udta"));
+    assert!(find(b"mdat") < trak && trak < udta);
+    let long = u32::from_be_bytes(b[udta..udta + 4].try_into().unwrap()) as usize;
+    let moved = [&b[..trak], &b[udta..udta + long], &b[trak..udta], &b[udta + long..]].concat();
+    std::fs::write(&path, moved).unwrap();
+    let info = probe(&path).unwrap();
+    assert_eq!((info.width, info.height), (320, 240));
+    let seen = media::grab(&info, 0.2).expect("no picture");
+    assert!(seen.rgba[..3].iter().all(|v| *v > 240), "{:?}", &seen.rgba[..3]);
+    let d = doc("[00:00.00 - 00:00.50] Kai: hi", &info);
+    render(&d, &info, Kind::Burned(Default::default()), tmp.path().join("o.mp4"));
+}
+
+/// ProRes has no number for the brightness curve that many phones name.
+#[test]
+fn prores_can_be_read_again() {
+    let tmp = TempDir::new().unwrap();
+    for curve in ["smpte170m", "iec61966-2-1", "bt470bg", "smpte2084"] {
+        let vf = format!("format=yuv420p10le,setparams=colorspace=bt709:color_primaries=bt709:color_trc={curve}:range=tv");
+        let info = make(&tmp.path().join("in.mp4"), &["-f", "lavfi", "-i", "color=gray:s=320x240:d=0.2", "-vf", &vf, "-c:v", "libx264"]);
+        let d = doc("[00:00.00 - 00:00.10] Kai: hi", &info);
+        let out = probe(&render(&d, &info, Kind::Burned(Video { format: Format::ProRes, ..Default::default() }), tmp.path().join("o.mov"))).unwrap();
+        assert_eq!(out.hdr, info.hdr);
+        let seen = media::grab(&out, 0.0);
+        assert!(seen.is_some_and(|f| info.hdr.is_some() || f.rgba[0].abs_diff(128) < 4), "{curve}");
+    }
+}
+
 /// Plain words first, then what ffmpeg said.
 #[test]
 fn a_failed_export_is_explained() {

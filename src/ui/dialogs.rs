@@ -678,6 +678,12 @@ fn export(app: &mut App, ui: &mut egui::Ui) -> bool {
             State::Done(out) => {
                 heading(ui, "Export finished");
                 ui.label(out.file_name().unwrap_or_default().to_string_lossy());
+                let folder = out.parent().unwrap_or(&out).to_string_lossy();
+                ui.add(egui::Label::new(RichText::new(format!("In {folder}")).size(12.5).color(muted())).truncate());
+                if job.cut_off.load(Ordering::Relaxed) {
+                    let text = "The end may be missing: CUE could not read all of your video. Check that the video plays to its end, then export it again.";
+                    ui.label(RichText::new(text).color(warn()));
+                }
                 if job.kind == Kind::Overlay {
                     note(ui, "In DaVinci Resolve, put it on the track above your edit. If the edges look wrong, right-click it, choose Clip Attributes, and set Alpha Mode to Straight.");
                 }

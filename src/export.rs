@@ -1,4 +1,5 @@
 //! Final renders: captions burned into the video, or a transparent overlay.
+use crate::ass::Beat;
 use crate::font::Font;
 use crate::media::{self, rate, VideoInfo};
 use crate::model::Doc;
@@ -80,10 +81,10 @@ impl Kind {
             Kind::Overlay => format!("{stem} captions.mov"),
         })
     }
-    /// About how large the captions alone become: a tenth of a byte for every
-    /// point of every picture. Measured with captions on most of them.
+    /// About how large the captions alone become, for every point of every
+    /// picture. Measured with captions on most of them.
     pub fn overlay_bytes(info: &VideoInfo) -> u64 {
-        (info.width as f64 * info.height as f64 * info.duration * info.pictures() * 0.1) as u64
+        (info.width as f64 * info.height as f64 * info.duration * info.pictures() * 0.16) as u64
     }
     pub fn extension(self) -> &'static str {
         match self {
@@ -109,6 +110,8 @@ pub struct Job {
     pub kind: Kind,
     /// The graphics card could not do it, so the processor does.
     pub without_card: Arc<AtomicBool>,
+    /// The video could not be read to its end, so the rest may be missing.
+    pub cut_off: Arc<AtomicBool>,
     /// When the work began that `State::Running` tells about.
     pub since: Arc<Mutex<Instant>>,
 }
@@ -143,9 +146,10 @@ pub fn start(doc: &Doc, font: &Font, info: &VideoInfo, kind: Kind, output: &Path
         output: output.to_path_buf(),
         kind,
         without_card: Arc::default(),
+        cut_off: Arc::default(),
         since: Arc::new(Mutex::new(Instant::now())),
     };
-    let (without_card, since) = (job.without_card.clone(), job.since.clone());
+    let (without_card, cut_off, since) = (job.without_card.clone(), job.cut_off.clone(), job.since.clone());
     let (doc, font, info, output) = (doc.clone(), font.clone(), info.clone(), output.to_path_buf());
     std::thread::spawn(move || {
         let progress = |f: f32| {
@@ -153,7 +157,7 @@ pub fn start(doc: &Doc, font: &Font, info: &VideoInfo, kind: Kind, output: &Path
             wake();
         };
         let run = |kind, progress: &dyn Fn(f32)| {
-            let work = || run(&doc, &font, &info, kind, &output, &cancel, progress);
+            let work = || run_and_tell(&doc, &font, &info, kind, &output, &cancel, progress, &cut_off);
             // Whatever happens, the window must hear about it.
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| Err("CUE made a mistake while exporting.".into()))
         };
@@ -219,6 +223,21 @@ pub fn run(
     cancel: &AtomicBool,
     progress: impl Fn(f32),
 ) -> Result<Option<PathBuf>, String> {
+    run_and_tell(doc, font, info, kind, output, cancel, progress, &AtomicBool::default())
+}
+
+/// The same. Also tells if the video could not be read to its end.
+#[allow(clippy::too_many_arguments)]
+fn run_and_tell(
+    doc: &Doc,
+    font: &Font,
+    info: &VideoInfo,
+    kind: Kind,
+    output: &Path,
+    cancel: &AtomicBool,
+    progress: impl Fn(f32),
+    cut_off: &AtomicBool,
+) -> Result<Option<PathBuf>, String> {
     let output = tools::absolute(output);
     if same_file(&info.path, &output) {
         return Err(ORIGINAL.into());
@@ -230,7 +249,9 @@ pub fn run(
     std::fs::write(fonts.join("caption.ttf"), font.renamed(crate::ass::FONT)).map_err(|e| e.to_string())?;
     // Some recordings have no pictures while nothing moves. A caption is only
     // seen on a picture, so there the last one has to be repeated.
-    let look = if kind == Kind::Overlay { info.uneven } else { info.gappy };
+    // A long one may have a single pause, which hardly changes its rate.
+    let nearly = rate(&info.steady).is_some_and(|r| (r - info.fps).abs() > 1e-6);
+    let look = if kind == Kind::Overlay { info.uneven } else { info.gappy || nearly };
     let pace = if look { media::pace(info, kind != Kind::Overlay, cancel) } else { None };
     if cancel.load(Ordering::Relaxed) {
         return Ok(None);
@@ -239,7 +260,12 @@ pub fn run(
     let steps = rate(even).unwrap_or(30.0);
     // So long that a caption would come too late.
     let fill = kind != Kind::Overlay && pace.as_ref().is_some_and(|p| p.still > (2.5 / steps).max(0.09));
-    let fps = if fill || kind == Kind::Overlay { Some(steps) } else { (!info.uneven).then_some(info.fps) };
+    let beat = match &pace {
+        _ if fill || kind == Kind::Overlay => Beat::Even(steps),
+        Some(p) if info.uneven || nearly => Beat::At(&p.times),
+        _ if info.uneven => Beat::Unknown,
+        _ => Beat::Even(info.fps),
+    };
     let mut doc = doc.clone();
     if kind == Kind::Overlay && !knows_alpha_mode() {
         // Those versions count twice how much can be seen through something. The
@@ -248,7 +274,7 @@ pub fn run(
         (s.back_opacity, s.shadow_opacity) = (s.back_opacity.sqrt(), s.shadow_opacity.sqrt());
         s.back_color = s.back_color.map(|c| (c as f32 * s.back_opacity).round() as u8);
     }
-    let script = crate::ass::script(&doc, font, info.width, info.height, kept_hdr(info, kind), fps);
+    let script = crate::ass::script(&doc, font, info.width, info.height, kept_hdr(info, kind), beat);
     std::fs::write(tmp.path().join("captions.ass"), script).map_err(|e| e.to_string())?;
 
     let part = Part::new(&output, kind);
@@ -271,7 +297,7 @@ pub fn run(
         };
         let work = [(&halves[0], 0, Some(half)), (&halves[1], half, None)].map(make);
         let mut done = supervise(work.into(), cancel, |f| progress(f * 0.99));
-        if done == Ok(true) {
+        if matches!(done, Ok(Some(_))) {
             // Put one behind the other, just as they are.
             let quoted = |p: &Part| p.path.to_string_lossy().replace('\'', "'\\''");
             let list = format!("ffconcat version 1.0\nfile '{}'\nduration {:.6}\nfile '{}'\n", quoted(&halves[0]), half as f64 / steps, quoted(&halves[1]));
@@ -281,8 +307,8 @@ pub fn run(
             done = supervise(vec![(c, info.duration)], cancel, |_| progress(0.999));
         }
         match done {
-            Ok(true) => return finish(&part.path, &output).map(Some),
-            Ok(false) => return Ok(None),
+            Ok(Some(_)) => return finish(&part.path, &output).map(Some),
+            Ok(None) => return Ok(None),
             // Perhaps there is not enough room for the halves as well.
             Err(_) => progress(0.0),
         }
@@ -290,9 +316,32 @@ pub fn run(
     let mut c = ffmpeg();
     args(&mut c, info, kind, even, if fill { Pictures::Filled } else { Pictures::AsTheyAre });
     c.arg(&part.path);
-    match supervise(vec![(c, info.duration)], cancel, progress)? {
-        true => finish(&part.path, &output).map(Some),
-        false => Ok(None),
+    let Some(end) = supervise(vec![(c, info.duration)], cancel, progress)? else { return Ok(None) };
+    if kind != Kind::Overlay {
+        // Repeated pictures fill up what is missing.
+        let seen = pace.as_ref().and_then(|p| p.times.last()).copied();
+        cut_off.store(end.cut_off(info.duration, seen), Ordering::Relaxed);
+    }
+    finish(&part.path, &output).map(Some)
+}
+
+/// How ffmpeg ended when all went well.
+#[derive(Debug, PartialEq)]
+struct End {
+    /// How many seconds it made.
+    made: f64,
+    log: String,
+}
+
+impl End {
+    /// Whether the video broke off before its end. That is no error for ffmpeg:
+    /// a copy that was not finished, or a drive that went away. `seen` is when
+    /// the last picture of the file comes, if somebody looked.
+    fn cut_off(&self, secs: f64, seen: Option<f64>) -> bool {
+        let short = |t: f64| secs - t > (secs * 0.02).max(1.0);
+        let said = |all: &[&str]| all.iter().any(|w| self.log.to_lowercase().contains(w));
+        // A recorder that crashed also ends too early, but nothing is missing then.
+        short(self.made) || said(&["partial file", "error during demuxing", "input/output error"]) || said(&["ended prematurely"]) && seen.is_some_and(short)
     }
 }
 
@@ -405,7 +454,7 @@ fn args(c: &mut Command, info: &VideoInfo, kind: Kind, even: &str, pictures: Pic
     const USUAL: &str = "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv";
     match kind {
         Kind::Burned(v) => {
-            c.arg("-i").arg(&info.path).args(["-map", "0:v:0"]);
+            c.arg("-i").arg(&info.path).args(["-map", "0:V:0"]);
             // A track that ffmpeg cannot read would stop the whole export.
             for (n, _) in info.sounds() {
                 c.args(["-map", &format!("0:a:{n}")]);
@@ -420,9 +469,11 @@ fn args(c: &mut Command, info: &VideoInfo, kind: Kind, even: &str, pictures: Pic
                 Format::H264 => (info.flatten(), "yuv420p"),
                 Format::H265 if info.deep() => ("format=yuv420p10le,".into(), if v.card.is_some() { "p010le" } else { "yuv420p10le" }),
                 Format::H265 => (String::new(), "yuv420p"),
-                // It has no number for this one, which has the same colours.
-                Format::ProRes if info.old_pal => ("format=yuv422p10le,setparams=colorspace=smpte170m,".into(), "yuv422p10le"),
-                Format::ProRes => ("format=yuv422p10le,".into(), "yuv422p10le"),
+                // It has no number for these colours, which are the same.
+                Format::ProRes if info.old_pal => ("format=yuv422p10le,setparams=colorspace=smpte170m:color_trc=bt709,".into(), "yuv422p10le"),
+                Format::ProRes if info.hdr.is_some() => ("format=yuv422p10le,".into(), "yuv422p10le"),
+                // Nor for most brightness curves. Nobody can read the file then.
+                Format::ProRes => ("format=yuv422p10le,setparams=color_trc=bt709,".into(), "yuv422p10le"),
             };
             // Recordings of a screen may be stored as red, green and blue.
             let before = if info.is_rgb() {
@@ -483,11 +534,12 @@ fn args(c: &mut Command, info: &VideoInfo, kind: Kind, even: &str, pictures: Pic
 }
 
 /// Runs these at the same time, each with how many seconds of video it makes.
-/// Returns false if they were cancelled.
-fn supervise(work: Vec<(Command, f64)>, cancel: &AtomicBool, progress: impl Fn(f32)) -> Result<bool, String> {
+/// Returns how the last one ended, or none if they were cancelled.
+fn supervise(work: Vec<(Command, f64)>, cancel: &AtomicBool, progress: impl Fn(f32)) -> Result<Option<End>, String> {
     struct Helper {
         child: std::process::Child,
         errors: Option<std::thread::JoinHandle<String>>,
+        reader: Option<std::thread::JoinHandle<()>>,
         /// How far it is, in millionths of a second.
         at: Arc<AtomicU64>,
     }
@@ -512,21 +564,21 @@ fn supervise(work: Vec<(Command, f64)>, cancel: &AtomicBool, progress: impl Fn(f
         });
         let at = Arc::new(AtomicU64::new(0));
         let now = at.clone();
-        std::thread::spawn(move || {
+        let reader = std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 if let Some(us) = line.strip_prefix("out_time_us=").and_then(|v| v.parse::<i64>().ok()) {
-                    now.store(us.max(0) as u64, Ordering::Relaxed);
+                    now.fetch_max(us.max(0) as u64, Ordering::Relaxed);
                 }
             }
         });
-        helpers.push(Helper { child, errors: Some(errors), at });
+        helpers.push(Helper { child, errors: Some(errors), reader: Some(reader), at });
     }
     // ffmpeg says nothing for a while when it ends a large file. So look at it
     // now and then, and do not wait for its next line.
     let mut told = -1.0;
     loop {
         if cancel.load(Ordering::Relaxed) {
-            return Ok(false);
+            return Ok(None);
         }
         let mut busy = false;
         for h in &mut helpers {
@@ -537,7 +589,10 @@ fn supervise(work: Vec<(Command, f64)>, cancel: &AtomicBool, progress: impl Fn(f
             }
         }
         if !busy {
-            return Ok(true);
+            let Some(h) = helpers.last_mut() else { return Ok(None) };
+            let _ = h.reader.take().map(|r| r.join());
+            let log = h.errors.take().and_then(|e| e.join().ok()).unwrap_or_default();
+            return Ok(Some(End { made: h.at.load(Ordering::Relaxed) as f64 / 1e6, log }));
         }
         let done: f64 = helpers.iter().map(|h| h.at.load(Ordering::Relaxed) as f64 / 1e6).sum();
         // When the sound is finished, ffmpeg goes back to where the pictures are.
@@ -559,7 +614,8 @@ mod tests {
         let mut c = Command::new("sh");
         c.args(["-c", "for t in 2 5 4 6; do echo out_time_us=${t}000000; sleep 0.2; done"]);
         let seen = std::cell::RefCell::new(Vec::new());
-        assert_eq!(supervise(vec![(c, 10.0)], &AtomicBool::new(false), |f| seen.borrow_mut().push(f)), Ok(true));
+        let end = supervise(vec![(c, 10.0)], &AtomicBool::new(false), |f| seen.borrow_mut().push(f));
+        assert_eq!(end, Ok(Some(End { made: 6.0, log: String::new() })));
         let seen = seen.into_inner();
         assert!(seen.is_sorted() && seen.contains(&0.5) && seen.last() == Some(&0.6), "{seen:?}");
     }

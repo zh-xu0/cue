@@ -6,12 +6,39 @@ use crate::layout::{place, Placed};
 use crate::model::{Doc, Style};
 use std::fmt::Write;
 
-/// Times here are hundredths of a second. Rounded down from the frame that
-/// they fall on, they never miss it. `fps` is none if frames come unevenly.
-fn time(t: f64, fps: Option<f64>) -> String {
-    let t = fps.map_or(t, |f| (t * f - 0.01).ceil() / f);
-    let cs = (t.max(0.0) * 100.0 + 0.001).floor() as u64;
-    format!("{}:{:02}:{:02}.{:02}", cs / 360_000, cs / 6000 % 60, cs / 100 % 60, cs % 100)
+/// When the pictures of a video come.
+#[derive(Clone, Copy)]
+pub enum Beat<'a> {
+    /// This many a second.
+    Even(f64),
+    /// At these times.
+    At(&'a [f64]),
+    Unknown,
+}
+
+/// Times here are hundredths of a second. Rounded down from the picture that
+/// they fall on, they never miss it. Also returns how many thousandths they are
+/// before it on purpose, which movements have to wait for.
+fn time(t: f64, beat: Beat) -> (String, u32) {
+    // The first picture that is not too early, and the one before.
+    let (t, before) = match beat {
+        Beat::Even(f) => {
+            let n = (t * f - 0.01).ceil();
+            (n / f, (n - 1.0) / f)
+        }
+        Beat::At(all) => {
+            let n = all.partition_point(|p| *p < t - 0.001);
+            (all.get(n).copied().unwrap_or(t), if n > 0 { all[n - 1] } else { -1.0 })
+        }
+        Beat::Unknown => (t, t),
+    };
+    // Libass counts thousandths, and FFmpeg may tell it one too few.
+    let early = (t * 100.0 - 0.1).floor();
+    let near = (t * 100.0 + 0.001).floor().max(0.0);
+    let cs = if early > before * 100.0 + 0.1 && early >= 0.0 { early } else { near };
+    let wait = (near - cs) as u32 * 10;
+    let cs = cs as u64;
+    (format!("{}:{:02}:{:02}.{:02}", cs / 360_000, cs / 6000 % 60, cs / 100 % 60, cs % 100), wait)
 }
 
 fn escape(s: &str) -> String {
@@ -42,31 +69,40 @@ fn short(v: f32) -> String {
 }
 
 /// Commands that go through these values, one after the other.
-fn steps(steps: &Steps, tags: impl Fn(f32) -> String) -> String {
+fn steps(steps: &Steps, wait: u32, tags: impl Fn(f32) -> String) -> String {
     let mut out = steps.first().map_or(String::new(), |s| tags(s.1));
     for w in steps.windows(2).filter(|w| w[0].1 != w[1].1) {
-        let _ = write!(out, "\\t({},{},{})", w[0].0, w[1].0, tags(w[1].1));
+        let _ = write!(out, "\\t({},{},{})", w[0].0 + wait, w[1].0 + wait, tags(w[1].1));
     }
     out
 }
 
-/// Where a caption is, and how it moves. The shadow is `off` its place.
-fn placed(p: &Placed, m: &Motion, off: f32) -> String {
+/// Where a caption is, and how it moves. The shadow is `off` its place. Its
+/// outline and how soft it is grow with the letters. All movements `wait` for
+/// so many thousandths of a second.
+fn placed(p: &Placed, m: &Motion, wait: u32, off: f32, outline: f32, blur: f32) -> String {
     let (x, y) = (p.x + off, p.y + off);
     let mut out = match m.rise {
         (0.0, _) => format!("\\pos({x:.2},{y:.2})"),
-        (below, ms) => format!("\\move({x:.2},{:.2},{x:.2},{y:.2},0,{ms})", y + below),
+        (below, ms) => format!("\\move({x:.2},{:.2},{x:.2},{y:.2},{wait},{})", y + below, wait + ms),
     };
     if m.fade != (0, 0) {
-        let _ = write!(out, "\\fad({},{})", m.fade.0, m.fade.1);
+        // Not the shorter "\fad", which goes by the end of the line.
+        let (from, end) = (if m.fade.0 > 0 { 255 } else { 0 }, wait + m.ms);
+        let _ = write!(out, "\\fade({from},0,255,{wait},{},{},{end})", wait + m.fade.0, end as i64 - m.fade.1 as i64);
     }
-    if !m.scale.is_empty() {
-        out += &steps(&m.scale, |v| format!("\\fscx{0}\\fscy{0}", short(v * 100.0)));
-    }
+    let edge = |v: f32| {
+        let part = |tag: &str, size: f32| if size > 0.0 { format!("\\{tag}{}", short(size * v)) } else { String::new() };
+        part("bord", outline) + &part("blur", blur)
+    };
+    out += &match m.scale.is_empty() {
+        true => edge(1.0),
+        false => steps(&m.scale, wait, |v| format!("\\fscx{0}\\fscy{0}{1}", short(v * 100.0), edge(v))),
+    };
     if !m.turn.is_empty() {
         let _ = write!(out, "\\org({x:.2},{:.2})", y + PIVOT * p.fs);
         // Libass turns the other way.
-        out += &steps(&m.turn, |v| format!("\\frz{}", short(-v)));
+        out += &steps(&m.turn, wait, |v| format!("\\frz{}", short(-v)));
     }
     out
 }
@@ -130,8 +166,8 @@ fn drawing<'a>(spot: &Spot, shapes: impl IntoIterator<Item = &'a Shape>) -> Stri
     out
 }
 
-fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u8; 3]) -> [u8; 3], fps: Option<f64>) {
-    let (a, b) = (time(p.start, fps), time(p.end, fps));
+fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u8; 3]) -> [u8; 3], beat: Beat) {
+    let ((a, wait), (b, _)) = (time(p.start, beat), time(p.end, beat));
     if a == b {
         return;
     }
@@ -157,9 +193,12 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u
         })
         .collect();
     let m = p.motion(p.end - p.start);
-    let (here, behind) = (placed(p, &m, 0.0), placed(p, &m, st.shadow_offset * p.fs));
+    let outline = if st.outline { st.outline_width * p.fs } else { 0.0 };
+    let here = placed(p, &m, wait, 0.0, outline, 0.0);
+    let behind = placed(p, &m, wait, st.shadow_offset * p.fs, outline, st.shadow_blur * p.fs / BLUR_SIGMA);
     if let Some((w, h, r)) = p.back(st) {
         let [r8, g, b8] = tone(st.back_color);
+        let here = placed(p, &m, wait, 0.0, 0.0, 0.0);
         let _ = writeln!(
             out,
             "Dialogue: 0,{a},{b},D,,0,0,0,,{{{here}\\1c&H{b8:02X}{g:02X}{r8:02X}&\\1a&H{:02X}&\\p4}}{}",
@@ -170,23 +209,17 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u
     let border = |c: [u8; 3]| match st.outline {
         true => {
             let [r, g, b] = tone(c);
-            format!("\\bord{:.2}\\3c&H{b:02X}{g:02X}{r:02X}&", st.outline_width * p.fs)
+            format!("\\3c&H{b:02X}{g:02X}{r:02X}&")
         }
         false => String::new(),
     };
     if st.shadow {
-        let blur = st.shadow_blur * p.fs / BLUR_SIGMA;
         let alpha = alpha(st.shadow_opacity);
-        let _ = writeln!(
-            out,
-            "Dialogue: 1,{a},{b},D,,0,0,0,,{{{corner}{behind}\\fs{:.2}\\blur{blur:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&}}{text}",
-            p.fs,
-            border([0; 3])
-        );
+        let _ = writeln!(out, "Dialogue: 1,{a},{b},D,,0,0,0,,{{{corner}{behind}\\fs{:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&}}{text}", p.fs, border([0; 3]));
         for (spot, shapes) in &emoji {
             let _ = writeln!(
                 out,
-                "Dialogue: 1,{a},{b},D,,0,0,0,,{{\\an7{behind}\\blur{blur:.2}{}\\1c&H000000&\\alpha&H{alpha:02X}&\\p4}}{}",
+                "Dialogue: 1,{a},{b},D,,0,0,0,,{{\\an7{behind}{}\\1c&H000000&\\alpha&H{alpha:02X}&\\p4}}{}",
                 border([0; 3]),
                 drawing(spot, shapes)
             );
@@ -195,11 +228,12 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u
     let [r, g, bl] = tone(p.color);
     let _ = writeln!(out, "Dialogue: 2,{a},{b},D,,0,0,0,,{{{corner}{here}\\fs{:.2}{}\\1c&H{bl:02X}{g:02X}{r:02X}&}}{text}", p.fs, border(st.outline_color));
     for (spot, shapes) in &emoji {
-        let at = format!("Dialogue: 2,{a},{b},D,,0,0,0,,{{\\an7{here}");
+        let at = |here: &str| format!("Dialogue: 2,{a},{b},D,,0,0,0,,{{\\an7{here}");
         if st.outline {
             let [r, g, b] = tone(st.outline_color);
-            let _ = writeln!(out, "{at}{}\\1c&H{b:02X}{g:02X}{r:02X}&\\p4}}{}", border(st.outline_color), drawing(spot, shapes));
+            let _ = writeln!(out, "{}{}\\1c&H{b:02X}{g:02X}{r:02X}&\\p4}}{}", at(&here), border(st.outline_color), drawing(spot, shapes));
         }
+        let at = at(&placed(p, &m, wait, 0.0, 0.0, 0.0));
         for shape in shapes {
             let [r, g, b, a] = shape.color;
             let [r, g, b] = tone([r, g, b]);
@@ -213,7 +247,7 @@ fn event(out: &mut String, p: &Placed, font: &Font, st: &Style, tone: &dyn Fn([u
 pub const FONT: &str = "CUE Caption Font";
 
 /// `hdr` is the brightness curve of the video that is written, if it is HDR.
-pub fn script(doc: &Doc, font: &Font, w: u32, h: u32, hdr: Option<&str>, fps: Option<f64>) -> String {
+pub fn script(doc: &Doc, font: &Font, w: u32, h: u32, hdr: Option<&str>, beat: Beat) -> String {
     let tone = |c| hdr.map_or(c, |curve| crate::media::to_hdr(curve, c));
     let mut out = format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nLayoutResX: {w}\nLayoutResY: {h}\n\
@@ -225,7 +259,7 @@ pub fn script(doc: &Doc, font: &Font, w: u32, h: u32, hdr: Option<&str>, fps: Op
          [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     );
     for p in place(doc, font, w, h) {
-        event(&mut out, &p, font, &doc.style, &tone, fps);
+        event(&mut out, &p, font, &doc.style, &tone, beat);
     }
     out
 }
@@ -238,16 +272,24 @@ mod tests {
 
     #[test]
     fn times_and_escaping() {
-        assert_eq!(time(3661.239, None), "1:01:01.23");
-        assert_eq!(time(59.9999, Some(30.0)), "0:01:00.00");
+        assert_eq!(time(3661.239, Beat::Unknown).0, "1:01:01.23");
+        assert_eq!(time(59.9999, Beat::Even(30.0)), ("0:00:59.99".into(), 10));
+        assert_eq!(time(0.0, Beat::Even(30.0)), ("0:00:00.00".into(), 0));
         // Every frame is reached exactly, neither early nor late.
         for fps in [24000.0 / 1001.0, 25.0, 30000.0 / 1001.0, 50.0, 60000.0 / 1001.0, 60.0] {
+            let all: Vec<f64> = (0..2000).map(|n| n as f64 / fps).collect();
             for n in 1..2000 {
-                let text = time(n as f64 / fps, Some(fps));
+                let text = time(n as f64 / fps, Beat::Even(fps)).0;
+                assert_eq!(text, time((n as f64 - 0.4) / fps, Beat::At(&all)).0);
                 let (rest, s) = text.rsplit_once(':').unwrap();
                 let m: f64 = rest.rsplit_once(':').unwrap().1.parse().unwrap();
                 let t = m * 60.0 + s.parse::<f64>().unwrap();
-                assert!(t <= n as f64 / fps + 1e-6 && t > (n - 1) as f64 / fps, "frame {n} at {fps}: {text}");
+                assert!(t > (n - 1) as f64 / fps, "frame {n} at {fps}: {text}");
+                // The way FFmpeg tells libass the time, in files that count like this.
+                for unit in [15360.0, 24000.0, 90000.0] {
+                    let told = ((n as f64 / fps * unit).round() * (1.0 / unit) * 1000.0) as i64;
+                    assert!((t * 1000.0).round() as i64 <= told, "frame {n} at {fps}: {text}, {told}");
+                }
             }
         }
         assert_eq!(escape("a{b}\\N"), "a\\{b\\}\\\u{2060}N");
@@ -269,11 +311,11 @@ mod tests {
             check: false,
             effects: Vec::new(),
         });
-        let a = script(&d, &Font::bundled(), 1920, 1080, None, None);
+        let a = script(&d, &Font::bundled(), 1920, 1080, None, Beat::Unknown);
         assert_eq!(a.matches("Dialogue:").count(), 2);
         assert!(a.contains("\\1c&H332211&"));
         // The shadow is as strong and as soft as the style says.
-        let shadow = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, None).lines().find(|l| l.starts_with("Dialogue: 1")).unwrap().to_string();
+        let shadow = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, Beat::Unknown).lines().find(|l| l.starts_with("Dialogue: 1")).unwrap().to_string();
         let blur = |d: &Doc| shadow(d).split_once("\\blur").unwrap().1.split('\\').next().unwrap().parse::<f32>().unwrap();
         d.style.shadow_opacity = 0.2;
         assert!(shadow(&d).contains("\\alpha&HCC&"), "{}", shadow(&d));
@@ -282,7 +324,7 @@ mod tests {
         d.style.shadow_blur = 0.1;
         assert!(once > 0.0 && (blur(&d) - 2.0 * once).abs() < 0.03);
         d.style.shadow = false;
-        assert_eq!(script(&d, &Font::bundled(), 1920, 1080, None, None).matches("Dialogue:").count(), 1);
+        assert_eq!(script(&d, &Font::bundled(), 1920, 1080, None, Beat::Unknown).matches("Dialogue:").count(), 1);
     }
 
     #[test]
@@ -300,13 +342,33 @@ mod tests {
             check: false,
             effects: Vec::new(),
         });
-        let text = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, None).lines().find(|l| l.starts_with("Dialogue: 2")).unwrap().to_string();
+        let text = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, Beat::Unknown).lines().find(|l| l.starts_with("Dialogue: 2")).unwrap().to_string();
         assert!(text(&d).contains("\\fscx30\\fscy30\\t(0,70,\\fscx120\\fscy120)\\t(70,120,\\fscx100\\fscy100)"), "{}", text(&d));
         assert!(!text(&d).contains("\\frz") && !text(&d).contains("\\fad"));
         d.captions[0].effects = vec![Effect::new(Kind::Shake)];
         assert!(text(&d).contains("\\org(960.00,") && text(&d).matches("\\frz").count() > 10, "{}", text(&d));
         d.style.effects = vec![Effect::new(Kind::SlideIn), Effect::new(Kind::FadeOut)];
-        assert!(text(&d).contains("\\move(960.00,") && text(&d).contains("\\fad(200,200)") && !text(&d).contains("\\pos"));
+        assert!(text(&d).contains("\\move(960.00,") && text(&d).contains("\\fade(255,0,255,0,200,800,1000)") && !text(&d).contains("\\pos"));
+        // The outline and the shadow grow with the letters.
+        (d.style.effects, d.style.outline) = (Style::default().effects, true);
+        d.captions[0].effects.clear();
+        let bord = d.style.outline_width * place(&d, &Font::bundled(), 1920, 1080)[0].fs;
+        let all = script(&d, &Font::bundled(), 1920, 1080, None, Beat::Unknown);
+        for line in all.lines().filter(|l| l.starts_with("Dialogue")) {
+            assert!(
+                line.contains(&format!("\\fscy30\\bord{}", short(bord * 0.3))) && line.contains(&format!("\\fscy120\\bord{}", short(bord * 1.2))),
+                "{line}"
+            );
+            assert_eq!(line.matches("\\blur").count(), if line.starts_with("Dialogue: 1") { 3 } else { 0 }, "{line}");
+        }
+        d.style.outline = false;
+        // A line that begins a little before its picture does not run ahead of it.
+        (d.captions[0].start, d.captions[0].end) = (Some(2.0), Some(3.0));
+        let even = script(&d, &Font::bundled(), 1920, 1080, None, Beat::Even(25.0));
+        assert!(even.contains("0:00:01.99,") && even.contains("\\fscx30\\fscy30\\t(10,80,\\fscx120\\fscy120)"), "{even}");
+        d.style.effects = vec![Effect::new(Kind::SlideIn), Effect::new(Kind::FadeOut)];
+        let even = script(&d, &Font::bundled(), 1920, 1080, None, Beat::Even(25.0));
+        assert!(even.contains(",10,210)\\fade(255,0,255,10,210,810,1010)"), "{even}");
         (d.style.effects, d.captions[0].effects) = Default::default();
         assert!(!text(&d).contains("\\t(") && !text(&d).contains("\\fscx") && text(&d).contains("\\pos(960.00,"));
     }
@@ -326,7 +388,7 @@ mod tests {
             check: false,
             effects: Vec::new(),
         });
-        let all = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, None);
+        let all = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, Beat::Unknown);
         assert_eq!(all(&d).matches("oh shit").count(), 2);
         d.censor.level = crate::censor::Level::Medium;
         assert_eq!((all(&d).matches("oh s**t").count(), all(&d).matches("shit").count()), (2, 0));
