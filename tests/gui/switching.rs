@@ -166,3 +166,25 @@ fn what_waits_for_a_video_goes_with_it() {
     wait(&mut h, "the third", |a| a.info.as_ref().unwrap().path == third);
     assert_eq!(app(&mut h).draft, "");
 }
+
+/// The captions of the other one are from a newer CUE, and are opened anyway.
+#[test]
+fn what_is_typed_until_the_other_video_opens_is_saved() {
+    let (mut h, d, v) = ready(6, FOUR);
+    let b = other(d.path());
+    let p = model::project_path(&b);
+    let mut file: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+    (file["needs"], file["saved_by"]) = ("99.0.0".into(), "99.0.0".into());
+    std::fs::write(&p, file.to_string()).unwrap();
+    app(&mut h).open_video(&b);
+    assert!(matches!(app(&mut h).ask, Some(Ask::Newer(..))) && shown(&mut h) == v);
+    app(&mut h).patience = Duration::ZERO;
+    app(&mut h).answer(true);
+    assert!(app(&mut h).is_opening());
+    // The last letters come just before the other video does, and no picture is drawn in between.
+    app(&mut h).doc.captions[0].text = "typed at the last moment".into();
+    std::thread::sleep(Duration::from_millis(1000));
+    wait(&mut h, "the other video", |a| a.info.as_ref().unwrap().path == b);
+    assert_eq!((texts(&mut h), app(&mut h).ask.clone()), (vec!["other video".to_string()], None));
+    assert_eq!(model::load(&model::project_path(&v)).unwrap().captions[0].text, "typed at the last moment");
+}

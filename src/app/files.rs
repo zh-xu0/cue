@@ -433,7 +433,8 @@ impl App {
             Ask::Newer(p, _) => {
                 if yes {
                     self.known_only = Some(p.clone());
-                    self.look_at(&p, true);
+                    // The other video can still be worked on until it is there.
+                    self.look_at(&p, false);
                 } else {
                     // What came with this video has nowhere to go.
                     self.waiting.clear();
