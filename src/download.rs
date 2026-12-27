@@ -141,14 +141,14 @@ fn leftover(path: &Path) -> Option<PathBuf> {
     let stem = format!("{}.", path.file_stem()?.to_str()?);
     std::fs::read_dir(path.parent()?).ok()?.flatten().map(|e| e.path()).find(|p| {
         let name = p.file_name().unwrap_or_default().to_string_lossy();
-        let quiet = std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        let quiet = std::fs::metadata(p).ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok()?.elapsed().ok());
         name.starts_with(&stem) && name.ends_with(".part") && quiet.is_some_and(|q| q > Duration::from_secs(60))
     })
 }
 
 /// Downloads a file and checks it. `what` it is goes into error messages.
-pub fn download(what: &str, url: &str, path: &Path, sha: &str, cancel: &AtomicBool, progress: impl Fn(Download)) -> Result<(), String> {
-    fetch(url, path, sha, cancel, (PATIENCE, RETRY), progress).map_err(|e| match e.as_str() {
+pub fn download(what: &str, url: &str, path: &Path, (size, sha): (u64, &str), cancel: &AtomicBool, progress: impl Fn(Download)) -> Result<(), String> {
+    fetch(url, path, (size, sha), cancel, (PATIENCE, RETRY), progress).map_err(|e| match e.as_str() {
         CANCELLED => e,
         _ => format!("{what} could not be downloaded: {e}"),
     })
@@ -160,13 +160,21 @@ fn hex(hash: Sha256) -> String {
 
 /// The error when somebody stopped the download.
 pub const CANCELLED: &str = "cancelled";
+const FULL: &str = "the drive is full. Free some space and try again.";
 
 /// A connection that drops or goes silent is picked up again where it stopped.
-fn fetch(url: &str, path: &Path, sha: &str, cancel: &AtomicBool, (patience, retry): (Duration, Duration), progress: impl Fn(Download)) -> Result<(), String> {
+fn fetch(
+    url: &str,
+    path: &Path,
+    (size, sha): (u64, &str),
+    cancel: &AtomicBool,
+    (patience, retry): (Duration, Duration),
+    progress: impl Fn(Download),
+) -> Result<(), String> {
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     // Named after this process, so two copies of CUE do not write to one file.
     let part = path.with_extension(format!("{}.part", std::process::id()));
-    let (mut hash, mut got, mut total) = (Sha256::new(), 0u64, 0u64);
+    let (mut hash, mut got, mut total) = (Sha256::new(), 0u64, size);
     // Go on where the last try stopped, even if that was on another day.
     if part.is_file() || leftover(path).is_some_and(|old| std::fs::rename(old, &part).is_ok()) {
         let mut file = std::fs::File::open(&part).map_err(|e| e.to_string())?;
@@ -180,6 +188,8 @@ fn fetch(url: &str, path: &Path, sha: &str, cancel: &AtomicBool, (patience, retr
     let mut file = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&part).map_err(|e| e.to_string())?;
     file.seek(SeekFrom::Start(got)).map_err(|e| e.to_string())?;
     let (mut meter, mut shown) = (Speed::default(), Instant::now());
+    // Without the internet it may take minutes until there is more to tell.
+    progress(Download { got, total, speed: None, at: shown });
     let mut attempt = || {
         let mut failures = 0;
         let mut alive = Instant::now();
@@ -205,7 +215,10 @@ fn fetch(url: &str, path: &Path, sha: &str, cancel: &AtomicBool, (patience, retr
                         progress(Download { got, total, speed: meter.add(at, got), at });
                     }
                     Ok(Piece::Bytes(b)) => {
-                        file.write_all(&b).map_err(|e| e.to_string())?;
+                        file.write_all(&b).map_err(|e| match e.kind() {
+                            std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => FULL.to_string(),
+                            _ => e.to_string(),
+                        })?;
                         hash.update(&b);
                         got += b.len() as u64;
                         let at = Instant::now();
@@ -249,8 +262,9 @@ fn fetch(url: &str, path: &Path, sha: &str, cancel: &AtomicBool, (patience, retr
     };
     let result = attempt();
     drop(file);
-    // Unfinished is not damaged: the rest can still come.
-    if result.is_err() && got > 0 && !cancel.load(Ordering::Relaxed) {
+    // Unfinished is not damaged: the rest can still come, also when somebody
+    // stopped it or closed CUE. But on a full drive nothing else could be saved.
+    if result.as_ref().is_err_and(|e| e != FULL) && got > 0 {
         return result;
     }
     let good = hex(hash) == sha;
@@ -335,7 +349,7 @@ mod tests {
         let path = tmp.path().join("models/m.bin");
         let data: Vec<u8> = (0..2_000_000u32).map(|i| ((i * 31) >> 3) as u8).collect();
         let go = |url: &str, path: &Path, sha: &str, seen: &std::cell::RefCell<Vec<Download>>| {
-            fetch(url, path, sha, &AtomicBool::new(false), (Duration::from_millis(700), Duration::from_secs(2)), |d| seen.borrow_mut().push(d))
+            fetch(url, path, (0, sha), &AtomicBool::new(false), (Duration::from_millis(700), Duration::from_secs(2)), |d| seen.borrow_mut().push(d))
         };
         let seen = Default::default();
         go(&serve(data.clone(), usize::MAX, false), &path, &sha(&data), &seen).unwrap();
@@ -365,7 +379,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let path = tmp.path().join("m.bin");
         let data: Vec<u8> = (0..500_000u32).map(|i| ((i * 31) >> 3) as u8).collect();
-        let go = |url: &str| fetch(url, &path, &sha(&data), &AtomicBool::new(false), (Duration::from_millis(300), Duration::ZERO), |_| ());
+        let go = |url: &str| fetch(url, &path, (0, &sha(&data)), &AtomicBool::new(false), (Duration::from_millis(300), Duration::ZERO), |_| ());
         // Half of it arrives, and then nobody answers any more.
         let part = path.with_extension(format!("{}.part", std::process::id()));
         std::fs::write(&part, &data[..200_000]).unwrap();
@@ -402,7 +416,7 @@ mod tests {
         let path = tmp.path().join("m.bin");
         let part = path.with_extension(format!("{}.part", std::process::id()));
         let data: Vec<u8> = (0..500_000u32).map(|i| ((i * 31) >> 3) as u8).collect();
-        let go = |url: &str| fetch(url, &path, &sha(&data), &AtomicBool::new(false), (Duration::from_millis(300), Duration::ZERO), |_| ());
+        let go = |url: &str| fetch(url, &path, (0, &sha(&data)), &AtomicBool::new(false), (Duration::from_millis(300), Duration::ZERO), |_| ());
         // A server that can only start from the beginning.
         std::fs::write(&part, &data[..200_000]).unwrap();
         go(&answer("200 OK", data.clone())).unwrap();
@@ -426,12 +440,41 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let (url, cancel) = (serve(vec![1; 1000], 500, true), AtomicBool::new(false));
         std::thread::scope(|s| {
-            let r = s.spawn(|| fetch(&url, &tmp.path().join("m.bin"), "", &cancel, (PATIENCE, RETRY), |_| ()));
+            let r = s.spawn(|| fetch(&url, &tmp.path().join("m.bin"), (0, ""), &cancel, (PATIENCE, RETRY), |_| ()));
             std::thread::sleep(Duration::from_millis(900));
             cancel.store(true, Ordering::Relaxed);
             let clock = Instant::now();
             assert_eq!(r.join().unwrap(), Err("cancelled".into()));
             assert!(clock.elapsed() < Duration::from_secs(1));
         });
+        // The next try goes on from there.
+        let part = tmp.path().join(format!("m.{}.part", std::process::id()));
+        assert_eq!(std::fs::metadata(part).unwrap().len(), 500);
+    }
+
+    #[test]
+    fn what_is_there_already_is_told_before_anybody_answers() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("m.bin");
+        std::fs::write(path.with_extension(format!("{}.part", std::process::id())), [1; 2000]).unwrap();
+        let seen = std::cell::RefCell::new(Vec::new());
+        let limits = (Duration::from_millis(300), Duration::ZERO);
+        let r = fetch("http://127.0.0.1:9/m.bin", &path, (9000, ""), &AtomicBool::new(false), limits, |d| seen.borrow_mut().push((d.got, d.total)));
+        assert!(r.is_err());
+        assert_eq!(seen.into_inner(), [(2000, 9000)]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_drive_is_not_kept_full() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("m.bin");
+        // Everything that is written there fails, as on a full drive.
+        let part = path.with_extension(format!("{}.part", std::process::id()));
+        std::os::unix::fs::symlink("/dev/full", &part).unwrap();
+        let url = serve(vec![1; 1000], usize::MAX, false);
+        let r = download("The speech model", &url, &path, (1000, ""), &AtomicBool::new(false), |_| ());
+        assert_eq!(r, Err("The speech model could not be downloaded: the drive is full. Free some space and try again.".into()));
+        assert!(!part.is_symlink());
     }
 }

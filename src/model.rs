@@ -396,10 +396,15 @@ pub fn save_spare(doc: &Doc, length: Option<f64>, video: &Path) -> Result<(), St
 fn save_as(file: &ProjectFile, path: &Path) -> Result<(), String> {
     let json = serde_json::to_vec_pretty(file).map_err(|e| e.to_string())?;
     let _turn = my_turn();
+    write_whole(path, &json).map_err(|e| e.to_string())
+}
+
+/// Writes a file, and leaves the one that was there as it is if that fails.
+pub fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     // A link stays one, and the file that it leads to is written.
     let real = path.is_symlink().then(|| std::fs::canonicalize(path).ok()).flatten();
     let path = real.as_deref().unwrap_or(path);
-    // Write beside the target first, so a crash cannot leave half a project.
+    // Write beside the target first, so a crash cannot leave half a file.
     let mut tmp = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     // The longest names that a drive takes leave no room for more.
     while tmp.len() > 200 {
@@ -407,9 +412,8 @@ fn save_as(file: &ProjectFile, path: &Path) -> Result<(), String> {
     }
     // Two copies of CUE must not write to one file.
     let tmp = path.with_file_name(format!("{tmp}.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, json).and_then(|()| put(&tmp, path)).map_err(|e| {
+    std::fs::write(&tmp, bytes).and_then(|()| put(&tmp, path)).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
-        e.to_string()
     })
 }
 
@@ -447,7 +451,7 @@ pub fn keep_copy_of(file: &Path, project: &Path) -> std::io::Result<PathBuf> {
     if let Some(old) = backups(project).take_while(|p| *p != new).find(same) {
         return Ok(old);
     }
-    std::fs::write(&new, bytes)?;
+    write_whole(&new, &bytes)?;
     Ok(new)
 }
 
@@ -705,7 +709,7 @@ mod tests {
     fn only_a_project_with_something_new_needs_a_new_cue() {
         let dir = crate::tools::TempDir::new().unwrap();
         let p = dir.path().join("a.cue.json");
-        let mut number = |change: &dyn Fn(&mut Doc)| {
+        let number = |change: &dyn Fn(&mut Doc)| {
             let mut d = sample();
             change(&mut d);
             save(&d, None, &p).unwrap();
@@ -738,6 +742,18 @@ mod tests {
         std::os::unix::fs::symlink(&real, &link).unwrap();
         save(&sample(), None, &link).unwrap();
         assert!(link.is_symlink() && load(&real).unwrap() == sample());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_drive_leaves_no_empty_copies() {
+        let dir = crate::tools::TempDir::new().unwrap();
+        let p = dir.path().join("a.cue.json");
+        std::fs::write(&p, "{").unwrap();
+        // Everything that is written there fails, as on a full drive.
+        std::os::unix::fs::symlink("/dev/full", dir.path().join(format!("a.cue.json.bak.{}.tmp", std::process::id()))).unwrap();
+        assert!(keep_copy(&p).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

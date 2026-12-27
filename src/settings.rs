@@ -1,6 +1,6 @@
 //! What CUE remembers between videos: friends, looks, panel sizes, the theme.
 use crate::censor::Censor;
-use crate::model::{unmarked, Style};
+use crate::model::{unmarked, write_whole, Style};
 use crate::tools;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -139,16 +139,13 @@ impl Settings {
         }
         let Ok(text) = serde_json::to_vec_pretty(self) else { return false };
         let _ = std::fs::create_dir_all(file.parent().unwrap_or(file));
-        let new = file.with_extension(format!("{}.tmp", std::process::id()));
-        let saved = std::fs::write(&new, text).is_ok() && std::fs::rename(&new, file).is_ok();
+        let saved = write_whole(file, &text).is_ok();
         if saved {
             // Everything in them is in the new file now. Left there, they would
             // come back when somebody deletes it to start afresh.
             for old in ["colours.json", "theme.txt"] {
                 let _ = std::fs::remove_file(file.with_file_name(old));
             }
-        } else {
-            let _ = std::fs::remove_file(&new);
         }
         saved
     }

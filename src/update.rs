@@ -7,7 +7,7 @@
 use crate::download::{self, Download, CANCELLED};
 use crate::tools;
 use serde::Deserialize;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -111,9 +111,23 @@ impl Home {
     /// Where this CUE runs from, if it came out of the zip.
     pub fn here() -> Option<Home> {
         let exe = std::env::current_exe().ok()?;
-        let folder = exe.parent()?.to_path_buf();
-        let zip = cfg!(windows) && folder.join("tools").join("ffmpeg.exe").is_file();
-        zip.then(|| Home { program: exe.file_name().unwrap_or(OsStr::new(PROGRAM)).into(), folder })
+        let zip = cfg!(windows) && exe.parent()?.join("tools").join("ffmpeg.exe").is_file();
+        zip.then(|| Home::of(&exe)).flatten()
+    }
+    fn of(exe: &Path) -> Option<Home> {
+        // Started by the name that it has only while it is replaced.
+        let name = exe.file_name()?.to_str().map(|n| n.replace(BEFORE, ""));
+        Some(Home { folder: exe.parent()?.into(), program: name.map_or(PROGRAM.into(), OsString::from) })
+    }
+    /// The old program while the new one takes its place, so that there always
+    /// is one that can be started.
+    fn before(&self) -> PathBuf {
+        let p = Path::new(&self.program);
+        let mut name = p.file_stem().unwrap_or_default().to_os_string();
+        name.push(BEFORE);
+        name.push(".");
+        name.push(p.extension().unwrap_or_default());
+        self.folder.join(name)
     }
     fn update(&self) -> PathBuf {
         self.folder.join("update")
@@ -158,6 +172,8 @@ impl Home {
         there()
     }
 }
+
+const BEFORE: &str = " (before the update)";
 
 /// How long ago it was changed.
 fn age(e: &std::fs::DirEntry) -> Option<Duration> {
@@ -236,7 +252,7 @@ impl Updater {
                     format!("CUE is not allowed to change its own folder. Move the CUE folder somewhere else, such as Documents, and try again.\n\n{e}")
                 })?;
                 let zip = tools::data_dir().join("updates").join(format!("CUE-{}.zip", release.version));
-                download::download("The update", &file.url, &zip, &file.sha, &cancel, |d| set(State::Fetching(release.clone(), Some(d))))?;
+                download::download("The update", &file.url, &zip, (file.size, &file.sha), &cancel, |d| set(State::Fetching(release.clone(), Some(d))))?;
                 set(State::Unpacking(release.clone()));
                 let done = unpack(&zip, &home, &release.version);
                 let _ = std::fs::remove_file(&zip);
@@ -309,6 +325,30 @@ fn put_in_place(home: &Home, version: &str, wait: Duration) -> Result<(), String
         .map_err(|e| format!("CUE {version} could not be installed, so you still have CUE {}. Close other CUE windows and try again.\n\n{e}", label()))
 }
 
+/// If the computer went off while an update was installed, some of CUE's files
+/// may be gone. Called before anything else needs them.
+pub fn repair() {
+    if let Some(home) = std::env::current_exe().ok().filter(|_| cfg!(windows)).and_then(|exe| Home::of(&exe)) {
+        put_back(&home, Duration::from_secs(10));
+    }
+}
+
+fn put_back(home: &Home, wait: Duration) {
+    let dir = |p: PathBuf| std::fs::read_dir(p).into_iter().flatten().flatten();
+    let old = || dir(home.update()).filter(|e| e.file_name().to_string_lossy().starts_with("old-")).flat_map(|e| dir(e.path()));
+    let place = |e: &std::fs::DirEntry| home.folder.join(if e.file_name() == PROGRAM { home.program.clone() } else { e.file_name() });
+    let gone =
+        || old().map(|e| (e.path(), place(&e))).chain([(home.before(), home.folder.join(&home.program))]).filter(|(from, to)| from.exists() && !to.exists());
+    // Another window that closes may be installing it right now.
+    let start = std::time::Instant::now();
+    while gone().next().is_some() && home.installing() && start.elapsed() < wait {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for (from, to) in gone().collect::<Vec<_>>() {
+        let _ = std::fs::rename(from, to);
+    }
+}
+
 /// Removes what earlier updates left behind.
 pub fn clean_up() {
     let Some(home) = Home::here() else { return };
@@ -337,6 +377,9 @@ fn tidy(home: &Home, version: &str) -> bool {
     }
     // Only goes if it is empty.
     let _ = std::fs::remove_dir(home.update());
+    if home.before().is_file() && home.folder.join(&home.program).is_file() && !home.installing() {
+        done &= std::fs::remove_file(home.before()).is_ok();
+    }
     done
 }
 
@@ -489,10 +532,12 @@ fn install(home: &Home, version: &str, wait: Duration) -> Result<(), String> {
     let mut swap = || {
         for name in &names {
             let here = home.folder.join(if name == PROGRAM { &home.program } else { name });
-            let mut steps = vec![(staged.join(name), here.clone())];
-            if here.symlink_metadata().is_ok() {
-                steps.insert(0, (here, old.join(name)));
-            }
+            let new = (staged.join(name), here.clone());
+            let steps = match here.symlink_metadata() {
+                Err(_) => vec![new],
+                Ok(_) if name == PROGRAM => vec![(here, home.before()), new, (home.before(), old.join(name))],
+                Ok(_) => vec![(here, old.join(name)), new],
+            };
             for (from, to) in steps {
                 patient(wait, || std::fs::rename(&from, &to)).map_err(|e| format!("{}: {e}", from.display()))?;
                 moved.push((from, to));
@@ -674,6 +719,57 @@ mod tests {
         std::fs::remove_file(home.staged("9.0.0").join("READ ME.txt")).unwrap();
         tools::age(&old, 1);
         assert!(!home.waits("9.0.0") && !home.staged("9.0.0").exists());
+    }
+
+    /// The new program cannot be moved yet, because something holds it.
+    #[cfg(unix)]
+    #[test]
+    fn there_is_always_a_program_that_starts() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new().unwrap();
+        let home = old_copy(&tmp.path().join("CUE"));
+        put(&home.staged("9.0.0"), &[("CUE.exe", "new")]);
+        let mode = |m| std::fs::set_permissions(home.staged("9.0.0"), std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let installs = std::thread::spawn({
+            let home = home.clone();
+            move || install(&home, "9.0.0", Duration::from_secs(20))
+        });
+        while home.folder.join("Captions.exe").exists() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let old = "Captions (before the update).exe";
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!((get(&home.folder, old), get(&home.folder, "Captions.exe")), ("old".into(), "".into()));
+        mode(0o755);
+        installs.join().unwrap().unwrap();
+        assert!(get(&home.folder, "Captions.exe") == "new" && !home.folder.join(old).exists());
+    }
+
+    /// The computer went off in the middle of an update.
+    #[test]
+    fn what_an_update_took_away_is_put_back() {
+        let tmp = TempDir::new().unwrap();
+        let home = old_copy(&tmp.path().join("CUE"));
+        // Before the new tools came, and before the new program did.
+        std::fs::create_dir_all(home.update().join("old-1")).unwrap();
+        std::fs::rename(home.folder.join("tools"), home.update().join("old-1/tools")).unwrap();
+        std::fs::rename(home.folder.join("Captions.exe"), home.before()).unwrap();
+        // It was started by the name that it has now.
+        let home = Home::of(&home.before()).unwrap();
+        assert_eq!(home.program, "Captions.exe");
+        put_back(&home, Duration::ZERO);
+        assert_eq!((get(&home.folder, "Captions.exe"), get(&home.folder, "tools/a.dll")), ("old".into(), "old".into()));
+        assert!(!home.before().exists());
+        // What is there already stays, and the old program goes once there is a new one.
+        put(&home.folder, &[("Captions (before the update).exe", "older"), ("update/old-1/tools/a.dll", "older")]);
+        put_back(&home, Duration::ZERO);
+        assert_eq!((get(&home.folder, "Captions.exe"), get(&home.folder, "tools/a.dll")), ("old".into(), "old".into()));
+        tidy(&home, "1.0.0");
+        assert!(home.before().exists(), "it may still be needed");
+        tools::age(&home.update().join("old-1"), 1);
+        tidy(&home, "1.0.0");
+        assert!(!home.before().exists());
     }
 
     /// Somebody opens CUE again while the update still waits for a file.

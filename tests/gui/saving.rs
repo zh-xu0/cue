@@ -197,3 +197,18 @@ fn settings_are_saved_when_that_is_possible_again() {
     app(&mut h).keep_settings();
     assert_eq!(Settings::load(&file).friends.len(), 1);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_drive_keeps_the_older_transcript() {
+    let (mut h, d, _v) = ready(6, FOUR);
+    let out = d.path().join("v.srt");
+    std::fs::write(&out, "an older one").unwrap();
+    // Everything that is written there fails, as on a full drive.
+    std::os::unix::fs::symlink("/dev/full", d.path().join(format!("v.srt.{}.tmp", std::process::id()))).unwrap();
+    app(&mut h).export_words(transcript::Form::Srt, &out);
+    assert!(app(&mut h).error.take().unwrap().contains("the drive is not full"));
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "an older one");
+    app(&mut h).export_words(transcript::Form::Srt, &out);
+    assert!(app(&mut h).error.is_none() && std::fs::read_to_string(&out).unwrap().contains("we need money"));
+}

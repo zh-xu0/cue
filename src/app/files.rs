@@ -370,7 +370,9 @@ impl App {
     /// Does what was asked about, or leaves things as they are.
     pub fn answer(&mut self, yes: bool) {
         let Some(ask) = self.ask.take() else { return };
-        self.restarting &= yes;
+        // Another question leaves the window open, and by the time it is closed
+        // nobody expects an update.
+        self.restarting &= yes && matches!(ask, Ask::Close | Ask::Busy | Ask::Script(Then::Close));
         match ask {
             Ask::Open(p) if yes => self.look_at(&p, true),
             Ask::Script(then) if yes => {
@@ -622,7 +624,7 @@ impl App {
     pub fn export_words(&mut self, form: transcript::Form, path: &Path) {
         self.finish_edit();
         let text = transcript::write(&self.doc.shown(), form, !self.settings.hide_names);
-        match std::fs::write(path, text) {
+        match model::write_whole(path, text.as_bytes()) {
             Ok(()) => {
                 self.dialog = None;
                 self.say(format!("Saved {}.", path.file_name().unwrap_or_default().to_string_lossy()));

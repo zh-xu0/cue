@@ -270,7 +270,7 @@ fn sweep(dir: &Path, own: bool) {
         let name = name.to_string_lossy();
         if kind.is_dir() && ours(&name) {
             let _ = std::fs::remove_dir_all(e.path());
-        } else if own && kind.is_file() && name.ends_with(".part") {
+        } else if own && kind.is_file() && (name.ends_with(".part") || name.ends_with(".zip")) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -326,10 +326,10 @@ mod tests {
     fn only_our_own_old_files_are_removed() {
         for own in [false, true] {
             let dir = TempDir::new().unwrap();
-            let names = ["somebody-else.part", "cue-1-2-3", "cue-letters", "new.part"];
+            let names = ["somebody-else.part", "cue-1-2-3", "cue-letters", "new.part", "CUE-1.6.0.zip"];
             for n in names {
                 let p = dir.path().join(n);
-                if n.ends_with(".part") {
+                if n.contains('.') {
                     std::fs::write(&p, "x").unwrap()
                 } else {
                     std::fs::create_dir(&p).unwrap()
@@ -340,7 +340,7 @@ mod tests {
             }
             sweep(dir.path(), own);
             let left: Vec<bool> = names.iter().map(|n| dir.path().join(n).exists()).collect();
-            assert_eq!(left, [!own, false, true, true], "in a folder of CUE: {own}");
+            assert_eq!(left, [!own, false, true, true, !own], "in a folder of CUE: {own}");
         }
     }
 

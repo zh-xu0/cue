@@ -75,7 +75,7 @@ pub fn listen(info: &VideoInfo, model: Model, language: &'static str, task: Task
         let say = |s: &str| set(Status::Working(s.into()));
         let work = || {
             // Better to find out now than after a long download.
-            hear::check(model.program())?;
+            hear::check(model.program(), &cancel)?;
             if !model.ready() {
                 say("Connecting to download the speech model");
                 model.fetch(&cancel, |d| set(Status::Downloading(d)))?;

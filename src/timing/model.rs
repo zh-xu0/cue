@@ -60,7 +60,7 @@ impl Model {
             Model::Base | Model::Small => "ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1",
         };
         let url = format!("https://huggingface.co/{version}/{}", self.file());
-        download("The speech model", &url, &self.path(), self.facts().1, cancel, progress)
+        download("The speech model", &url, &self.path(), self.facts(), cancel, progress)
     }
 }
 

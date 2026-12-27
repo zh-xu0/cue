@@ -12,27 +12,8 @@ fn run(c: std::process::Command, cancel: &AtomicBool, name: &str) -> Result<(), 
     run_into(c, cancel, name, Stdio::null())
 }
 
-fn run_into(mut c: std::process::Command, cancel: &AtomicBool, name: &str, output: Stdio) -> Result<(), String> {
-    c.stdin(Stdio::null()).stdout(output).stderr(Stdio::piped());
-    tools::bind(&mut c);
-    let mut child = c.spawn().map_err(|e| tools::no_start(name, &e))?;
-    tools::tie(&child);
-    let mut err = child.stderr.take().unwrap();
-    let log = std::thread::spawn(move || {
-        let mut b = Vec::new();
-        let _ = err.read_to_end(&mut b);
-        String::from_utf8_lossy(&b).into_owned()
-    });
-    let status = loop {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-        }
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(s) => break s,
-            None => std::thread::sleep(Duration::from_millis(60)),
-        }
-    };
-    let log = log.join().unwrap_or_default();
+fn run_into(c: std::process::Command, cancel: &AtomicBool, name: &str, output: Stdio) -> Result<(), String> {
+    let (status, log) = finish(c, cancel, name, output, None)?;
     if status.success() {
         Ok(())
     } else {
@@ -45,20 +26,49 @@ fn run_into(mut c: std::process::Command, cancel: &AtomicBool, name: &str, outpu
     }
 }
 
+/// How a helper ended, and what it wrote about errors. It is stopped if
+/// somebody cancels, or if it takes too long.
+fn finish(
+    mut c: std::process::Command,
+    cancel: &AtomicBool,
+    name: &str,
+    output: Stdio,
+    limit: Option<Duration>,
+) -> Result<(std::process::ExitStatus, String), String> {
+    c.stdin(Stdio::null()).stdout(output).stderr(Stdio::piped());
+    tools::bind(&mut c);
+    let mut child = c.spawn().map_err(|e| tools::no_start(name, &e))?;
+    tools::tie(&child);
+    let mut err = child.stderr.take().unwrap();
+    let log = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = err.read_to_end(&mut b);
+        String::from_utf8_lossy(&b).into_owned()
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) || limit.is_some_and(|l| start.elapsed() > l) {
+            let _ = child.kill();
+        }
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(s) => break s,
+            None => std::thread::sleep(Duration::from_millis(60)),
+        }
+    };
+    Ok((status, log.join().unwrap_or_default()))
+}
+
 /// Whether the listening program works at all on this computer.
-pub fn check(program: &str) -> Result<(), String> {
+pub fn check(program: &str, cancel: &AtomicBool) -> Result<(), String> {
     // Listing devices also loads the part made for this processor.
-    let ask = if program == "transcribe-cli" { "--list-devices" } else { "--help" };
-    let out = tools::command(program).arg(ask).stdin(Stdio::null()).output();
-    match out {
-        Ok(o) if o.status.success() => Ok(()),
-        Ok(o) => Err(format!(
-            "Listening does not work on this computer. You can tap along instead.\n\n{program}: {}\n{}",
-            o.status,
-            tools::tail(&String::from_utf8_lossy(&o.stderr))
-        )),
-        Err(e) => Err(format!("The listening program ({program}) could not be started: {e}")),
+    let mut c = tools::command(program);
+    c.arg(if program == "transcribe-cli" { "--list-devices" } else { "--help" });
+    // A virus scanner may look at a new program for a while, but not for ever.
+    let (status, log) = finish(c, cancel, program, Stdio::null(), Some(Duration::from_secs(60)))?;
+    if status.success() {
+        return Ok(());
     }
+    Err(format!("Listening does not work on this computer. You can tap along instead.\n\n{program}: {status}\n{}", tools::tail(&log)))
 }
 
 pub fn transcribe(
@@ -212,6 +222,18 @@ mod tests {
     use super::*;
     use crate::timing::phrases;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_that_hangs_can_be_stopped() {
+        for (cancelled, limit) in [(true, None), (false, Some(Duration::from_millis(100)))] {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("20");
+            let clock = std::time::Instant::now();
+            let (status, _) = finish(c, &AtomicBool::new(cancelled), "sleep", Stdio::null(), limit).unwrap();
+            assert!(!status.success() && clock.elapsed() < Duration::from_secs(10));
+        }
+    }
+
     #[test]
     fn split_characters_are_mended() {
         // "你好" with the second character cut between two tokens.
@@ -235,7 +257,7 @@ mod tests {
     fn real_listening() {
         let video = std::env::var_os("VIDEO").expect("set VIDEO");
         for (model, language) in [(Model::Nano, "en"), (Model::Small, "auto")] {
-            check(model.program()).unwrap();
+            check(model.program(), &AtomicBool::new(false)).unwrap();
             let clock = std::time::Instant::now();
             let (words, found) = transcribe(Path::new(&video), 0, model, language, 0.0, &AtomicBool::new(false), |_| ()).unwrap();
             println!("{model:?}: {} words in {:?}", words.len(), clock.elapsed());

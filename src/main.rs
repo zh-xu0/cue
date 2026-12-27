@@ -19,6 +19,7 @@ fn main() -> std::process::ExitCode {
         }
         usual(p);
     }));
+    cue::update::repair();
     std::thread::spawn(|| {
         cue::tools::clean_up();
         cue::update::clean_up();

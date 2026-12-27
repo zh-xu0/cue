@@ -179,12 +179,18 @@ fn an_update_is_fetched_and_installed_on_restart() {
     shot(&mut h, "update-ready");
     assert_eq!(read("CUE.exe"), b"old", "nothing changes before the restart");
 
-    // Captions that cannot be saved still stop it.
-    app(&mut h).ask = Some(Ask::Close);
-    app(&mut h).answer(false);
-    app(&mut h).shut_down();
-    update::finish(|e| panic!("{e}"));
-    assert_eq!(read("CUE.exe"), b"old");
+    // A question may stop it, whatever the answer is. When CUE is closed after
+    // that, it does not come back with the update.
+    for (ask, yes) in [(Ask::Close, false), (Ask::Changed, true)] {
+        app(&mut h).restart_to_update();
+        app(&mut h).ask = Some(ask);
+        app(&mut h).answer(yes);
+        app(&mut h).shut_down();
+        update::finish(|e| panic!("{e}"));
+        assert_eq!(read("CUE.exe"), b"old");
+    }
+    app(&mut h).dialog = Some(Dialog::Update);
+    h.run_steps(3);
 
     h.get_all_by_label("Restart to update").last().unwrap().click();
     h.run_steps(2);
