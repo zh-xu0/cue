@@ -539,8 +539,9 @@ impl Scrubber {
     /// or going quickly through many captions would start an ffmpeg for each.
     const QUIET: Duration = Duration::from_millis(100);
     /// How many single pictures are kept: the ones that were wanted in advance,
-    /// and the last ones that were seen. Each needs up to 4 MB.
-    const KEPT: usize = 6;
+    /// and the last ones that were seen, for going back to them. Each needs up
+    /// to 4 MB.
+    const KEPT: usize = 20;
 
     pub fn new(info: &VideoInfo, wake: impl Fn() + Send + 'static) -> Self {
         let slot: Arc<(Mutex<Slot>, Condvar)> = Arc::default();
@@ -602,7 +603,8 @@ impl Scrubber {
                 }
                 let found = ahead.iter().find(|a| a.0 == wish.t && !wish.seen);
                 if let Some(f) = found.and_then(|a| a.1.clone()) {
-                    send(f);
+                    send(f.clone());
+                    keep(&mut ahead, wish.t, Some(f), &s.0.lock().unwrap().soon);
                     wish.seen = true;
                 }
                 // While dragging, the nearest picture that can be had at once.
@@ -724,7 +726,7 @@ impl Drop for Scrubber {
 }
 
 /// Keeps a picture for when somebody comes to this time. Another one goes for
-/// it, the oldest that nobody is expected to want.
+/// it, the one not seen for the longest time that nobody is expected to want.
 fn keep(ahead: &mut Vec<(f64, Option<Frame>)>, t: f64, f: Option<Frame>, soon: &[f64]) {
     ahead.retain(|a| a.0 != t);
     ahead.push((t, f));
@@ -1701,6 +1703,23 @@ pub(crate) mod tests {
         s.expect(Vec::new(), false);
         std::thread::sleep(Duration::from_millis(50));
         assert!(took(11.0) > slow / 4);
+    }
+
+    #[test]
+    fn the_pictures_seen_last_are_kept_the_longest() {
+        let mut ahead = Vec::new();
+        let there = |ahead: &[(f64, Option<Frame>)], t: f64| ahead.iter().any(|a| a.0 == t);
+        for n in 0..30 {
+            keep(&mut ahead, n as f64, None, &[3.0]);
+        }
+        assert_eq!(ahead.len(), Scrubber::KEPT);
+        assert!(there(&ahead, 3.0), "one that somebody may want next is gone");
+        assert!(there(&ahead, 11.0) && !there(&ahead, 10.0));
+        // Seen once more, so the next oldest goes instead.
+        keep(&mut ahead, 11.0, None, &[3.0]);
+        keep(&mut ahead, 30.0, None, &[3.0]);
+        assert!(there(&ahead, 11.0) && !there(&ahead, 12.0));
+        assert_eq!(ahead.len(), Scrubber::KEPT);
     }
 
     #[test]
