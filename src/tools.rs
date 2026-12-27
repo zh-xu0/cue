@@ -202,7 +202,14 @@ pub fn missing(name: &str) -> String {
 
 /// Why a helper did not start, in plain words, with the details after an empty line.
 pub fn no_start(name: &str, e: &std::io::Error) -> String {
+    why_no_start(name, &find(name), e, cfg!(windows))
+}
+
+fn why_no_start(name: &str, at: &Path, e: &std::io::Error, windows: bool) -> String {
+    // Windows starts no program whose whole path has 260 letters or more.
+    let deep = windows && at.to_string_lossy().encode_utf16().count() >= 260;
     let why = match e.kind() {
+        _ if deep => "CUE is in a folder that lies too deep for Windows. Close CUE, move its folder to a place with a shorter path, such as Documents, and open it there.".into(),
         std::io::ErrorKind::NotFound => missing(name),
         _ => "A part of CUE did not start. A virus scanner may have stopped it. Try again, or restart the computer.".into(),
     };
@@ -319,6 +326,18 @@ mod tests {
             (0.01, 120.0, "about 3 hours left"),
         ] {
             assert_eq!(time_left(done, secs).as_deref(), Some(text));
+        }
+    }
+
+    #[test]
+    fn a_folder_that_lies_too_deep_is_named_as_the_reason() {
+        let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
+        // Letters count, not bytes.
+        let at = |letters: usize| PathBuf::from("ü".repeat(letters));
+        let why = |letters: usize, windows: bool| why_no_start("ffprobe", &at(letters), &gone, windows);
+        assert!(why(260, true).contains("too deep") && why(260, true).contains("\n\nffprobe: "));
+        for usual in [why(259, true), why(260, false)] {
+            assert!(usual.starts_with(&missing("ffprobe")), "{usual}");
         }
     }
 

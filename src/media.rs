@@ -145,11 +145,15 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
     let late = number(&s["start_time"]).map_or(0.0, |t| (t - begin).max(0.0));
     let mkv = v["format"]["format_name"].as_str().is_some_and(|n| n.contains("matroska"));
     let kind = v["format"]["format_name"].as_str().unwrap_or("");
+    // A film can be made of photos too, one after the other. Phones keep a photo in the same kind of file as a video.
+    let phone = v["format"]["tags"]["major_brand"].as_str().is_some_and(|b| ["heic", "heix", "mif1", "avif"].contains(&b));
+    let photo = phone || kind == "image2" || kind.ends_with("_pipe");
     let duration = secs(&s["duration"])
         .map(|d| d + late)
         .or_else(|| secs(&v["format"]["duration"]).map(|d| if mkv && begin > 0.1 && d > begin { d - begin } else { d }))
         .or_else(|| last_picture(&path, begin).map(|t| t + 1.0 / fps))
-        .ok_or_else(|| cannot_open(&path, "The length of the video could not be read."))?;
+        .filter(|d| !photo || *d > 1.5 / fps)
+        .ok_or_else(|| cannot_open(&path, if photo { "It is a photo, not a video." } else { "The length of the video could not be read." }))?;
     // People may go on talking after the last picture that was saved.
     let whole = secs(&v["format"]["duration"]).filter(|w| uneven && !mkv && *w > duration + 0.5);
     let duration = whole.unwrap_or(duration);
@@ -1442,6 +1446,32 @@ pub(crate) mod tests {
         c.args(["-v", "error", "-f", "lavfi", "-i", filter, "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]);
         assert!(c.args(more).arg(&path).status().unwrap().success());
         probe(&path).unwrap()
+    }
+
+    #[test]
+    fn photos_are_refused_and_films_made_of_photos_open() {
+        let dir = tools::TempDir::new().unwrap();
+        let make = |name: &str, more: &[&str]| {
+            let path = dir.path().join(name);
+            let mut c = tools::command("ffmpeg");
+            c.args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=10:d=1"]).args(more);
+            assert!(c.arg(&path).status().unwrap().success(), "{name}");
+            path
+        };
+        for name in ["a.jpg", "a.png", "a.bmp"] {
+            let e = probe(&make(name, &["-frames:v", "1"])).err().unwrap_or_else(|| panic!("{name} opened"));
+            assert!(e.starts_with("CUE cannot open") && e.ends_with("It is a photo, not a video."), "{name}: {e}");
+        }
+        // The photo of a phone, as far as its own marks tell.
+        let phone = make("a.mp4", &["-frames:v", "1"]);
+        let mut data = std::fs::read(&phone).unwrap();
+        data[8..12].copy_from_slice(b"heic");
+        std::fs::write(&phone, data).unwrap();
+        assert!(probe(&phone).unwrap_err().ends_with("It is a photo, not a video."));
+        for name in ["b.avi", "b.mov", "b.mjpeg"] {
+            let info = probe(&make(name, &["-c:v", "mjpeg"])).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(info.duration > 0.3, "{name}: {}", info.duration);
+        }
     }
 
     /// In such files ffmpeg counts from the first sound.

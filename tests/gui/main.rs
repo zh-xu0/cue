@@ -767,7 +767,7 @@ fn system_clipboard_and_links_are_built_in() {
     let out =
         Command::new(env!("CARGO")).args(["tree", "--offline", "-e", "normal", "--prefix", "none"]).current_dir(env!("CARGO_MANIFEST_DIR")).output().unwrap();
     let tree = String::from_utf8_lossy(&out.stdout);
-    for lib in ["arboard ", "webbrowser "] {
+    for lib in ["arboard ", "webbrowser ", "egui_system_font_provider "] {
         assert!(tree.contains(lib), "missing {lib}");
     }
 }

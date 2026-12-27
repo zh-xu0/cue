@@ -181,6 +181,26 @@ pub fn joins(c: char) -> bool {
     matches!(c as u32, 0x0590..=0x08FF | 0x0900..=0x0DFF | 0x0E00..=0x0EFF | 0x0F00..=0x109F | 0x1780..=0x17FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
 }
 
+/// Counts the parts of a letter down from `left`. None if there are more: in a font that was made to do harm, letters
+/// are made of others, and those of others again, a billion times, and drawing one would never end.
+fn count_parts(places: &ttf_parser::loca::Table, shapes: &[u8], letter: u16, deep: u8, left: &mut u32) -> Option<()> {
+    *left = left.checked_sub(1)?;
+    let shape = places.glyph_range(ttf_parser::GlyphId(letter)).and_then(|r| shapes.get(r));
+    // The library goes down 32 times. Only what is made of others begins with a number below zero.
+    let Some(shape) = shape.filter(|s| deep < 32 && s[0] >= 0x80) else { return Some(()) };
+    let two = |at: usize| Some(u16::from_be_bytes(*shape.get(at..)?.first_chunk()?));
+    let mut at = 10;
+    while let Some((how, part)) = two(at).zip(two(at + 2)) {
+        count_parts(places, shapes, part, deep + 1, left)?;
+        at += [4, 4, 6, 8][how as usize & 3];
+        at += [(0x80, 8), (0x40, 4), (8, 2)].iter().find(|(bit, _)| how & bit != 0).map_or(0, |(_, size)| *size);
+        if how & 0x20 == 0 {
+            break;
+        }
+    }
+    Some(())
+}
+
 /// Larger than any font. A project from somebody else can name any file as its font.
 const LARGEST: u64 = 200 << 20;
 
@@ -188,6 +208,16 @@ impl Font {
     pub fn from_bytes(data: Vec<u8>, path: Option<PathBuf>) -> Result<Font, String> {
         let (family, bold, italic, weight, ascent, descent, capital, plain) = {
             let face = Face::parse(&data, 0).map_err(|e| format!("not a usable font: {e}"))?;
+            let raw = face.raw_face();
+            let table = |tag| raw.table(ttf_parser::Tag::from_bytes(tag));
+            if let (Some(places), Some(shapes)) = (table(b"loca"), table(b"glyf")) {
+                let places = std::num::NonZeroU16::new(face.number_of_glyphs())
+                    .and_then(|n| ttf_parser::loca::Table::parse(n, face.tables().head.index_to_location_format, places));
+                // 4,000 parts take about 6 ms to draw.
+                if places.is_some_and(|p| (0..p.len()).any(|g| count_parts(&p, shapes, g, 0, &mut 4000).is_none())) {
+                    return Err("its letters cannot be drawn".into());
+                }
+            }
             let names = |id| {
                 face.names()
                     .into_iter()
@@ -477,6 +507,40 @@ mod tests {
         let dir = crate::tools::TempDir::new().unwrap();
         assert!(Font::open(dir.path()).is_err());
         assert!(Font::open(Path::new("/dev/zero")).is_err());
+    }
+
+    /// Each letter of such a font is made of the next one, twice.
+    #[test]
+    fn a_font_whose_letters_never_end_is_refused() {
+        let made = |deep: usize, around: bool| {
+            let mut d = include_bytes!("../assets/NotoSans-Bold.ttf").to_vec();
+            let raw = ttf_parser::RawFace::parse(&d, 0).unwrap();
+            let start = |tag| {
+                let tag = ttf_parser::Tag::from_bytes(tag);
+                raw.table_records.into_iter().find(|r| r.tag == tag).unwrap().offset as usize
+            };
+            let (head, loca, glyf) = (start(b"head"), start(b"loca"), start(b"glyf"));
+            let two = |at: usize| u16::from_be_bytes([d[at], d[at + 1]]) as usize;
+            let place = |g: usize| if two(head + 50) == 1 { two(loca + 4 * g) << 16 | two(loca + 4 * g + 2) } else { 2 * two(loca + 2 * g) };
+            let a = Face::parse(&d, 0).unwrap().glyph_index('A').unwrap().0 as usize;
+            // Only letters that leave room for it.
+            let others = (1..3000).filter(|g| *g != a && place(g + 1) - place(*g) >= 22);
+            let mut chain: Vec<(usize, usize)> = std::iter::once(a).chain(others).take(deep + 1).map(|g| (g, glyf + place(g))).collect();
+            if around {
+                chain.push(chain[0]);
+            }
+            for w in chain.windows(2) {
+                let part = |more: u8| [0, 2 | more, (w[1].0 >> 8) as u8, w[1].0 as u8, 0, 0];
+                d[w[0].1..w[0].1 + 2].copy_from_slice(&[0xFF, 0xFF]);
+                d[w[0].1 + 10..w[0].1 + 16].copy_from_slice(&part(0x20));
+                d[w[0].1 + 16..w[0].1 + 22].copy_from_slice(&part(0));
+            }
+            Font::from_bytes(d, None)
+        };
+        assert!(made(3, false).is_ok());
+        for (deep, around) in [(14, false), (30, false), (1, true)] {
+            assert_eq!(made(deep, around).err().as_deref(), Some("its letters cannot be drawn"), "{deep} {around}");
+        }
     }
 
     #[test]
