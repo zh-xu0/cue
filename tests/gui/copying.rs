@@ -219,10 +219,10 @@ fn the_keys_say_why_they_do_nothing() {
     let (mut h, _d, _v) = ready(6, TWO);
     app(&mut h).select_only(None);
     paste(&mut h, 1);
-    assert_eq!(app(&mut h).message(), "Nothing is copied yet. Select a caption and press Ctrl+C.");
+    assert_eq!(app(&mut h).message(), "Nothing is copied yet. Choose a caption and press Ctrl+C.");
     for e in [Event::Copy, Event::Cut] {
         assert_eq!(words(&mut h, e), None);
-        assert_eq!(app(&mut h).message(), "Select a caption first.");
+        assert_eq!(app(&mut h).message(), "Choose a caption first.");
     }
     assert_eq!(texts(&mut h).len(), 2);
     // CUE would never hear of Ctrl+V with nothing on the clipboard.

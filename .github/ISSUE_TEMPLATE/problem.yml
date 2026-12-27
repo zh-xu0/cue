@@ -13,7 +13,7 @@ body:
     attributes:
       label: Version of CUE
       description: It is at the bottom of the menu.
-      placeholder: "1.4.0"
+      placeholder: "1.6.0"
     validations:
       required: true
   - type: dropdown

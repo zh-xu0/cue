@@ -95,7 +95,8 @@ cat > "$out/licences/CUE-source.txt" <<TXT
 CUE, Copyright (C) 2026 Zachary Xu, under the GNU GPL, version 3 or later.
 Source code of this copy: https://github.com/zh-xu0/CUE/tree/$(git rev-parse HEAD)
 TXT
-cp CREDITS.md "$out/licences/CREDITS.txt"
+# Its links are to files that have other names or places here.
+sed -e 's|(LICENSE)|(CUE-GPL.txt)|g' -e 's|(licences/|(|g' CREDITS.md > "$out/licences/CREDITS.txt"
 cp licences/*.txt "$out/licences/"
 # The GPL asks for a pointer to the exact source of the ffmpeg that is included.
 version="$(LC_ALL=C grep -aoE 'n9\.1[-.0-9a-z]*-[0-9]{8}' "$out/tools/avutil-61.dll" | head -1)"

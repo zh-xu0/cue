@@ -35,7 +35,7 @@ Transcript     only the words, as SRT, VTT or plain text, for YouTube or
 Using it with DaVinci Resolve
 Export "Captions only", then put the .mov on the track above your edit,
 lined up with the start. If the caption edges look wrong, right-click the
-clip, choose Clip Attributes, and set the alpha mode to Straight.
+clip, choose Clip Attributes, and set Alpha Mode to Straight.
 
 Your captions
 They save by themselves next to the video. The captions of trip.mp4 are in
@@ -63,7 +63,8 @@ CUE has a folder of its own. To see it, paste %LOCALAPPDATA%\CUE into the addres
 bar of File Explorer.
   models         the speech models, up to 1 GB. You may delete this folder. CUE
                  downloads a model again when it needs it
-  projects       captions of videos in folders where CUE could not write
+  projects       captions of videos in folders where CUE could not write. The
+                 names are codes: open a file in Notepad to see its captions
   settings.json  your style, people and recent videos
   crash.txt      says why, if CUE ever closed by itself
 To remove CUE, delete the CUE folder and this one. Look in "projects" first. The
@@ -97,13 +98,13 @@ Shortcuts (also in the app: click the keyboard icon or press F1)
 
 Play and listen
 Space or K     play or pause
-R              hear the selected caption once
+R              hear the chosen caption once
 L              repeat it, or stop
 Left / Right   one frame back or forward (Shift too: one second)
 Home / End     start or end of the video
 
 Fix the words
-Enter          type in the selected caption, and again when done
+Enter          type in the chosen caption, and again when done
 Ctrl+Enter     finish, and go on to the next caption
 Shift+Enter    new line
 Ctrl+Space     hear the caption while you type
@@ -117,6 +118,8 @@ N              add a caption here
 S              split it at the playhead
 M              join it with that person's next one, or join the chosen ones
 H              bigger, for shouting (again: as it was)
+E              shake, or stop shaking
+Ctrl+X, C, V   cut, copy, paste at the playhead
 Delete         delete it (or Backspace)
 
 Time

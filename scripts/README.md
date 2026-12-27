@@ -16,7 +16,7 @@
 | `src/ass.rs`, `src/export.rs` | draw them in the exported video, through FFmpeg and libass |
 | `src/font.rs`, `src/fonts.rs`, `src/shape.rs`, `src/emoji.rs` | fonts, languages whose letters join, and emoji |
 | `src/timing/` | listening, matching words to captions, and tapping along |
-| `src/media.rs` | reads and plays the video |
+| `src/media.rs`, `src/standby.rs` | read and play the video. The second one keeps players ready for where it may go on |
 | `src/ui/` | the window: panels, timeline, dialogs |
 | `src/settings.rs` | what CUE remembers between videos |
 | `src/tools.rs` | runs the helper programs, and cleans up after them |

@@ -90,7 +90,7 @@ pub fn captions(app: &mut App, ui: &mut egui::Ui) {
             short_text(&p, pos2(left, r.top() + 9.0), &s.name, small, muted(), time.left() - 8.0 - left);
             let big = FontId::new(13.5, FontFamily::Name("bold".into()));
             let said = filter.hide(&c.text);
-            let (text, col) = if said.trim().is_empty() { ("no text".into(), muted()) } else { (said.replace('\n', " "), super::text()) };
+            let (text, col) = if said.trim().is_empty() { ("no words".into(), muted()) } else { (said.replace('\n', " "), super::text()) };
             short_text(&p, pos2(left, r.top() + 24.0), &text, big, col, r.right() - 10.0 - left);
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("{}: {said}", s.name)));
             if resp.clicked() {
@@ -170,17 +170,17 @@ pub fn caption_menu(app: &mut App, root: &egui::Ui) {
         ui.add_space(4.0);
         if many < 2 {
             let timed = app.caption(id).is_some_and(|c| c.span().is_some());
-            if menu_item(ui, Icon::Play, "Play", "R", timed) {
+            if menu_item(ui, Icon::Play, "Hear it once", "R", timed) {
                 app.play_once(id);
             }
-            if menu_item(ui, Icon::Edit, "Edit", "Enter", true) {
+            if menu_item(ui, Icon::Edit, "Type in it", "Enter", true) {
                 app.edit(id);
             }
             let here = app.split_point().is_some_and(|s| app.doc.captions[s.0].id == id);
             if menu_item(ui, Icon::Split, "Split at the playhead", "S", here) {
                 app.split();
             }
-            if menu_item(ui, Icon::Merge, "Join with the next", "M", app.merge_pair().is_some()) {
+            if menu_item(ui, Icon::Merge, "Join with their next one", "M", app.merge_pair().is_some()) {
                 app.merge();
             }
         } else if menu_item(ui, Icon::Merge, "Join them", "M", app.one_person()) {
@@ -396,7 +396,7 @@ pub fn inspector(app: &mut App, ui: &mut egui::Ui) {
                 None => {
                     ui.vertical_centered(|ui| {
                         ui.add_space((ui.available_height() * 0.35).max(8.0));
-                        note(ui, "Click a caption to change it");
+                        note(ui, "Click a caption to change it.");
                     });
                 }
             },

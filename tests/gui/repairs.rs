@@ -328,11 +328,11 @@ fn keys_that_cannot_act_say_why() {
     app(&mut h).seek(5.0);
     h.run_steps(2);
     for (k, why) in [
-        (Key::I, "Select a caption"),
-        (Key::L, "Select a caption"),
-        (Key::Delete, "Select a caption"),
+        (Key::I, "Choose a caption"),
+        (Key::L, "Choose a caption"),
+        (Key::Delete, "Choose a caption"),
         (Key::S, "Put the playhead"),
-        (Key::M, "Select a caption"),
+        (Key::M, "Choose a caption"),
     ] {
         app(&mut h).say("");
         press(&mut h, Modifiers::NONE, k);
@@ -341,7 +341,7 @@ fn keys_that_cannot_act_say_why() {
     }
     app(&mut h).select_only(Some(1));
     press(&mut h, Modifiers::NONE, Key::Num7);
-    assert_eq!(app(&mut h).message(), "There is no person number 7 yet. You can add people in the tab \"People\".");
+    assert_eq!(app(&mut h).message(), "There is no person number 7 yet. You can add people in the People tab.");
     assert_eq!(texts(&mut h).len(), 4);
 }
 
@@ -486,7 +486,7 @@ fn a_right_click_shows_what_can_be_done() {
     let placed = app(&mut h).layout();
     let at = on_video(&mut h, placed[0].x / 640.0, placed[0].y / 360.0);
     right_click(&mut h, at);
-    click(&mut h, "Edit");
+    click(&mut h, "Type in it");
     h.run_steps(3);
     assert!(h.ctx.text_edit_focused());
 }
@@ -496,7 +496,7 @@ fn a_right_click_shows_what_can_be_done() {
 #[test]
 fn a_name_is_finished_wherever_the_click_goes() {
     for (to, typed, want) in
-        [("Style", "Kai", vec!["Kai", "Josh"]), ("Select all of Josh", "Kai", vec!["Kai", "Josh"]), ("Style", " ", vec!["Kai", "Zach", "Josh"])]
+        [("Style", "Kai", vec!["Kai", "Josh"]), ("Choose all of Josh", "Kai", vec!["Kai", "Josh"]), ("Style", " ", vec!["Kai", "Zach", "Josh"])]
     {
         let (mut h, _d, _v) = ready(6, FOUR);
         click(&mut h, "People");

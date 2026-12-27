@@ -623,7 +623,7 @@ impl App {
     /// The message, or the name of the video when there is nothing to say.
     pub fn message(&self) -> String {
         if let Some(o) = &self.opening {
-            return format!("Opening {}…", o.path.file_name().unwrap_or_default().to_string_lossy());
+            return format!("Opening {}", o.path.file_name().unwrap_or_default().to_string_lossy());
         }
         if self.message_at.is_some_and(|t| t.elapsed() < MESSAGE) {
             return self.message.clone();

@@ -99,7 +99,7 @@ fn question(app: &mut App, ctx: &egui::Context, ask: &Ask, esc: bool) {
         ),
         Ask::Reset => (
             "Reset all settings?",
-            "The style of the captions, the Censor, the theme, the panel sizes and every other choice go back to how CUE came. \
+            "The style of the captions, the censoring, the theme, the panel sizes and every other choice go back to how CUE came. \
              Your captions, the people, their colours, your own words to censor and your recent videos stay."
                 .into(),
             ("Go back", false),
@@ -249,7 +249,7 @@ fn script(app: &mut App, ui: &mut egui::Ui) -> bool {
         let tall = (ui.ctx().content_rect().height() - 440.0 - warned).clamp(80.0, 220.0);
         let edit = egui::TextEdit::multiline(&mut app.draft)
             .id(Id::unique("draft").with(app.drafts))
-            .hint_text("[00:13.50 - 00:14.40] Kai: guys we haven't-\nZach: no such thing");
+            .hint_text("For example:\n[00:13.50 - 00:14.40] Kai: guys we haven't-\nZach: no such thing");
         if long_box(ui, "Transcript", tall, edit).changed() {
             app.read_draft();
         }
@@ -322,7 +322,7 @@ fn long_box(ui: &mut egui::Ui, name: &str, tall: f32, edit: egui::TextEdit) -> e
 fn write(app: &mut App, ui: &mut egui::Ui, title: &str) {
     card(ui, |ui| {
         small_heading(ui, title);
-        note(ui, "CUE listens and writes down what is said. You then fix some words, and mark who said each line.");
+        note(ui, "CUE listens and writes down what is said. You then fix some words, and mark who said each caption.");
         ui.horizontal(|ui| {
             let (text, can) = ("Write captions from the video", can_listen(app));
             // Only one button of a window is pink, and Enter presses that one.
@@ -412,7 +412,7 @@ fn language(app: &mut App, ui: &mut egui::Ui) {
 
 fn colours(app: &mut App, ui: &mut egui::Ui) -> bool {
     ui.set_width(520.0);
-    heading(ui, "Pick a colour for each person");
+    heading(ui, "Choose a colour for each person");
     if app.writing {
         note(ui, "Add everyone who speaks. Then say who said what: play the video, and press each person's number while they talk.");
     }
@@ -486,9 +486,9 @@ fn ways(app: &mut App, ui: &mut egui::Ui, left: usize) -> bool {
     let mut tapping = false;
     card(ui, |ui| {
         small_heading(ui, "Tap along");
-        note(ui, "Hold Space while each caption is spoken. Best for shouting.");
+        note(ui, "Hold Space while each caption is spoken. Best when people shout, which Auto-time may miss.");
         if app.retime_all && app.selected.is_some() {
-            note(ui, "Starts at the selected caption.");
+            note(ui, "Starts at the chosen caption.");
         }
         ui.horizontal(|ui| {
             tapping = main_button(ui, "Start tapping", some, "Nothing is left to time");

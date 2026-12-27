@@ -39,7 +39,7 @@ Captioning is the slowest part of making a video with friends. In most editors e
 - **Saves as you go**, next to your video.
 - **Works in any language**, also Arabic, Hebrew, Hindi and Thai, with landscape and vertical videos.
 
-![The whole window of CUE: the list of captions, the video with two people talking at once, the text and size of the selected caption, and a timeline with a row for each person.](.github/screenshot.png)
+![The whole window of CUE: the list of captions, the video with two people talking at once, the text and size of the chosen caption, and a timeline with a row for each person.](.github/screenshot.png)
 
 ## Install
 
@@ -60,13 +60,13 @@ CUE is built from its source on your computer. You type a few commands, and afte
 **1. Install what it needs.** On Arch:
 
 ```
-sudo pacman -S --needed git rust base-devel cmake ffmpeg alsa-lib
+sudo pacman -S --needed git rust base-devel cmake ffmpeg alsa-lib libxkbcommon-x11
 ```
 
 On Debian or Ubuntu:
 
 ```
-sudo apt install git build-essential pkg-config cmake curl ffmpeg libasound2-dev
+sudo apt install git build-essential pkg-config cmake curl ffmpeg libasound2-dev libxkbcommon-x11-0
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
 
@@ -74,7 +74,9 @@ The second line installs [Rust](https://rustup.rs), because the one from `apt` i
 
 Debian 13 and Ubuntu 26.04 or newer are fine. Ubuntu 24.04 works too, but its FFmpeg is older, and the colours of the captions in finished videos come out a little different there.
 
-On another system you need Git, Rust 1.96 or newer, CMake, FFmpeg 7 or newer, a C and C++ compiler, and the ALSA development files.
+On another system you need Git, Rust 1.96 or newer, CMake, FFmpeg 7 or newer, a C and C++ compiler, the ALSA development files, and libxkbcommon with its part for X11.
+
+With only a window manager, such as i3 or Openbox, also install `zenity`. Without it, or a desktop portal, the button **Open a video** can do nothing.
 
 **2. Download it and choose the latest release:**
 
@@ -98,7 +100,7 @@ The first time takes 5 to 10 minutes and about 2 GB of space (on Debian and Ubun
 
 1. **Open your video**, or drop it on the window. The window "Add captions" opens by itself. If you were working on another video, CUE saves that one first.
 2. **Get the words in.** Press **Write captions from the video**. The first time, CUE downloads a speech model (335 MB for English, up to 488 MB for other languages). After that it works without the internet. Or paste a transcript that you already have, and press **Use this transcript**.
-3. **Say who is who.** Press **Add person** for everyone who speaks, pick their colours, and press **Continue**. If CUE wrote the captions, play the video and press 1, 2 or 3 to say who is speaking.
+3. **Say who is who.** Press **Add person** for everyone who speaks, choose their colours, and press **Continue**. If CUE wrote the captions, play the video and press 1, 2 or 3 to say who is speaking.
 4. **Fix the words.** Press Enter to type in a caption, Ctrl+Space to hear it again, and Ctrl+Enter to go on to the next.
 5. **Add missing times.** Only captions of a transcript can miss theirs. Press the button that says so at the top. Choose **Auto-time**, or **Start tapping** and hold Space while each caption is spoken.
 6. **Press Export.**
@@ -108,7 +110,7 @@ The first time takes 5 to 10 minutes and about 2 GB of space (on Debian and Ubun
 | Video, MP4 | sharing and uploading. Plays everywhere |
 | Video, MP4 (H.265) | HDR videos and the smallest files. Some apps cannot open it |
 | Video, MOV (ProRes) | more editing. Top quality, very large |
-| Captions only | DaVinci Resolve: put the file on the track above your edit. If the edges look wrong, right-click the clip, choose **Clip Attributes**, and set the alpha mode to **Straight** |
+| Captions only | DaVinci Resolve: put the file on the track above your edit. If the edges look wrong, right-click the clip, choose **Clip Attributes**, and set **Alpha Mode** to **Straight** |
 | Transcript | subtitles for YouTube or another editor, as SRT, VTT or text |
 
 Press **F1** in CUE to see the keyboard shortcuts and to search in them, or right-click a caption to see what you can do with it.
@@ -149,13 +151,13 @@ Leave out the `git checkout` line to try changes that are not released yet. CUE 
 | | What it is |
 |---|---|
 | `models` | the speech models, up to 1 GB. Delete the folder to free space. CUE downloads one again when it needs it |
-| `projects` | captions of videos in folders where CUE could not write. To use one, copy it next to its video and name it like the video, with `.cue.json` after it |
+| `projects` | captions of videos in folders where CUE could not write. To use one, copy it next to its video and name it like the video, with `.cue.json` after it. The names here are codes, so open a file in a text editor to see whose captions it has |
 | `settings.json` | your style, people and recent videos |
 | `crash.txt` | why CUE closed by itself, if it ever did |
 
 - **Start fresh:** press **Reset all settings** in the menu. Your captions, people and recent videos stay. To forget those people and videos too, close CUE and delete `settings.json`.
-- **Free space on Linux:** run `cargo clean` in the `CUE` folder. The next `./open` builds everything again.
-- **Remove CUE:** delete the folder you extracted or cloned, and CUE's own folder above. Look in `projects` first. On Linux, also delete `~/.local/share/applications/CUE.desktop`, and Rust with `rustup self uninstall` if you only installed it for CUE. The files next to your videos stay until you delete them.
+- **Free space on Linux:** run `cargo clean` in the `CUE` folder. Until the next `./open`, which builds everything again, CUE does not open from the application menu.
+- **Remove CUE:** delete the folder you extracted or cloned, and CUE's own folder above. Look in `projects` first. On Linux, also delete `~/.local/share/applications/CUE.desktop`, and Rust with `rustup self uninstall` if you only installed it for CUE. If Rust came from your system, `~/.cargo/registry` still has about 400 MB that it downloaded, which you can delete too. The files next to your videos stay until you delete them.
 
 ## If something goes wrong
 

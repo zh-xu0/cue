@@ -168,7 +168,9 @@ fn click(h: &mut H, label: &str) {
 
 fn menu(h: &mut H, label: &str) {
     click(h, "Menu");
-    click(h, label);
+    // It lies over what may have the same name.
+    h.get_all_by_label(label).last().unwrap().click();
+    h.run_steps(4);
 }
 
 fn drag(h: &mut H, a: Pos2, b: Pos2) {
@@ -250,7 +252,7 @@ fn landscape_flow() {
     cue::ui::theme(&app(&mut h).ctx.clone(), true);
     h.run_steps(2);
     shot(&mut h, "13-light");
-    click(&mut h, "Shortcuts");
+    click(&mut h, "Keyboard shortcuts");
     settle(&mut h);
     shot(&mut h, "25-shortcuts-light");
     click(&mut h, "Close");
@@ -514,7 +516,7 @@ fn shortcuts_are_listed() {
     load(&mut h, &video);
     app(&mut h).dialog = None;
     h.run_steps(3);
-    click(&mut h, "Shortcuts");
+    click(&mut h, "Keyboard shortcuts");
     assert_eq!(app(&mut h).dialog, Some(Dialog::Shortcuts));
     h.get_by_label("Who said it");
     settle(&mut h);
@@ -530,7 +532,7 @@ fn shortcuts_are_listed() {
     h.set_size(vec2(960.0, 620.0));
     settle(&mut h);
     shot(&mut h, "23-small-window");
-    click(&mut h, "Shortcuts");
+    click(&mut h, "Keyboard shortcuts");
     settle(&mut h);
     shot(&mut h, "24-shortcuts-small");
 }

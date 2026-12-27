@@ -270,8 +270,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let left = rect.left() + if is_light() { 18.0 } else { 12.0 };
         short_line(&paint, pos2(left, y + row / 2.0), &s.name, FontId::proportional((row * 0.6).min(13.0)), name_colour(s.color), track.left() - 6.0 - left);
         let name = ui.interact(side, ui.scope_id().with(("name", i)), Sense::CLICK);
-        name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Select all of {}", s.name)));
-        if app.tap.is_none() && name.on_hover_text("Click to select all of this person's captions").clicked() {
+        name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Choose all of {}", s.name)));
+        if app.tap.is_none() && name.on_hover_text("Click to choose all of this person's captions").clicked() {
             all_of = Some(i);
         }
         if is_light() {

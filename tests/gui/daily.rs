@@ -122,7 +122,7 @@ fn the_export_says_how_far_it_is() {
     h.get_by_label("43%, about 3 minutes left");
     app(&mut h).job = Some(job(State::Running(0.999), 120));
     h.run_steps(2);
-    h.get_by_label("Finishing…");
+    h.get_by_label("Finishing");
     app(&mut h).job = Some(job(State::Done("v.mp4".into()), 0));
     h.step();
     assert!(asked(&h).contains(&ViewportCommand::Title("Export finished - CUE".into())));

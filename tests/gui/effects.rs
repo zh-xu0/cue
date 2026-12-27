@@ -20,7 +20,7 @@ fn kinds(all: &[Effect]) -> Vec<Kind> {
 fn own(h: &mut H) -> Vec<Vec<Kind>> {
     app(h).doc.captions.iter().map(|c| kinds(&c.effects)).collect()
 }
-/// Adds one from the list, where "+ Add effect" is seen.
+/// Adds one from the list, where "Add effect" is seen.
 fn add(h: &mut H, name: &str) {
     h.get_by_label("Add effect").scroll_to_me();
     settle(h);

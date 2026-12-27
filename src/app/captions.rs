@@ -44,7 +44,7 @@ impl App {
     pub(super) fn needed(&mut self) -> Option<u64> {
         let one = self.selected.filter(|id| self.caption(*id).is_some());
         if one.is_none() {
-            self.say(if self.doc.captions.is_empty() { "There are no captions yet. Press N to add one here." } else { "Select a caption first." });
+            self.say(if self.doc.captions.is_empty() { "There are no captions yet. Press N to add one here." } else { "Choose a caption first." });
         }
         one
     }
@@ -298,7 +298,7 @@ impl App {
     /// they did before.
     pub fn paste(&mut self) {
         let Some(Copies { video, all }) = self.copies.clone() else {
-            return self.say("Nothing is copied yet. Select a caption and press Ctrl+C.");
+            return self.say("Nothing is copied yet. Choose a caption and press Ctrl+C.");
         };
         let same = self.info.as_ref().is_some_and(|i| i.path == video);
         let first = all.iter().filter_map(|c| c.0.span()).map(|s| s.0).fold(f64::MAX, f64::min);

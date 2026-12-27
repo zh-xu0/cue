@@ -474,7 +474,7 @@ fn a_caption_that_is_chosen_again_is_the_one_that_is_meant() {
     assert_eq!(texts(&mut h), ["no money", "give it", "monkey"]);
     // The only one of a person, chosen by the name.
     away(&mut h, ids[3]);
-    click(&mut h, "Select all of Josh");
+    click(&mut h, "Choose all of Josh");
     press(&mut h, Modifiers::NONE, Key::Delete);
     assert_eq!(texts(&mut h), ["no money", "give it"]);
     let at = away(&mut h, ids[1]);

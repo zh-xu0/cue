@@ -124,7 +124,7 @@ impl Job {
     pub fn progress(&self) -> Option<String> {
         let State::Running(f) = self.state() else { return None };
         if f >= 0.995 {
-            return Some("Finishing…".into());
+            return Some("Finishing".into());
         }
         let left = tools::time_left(f, self.since.lock().unwrap().elapsed().as_secs_f64());
         Some(format!("{:.0}%{}", (f * 100.0).floor(), left.map_or(String::new(), |l| format!(", {l}"))))

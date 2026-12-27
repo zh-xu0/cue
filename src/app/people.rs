@@ -14,7 +14,7 @@ impl App {
         let Some(id) = self.needed() else { return };
         let Some(i) = self.doc.captions.iter().position(|c| c.id == id) else { return };
         if speaker >= self.doc.speakers.len() {
-            return self.say(format!("There is no person number {} yet. You can add people in the tab \"People\".", speaker + 1));
+            return self.say(format!("There is no person number {} yet. You can add people in the People tab.", speaker + 1));
         }
         // While the video plays, the selection moves on by itself.
         let playing = self.player.is_some() && self.once.is_none() && self.looping.is_none();

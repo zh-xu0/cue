@@ -169,7 +169,7 @@ fn undo_shows_what_came_back() {
 #[test]
 fn a_click_on_a_name_selects_everything_they_say() {
     let (mut h, _d, _v) = ready(6, FOUR);
-    click(&mut h, "Select all of Kai");
+    click(&mut h, "Choose all of Kai");
     let (a, b) = (app_id(&mut h, 0), app_id(&mut h, 2));
     assert_eq!(app(&mut h).chosen(), [a, b]);
     shot(&mut h, "50-all-of-one");

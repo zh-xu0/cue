@@ -89,7 +89,7 @@ pub fn cards(app: &mut App, ui: &mut egui::Ui, of: Of) {
             Of::All => "One more, on top of the others",
             Of::Chosen => "Only for what is chosen here, on top of the effects of all captions (Style)",
         };
-        let b = ui.add(plain("+ Add effect")).on_hover_text(tip);
+        let b = ui.add(plain("Add effect")).on_hover_text(tip);
         if named(b, "Add effect").clicked() {
             pick = Some(None);
         }

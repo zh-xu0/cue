@@ -243,6 +243,6 @@ fn the_tab_key_goes_through_a_row_in_order() {
         let first = seen.iter().position(|i| *i == 0).unwrap();
         assert_eq!(seen[first..first + labels.len()], (0..labels.len()).collect::<Vec<_>>());
     };
-    walk(&["Shortcuts", "Export"]);
+    walk(&["Keyboard shortcuts", "Export"]);
     walk(&["Zoom out", "Zoom in", "Show the whole video"]);
 }

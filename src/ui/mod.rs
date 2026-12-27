@@ -557,7 +557,7 @@ fn top_bar(app: &mut App, ui: &mut egui::Ui, locked: bool) {
             at_right(ui, "right", |ui| {
                 ui.add_enabled_ui(free, |ui| update_button(app, ui));
                 ui.add_enabled_ui(free, |ui| {
-                    if icon_button(ui, Icon::Keyboard, "Shortcuts (F1)").clicked() {
+                    if icon_button(ui, Icon::Keyboard, "Keyboard shortcuts (F1)").clicked() {
                         app.stop();
                         app.dialog = Some(Dialog::Shortcuts);
                     }
