@@ -1,5 +1,5 @@
 //! Matches heard words to the lines of the transcript.
-use super::{spaceless, Word};
+use super::{heard_letters, Word};
 use crate::model::Doc;
 
 /// Lowercase letters with stretched ones squeezed, so "ohhh" equals "Oh,".
@@ -15,24 +15,27 @@ fn normal(w: &str) -> String {
 }
 
 /// The longest run of matches with no long silence inside it. A word matched
-/// far from the rest is a chance hit, not part of the phrase.
-fn cluster(hits: Vec<(usize, &Word)>) -> Vec<(usize, &Word)> {
-    let mut best: Vec<(usize, &Word)> = Vec::new();
-    let mut cur: Vec<(usize, &Word)> = Vec::new();
+/// far from the rest is a chance hit, not part of the phrase. Also returns
+/// whether that left out so many words that they may be part of it after all.
+fn cluster(hits: Vec<(usize, &Word)>) -> (Vec<(usize, &Word)>, bool) {
+    let mut parts: Vec<Vec<(usize, &Word)>> = Vec::new();
     for h in hits {
-        if cur.last().is_some_and(|l| h.1.start - l.1.end > 0.9 + (h.0 - l.0 - 1) as f64 * 0.4) {
-            if cur.len() > best.len() {
-                best = std::mem::take(&mut cur);
-            }
-            cur.clear();
+        match parts.last_mut() {
+            Some(p) if p.last().is_some_and(|l| h.1.start - l.1.end <= 0.9 + (h.0 - l.0 - 1) as f64 * 0.4) => p.push(h),
+            _ => parts.push(vec![h]),
         }
-        cur.push(h);
     }
-    if cur.len() >= best.len() {
-        cur
-    } else {
-        best
+    // Somebody takes a breath, and goes on with the very next word.
+    let mut whole: Vec<Vec<(usize, &Word)>> = Vec::new();
+    for p in parts {
+        match whole.last_mut() {
+            Some(l) if l.len() > 1 && p.len() > 1 && p[0].0 == l[l.len() - 1].0 + 1 && p[0].1.start - l[l.len() - 1].1.end <= 2.5 => l.extend(p),
+            _ => whole.push(p),
+        }
     }
+    let best = (0..whole.len()).max_by_key(|&i| whole[i].len());
+    let more = (0..whole.len()).any(|i| Some(i) != best && whole[i].len() > 2);
+    (best.map_or(Vec::new(), |i| whole.swap_remove(i)), more)
 }
 
 fn similarity(a: &str, b: &str) -> f32 {
@@ -66,21 +69,10 @@ pub struct Outcome {
     pub kept: usize,
 }
 
-/// The words of a caption. Scripts without spaces are cut into characters, as
-/// Whisper hears them that way too.
+/// The words of a caption. Scripts without spaces are cut into characters, and
+/// so is what was heard.
 fn words_of(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for word in text.split_whitespace() {
-        let mut cur = String::new();
-        for c in word.chars() {
-            if spaceless(c) && !super::attached(c) {
-                out.push(std::mem::take(&mut cur));
-            }
-            cur.push(c);
-        }
-        out.push(cur);
-    }
-    out.iter().map(|w| normal(w)).filter(|w| !w.is_empty()).collect()
+    text.split_whitespace().flat_map(super::letters).map(|w| normal(&w)).filter(|w| !w.is_empty()).collect()
 }
 
 /// Gives equal words the same number, and lists the different ones.
@@ -105,7 +97,7 @@ pub fn align(doc: &mut Doc, heard: &[Word], replace: bool) -> Outcome {
     for (i, c) in doc.captions.iter().enumerate() {
         words.extend(words_of(&c.text).into_iter().map(|w| (i, w)));
     }
-    let ears: Vec<(String, &Word)> = heard.iter().map(|w| (normal(&w.text), w)).filter(|(n, _)| !n.is_empty()).collect();
+    let ears: Vec<(String, Word)> = heard.iter().flat_map(heard_letters).map(|w| (normal(&w.text), w)).filter(|(n, _)| !n.is_empty()).collect();
     let (n, m) = (words.len(), ears.len());
     // People repeat themselves, so each pair of different words is compared once.
     let (mine, my_words) = number(words.iter().map(|w| w.1.as_str()));
@@ -160,7 +152,7 @@ pub fn align(doc: &mut Doc, heard: &[Word], replace: bool) -> Outcome {
             continue;
         }
         let mine: Vec<Option<usize>> = words.iter().zip(&matched).filter(|((k, _), _)| *k == ci).map(|(_, m)| *m).collect();
-        let hits: Vec<(usize, &Word)> = cluster(mine.iter().enumerate().filter_map(|(p, m)| m.map(|m| (p, ears[m].1))).collect());
+        let (hits, more) = cluster(mine.iter().enumerate().filter_map(|(p, m)| m.map(|m| (p, &ears[m].1))).collect());
         let ok = !hits.is_empty() && hits.len() * 2 >= mine.len();
         if !ok {
             c.check = true;
@@ -175,7 +167,8 @@ pub fn align(doc: &mut Doc, heard: &[Word], replace: bool) -> Outcome {
         let end = last.1.end + (mine.len() - 1 - last.0) as f64 * 0.25;
         c.start = Some(start);
         c.end = Some(end.max(start + 0.3));
-        c.check = false;
+        // Its other words were heard too, but far away.
+        c.check = more;
         out.timed += 1;
         super::make_room(doc, ci);
     }
@@ -234,6 +227,35 @@ mod tests {
         let ears = [w("你", 1.0), w("好", 1.2), w("世", 1.4), w("界", 1.6), w("再", 4.0), w("见", 4.2)];
         assert_eq!(align(&mut d, &ears, false), Outcome { timed: 2, ..Default::default() });
         assert_eq!(d.captions[1].start, Some(4.0));
+    }
+
+    #[test]
+    fn a_breath_inside_a_line_does_not_cut_it() {
+        let text = "one two three four five six seven eight nine ten";
+        let after = |secs: f64, words: usize| {
+            let mut w = heard(text);
+            w[words..].iter_mut().for_each(|w| (w.start, w.end) = (w.start + secs, w.end + secs));
+            let mut d = doc(&format!("A: {text}"));
+            assert_eq!(align(&mut d, &w, false).timed, 1);
+            let c = &d.captions[0];
+            (c.start.unwrap(), c.end.unwrap(), c.check)
+        };
+        assert_eq!(after(1.0, 7), (0.0, 5.9, false));
+        assert_eq!(after(1.5, 2), (0.0, 6.4, false));
+        // Too long for a breath: only the longer part, and it says so.
+        assert_eq!(after(20.0, 7), (0.0, 4.15, true));
+        // One word far away is a chance hit.
+        assert_eq!(after(20.0, 9), (0.0, 4.65, false));
+    }
+
+    /// Whisper may hear two or three letters at a time.
+    #[test]
+    fn pieces_of_several_letters_are_matched() {
+        let w = |t: &str, s: f64| Word { text: t.into(), joined: true, start: s, end: s + 0.4 };
+        let mut d = doc("A: そのことを\nA: 沒有人");
+        let ears = [w("その", 1.0), w("ことを。", 1.4), w("沒有", 4.0), w("人", 4.4)];
+        assert_eq!(align(&mut d, &ears, false), Outcome { timed: 2, ..Default::default() });
+        assert_eq!((d.captions[0].start, d.captions[1].start), (Some(1.0), Some(4.0)));
     }
 
     #[test]

@@ -154,6 +154,13 @@ pub fn download(what: &str, url: &str, path: &Path, (size, sha): (u64, &str), ca
     })
 }
 
+/// The SHA-256 of a file.
+pub fn sha(path: &Path) -> std::io::Result<String> {
+    let mut hash = Sha256::new();
+    std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
+    Ok(hex(hash))
+}
+
 fn hex(hash: Sha256) -> String {
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }

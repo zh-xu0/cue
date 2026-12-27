@@ -372,6 +372,11 @@ pub fn words(text: &str) -> Vec<&str> {
     ends.into_iter().map(|e| &text[std::mem::replace(&mut from, e)..e]).collect()
 }
 
+/// Where every word ends in writing that has no spaces between them.
+pub fn word_ends(text: &str) -> Vec<usize> {
+    icu_segmenter::WordSegmenter::new_dictionary(Default::default()).segment_str(text).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

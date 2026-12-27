@@ -1,8 +1,10 @@
 //! What the big check of version 1.6.0 found, so that it stays repaired.
 use super::fixes::ready;
 use super::*;
+use cue::app::Ask;
 use cue::effect::{Effect, Kind};
 use cue::raster;
+use cue::timing::{Listener, Status};
 
 // ---- the preview
 
@@ -49,6 +51,37 @@ fn letters_are_sharp_and_nothing_shines_through_them() {
     assert!(all.iter().any(|(seen, a)| *a == 0 && (90..200).contains(seen)), "the outline is half visible");
     let dark = all.iter().filter(|(seen, a)| *a == 255 && *seen < 245).count();
     assert_eq!(dark, 0, "the outline shines through");
+}
+
+// ---- listening
+
+#[test]
+fn the_question_about_listening_goes_when_that_is_done() {
+    let (mut h, _d, _v) = ready(3, "[00:01.00 - 00:02.00] Kai: hi\n");
+    app(&mut h).listener =
+        Some(Listener { status: std::sync::Arc::new(std::sync::Mutex::new(Status::Working("Listening".into()))), cancel: Default::default() });
+    app(&mut h).ask = Some(Ask::Busy);
+    h.run_steps(2);
+    assert!(h.query_by_label("CUE is still listening").is_some());
+    *app(&mut h).listener.as_ref().unwrap().status.lock().unwrap() = Status::Cancelled;
+    h.run_steps(3);
+    assert!(app(&mut h).ask.is_none());
+}
+
+#[test]
+fn the_language_is_remembered() {
+    let (mut h, _d, _v) = ready(3, "[00:01.00 - 00:02.00] Kai: hi\n");
+    app(&mut h).dialog = Some(Dialog::Timing);
+    settle(&mut h);
+    click(&mut h, "Language");
+    settle(&mut h);
+    click(&mut h, "Chinese");
+    settle(&mut h);
+    assert_eq!(app(&mut h).language, "zh");
+    app(&mut h).shut_down();
+    let again = App::with_settings(&egui::Context::default(), app(&mut h).settings_file.clone());
+    assert_eq!(again.language, "zh");
+    assert_eq!(cue::timing::language(Some("nonsense")), "en");
 }
 
 /// A damaged file may say that it is hundreds of years long.

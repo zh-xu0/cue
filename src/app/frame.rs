@@ -106,6 +106,10 @@ impl App {
             }
             _ => {}
         }
+        // Then there is nothing left to ask about.
+        if self.ask == Some(Ask::Busy) && !self.locked() {
+            self.ask = None;
+        }
         // The window that shows a job cannot be replaced while it runs.
         if self.listener.is_some() {
             self.dialog = Some(Dialog::Timing);

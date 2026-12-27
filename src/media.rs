@@ -31,6 +31,8 @@ pub struct VideoInfo {
     /// Which of them is played and listened to: the first that can be read, or
     /// the one that somebody chose.
     pub sound: usize,
+    /// How much later than the file each of them begins, if ffmpeg forgets that.
+    pub late: Vec<f64>,
     /// The file has no list of its pictures, so ffmpeg jumps too far ahead.
     pub blind: bool,
     /// Every picture is two halves woven together, as from an old camcorder.
@@ -152,6 +154,9 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
     let whole = secs(&v["format"]["duration"]).filter(|w| uneven && !mkv && *w > duration + 0.5);
     let duration = whole.unwrap_or(duration);
     let tracks: Vec<String> = streams.iter().filter(|s| s["codec_type"] == "audio").map(|s| s["codec_name"].as_str().unwrap_or("").to_string()).collect();
+    let blind = kind.split(',').any(|k| matches!(k, "mpegts" | "mpeg"));
+    let late = |s: &serde_json::Value| number(&s["start_time"]).filter(|_| blind).map_or(0.0, |t| (t - begin).max(0.0));
+    let late = streams.iter().filter(|s| s["codec_type"] == "audio").map(late).collect();
     let title = |s: &serde_json::Value| s["tags"]["title"].as_str().or(s["tags"]["TITLE"].as_str()).unwrap_or("").trim().to_string();
     let track_names = streams.iter().filter(|s| s["codec_type"] == "audio").map(title).collect();
     let sound = tracks.iter().position(|t| readable(t));
@@ -175,7 +180,8 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
         hdr: ["smpte2084", "arib-std-b67"].into_iter().find(|t| s["color_transfer"] == *t),
         audio_codec: sound.map(|n| tracks[n].clone()),
         sound: sound.unwrap_or(0),
-        blind: kind.split(',').any(|k| matches!(k, "mpegts" | "mpeg")),
+        late,
+        blind,
         woven: s["field_order"].as_str().is_some_and(|o| ["tt", "bb", "tb", "bt"].contains(&o)),
         tracks,
         track_names,
@@ -312,6 +318,18 @@ impl VideoInfo {
         }
     }
 
+    /// The silence before the sound begins, as an ffmpeg filter. In such a file
+    /// ffmpeg counts from the first sound if it does not read the pictures. It
+    /// opened the file at time `from`.
+    pub fn silence(&self, from: f64) -> String {
+        let late = self.late.get(self.sound).map_or(0.0, |l| l - from);
+        if late > 0.01 {
+            format!("adelay={:.0}:all=1,", late * 1000.0)
+        } else {
+            String::new()
+        }
+    }
+
     /// Has ffmpeg open the video at time `t`. What this returns goes in front
     /// of all other filters, for the picture and for the sound.
     fn open_at(&self, c: &mut Command, t: f64) -> (String, String) {
@@ -327,10 +345,11 @@ impl VideoInfo {
         c.arg("-i").arg(&self.path);
         let cut = t - from;
         let (picture, sound) = (format!("trim=start={cut:.6},setpts=PTS-{cut:.6}/TB,"), format!("atrim=start={cut:.6},asetpts=PTS-{cut:.6}/TB,"));
+        let silence = self.silence(from);
         if cut > 0.0 {
-            (picture, sound)
+            (picture, silence + &sound)
         } else {
-            Default::default()
+            (String::new(), silence)
         }
     }
 
@@ -818,13 +837,13 @@ impl Wave {
         info.audio_codec.as_ref()?;
         let w = Wave { peaks: Arc::default(), stop: Arc::default() };
         let (peaks, stop, path) = (w.peaks.clone(), w.stop.clone(), info.path.clone());
-        let sound = format!("0:a:{}", info.sound);
+        let (sound, filters) = (format!("0:a:{}", info.sound), format!("{}{IN_STEP}", info.silence(0.0)));
         std::thread::spawn(move || {
             const HZ: usize = 8000;
             let child = tools::command("ffmpeg")
                 .args(["-v", "error", "-nostdin", "-i"])
                 .arg(&path)
-                .args(["-map", &sound, "-af", IN_STEP, "-ac", "1", "-ar", &HZ.to_string(), "-f", "s16le", "-"])
+                .args(["-map", &sound, "-af", &filters, "-ac", "1", "-ar", &HZ.to_string(), "-f", "s16le", "-"])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
                 .stdout(Stdio::piped())
@@ -1423,6 +1442,29 @@ pub(crate) mod tests {
         c.args(["-v", "error", "-f", "lavfi", "-i", filter, "-fps_mode", "passthrough", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]);
         assert!(c.args(more).arg(&path).status().unwrap().success());
         probe(&path).unwrap()
+    }
+
+    /// In such files ffmpeg counts from the first sound.
+    #[test]
+    fn sound_that_begins_late_is_heard_late() {
+        let dir = tools::TempDir::new().unwrap();
+        for (name, late) in [("a.ts", 3.0), ("b.ts", 8.0), ("a.mpg", 3.0), ("a.mp4", 3.0)] {
+            let mut c = tools::command("ffmpeg");
+            c.args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=25:d=18", "-itsoffset", &late.to_string()]);
+            c.args(["-f", "lavfi", "-i", "sine=d=9", "-c:v", "libx264", "-preset", "ultrafast"]).arg(dir.path().join(name));
+            assert!(c.status().unwrap().success());
+            let info = probe(&dir.path().join(name)).unwrap();
+            for t in [0.0, 1.5, 7.0, 10.0, 11.0] {
+                let mut c = tools::command("ffmpeg");
+                c.args(["-v", "error"]);
+                let (_, cut) = info.open_at(&mut c, t);
+                let sound =
+                    c.args(["-map", "0:a:0", "-af", &format!("{cut}{IN_STEP}"), "-ac", "1", "-ar", "8000", "-f", "f32le", "-"]).output().unwrap().stdout;
+                let loud = sound.as_chunks::<4>().0.iter().position(|b| f32::from_le_bytes(*b).abs() > 0.02);
+                let (loud, want) = (loud.unwrap() as f64 / 8000.0, (late - t).max(0.0));
+                assert!((loud - want).abs() < 0.1, "{name} at {t}: {loud}, not {want}");
+            }
+        }
     }
 
     #[test]

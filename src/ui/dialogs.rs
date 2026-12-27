@@ -399,7 +399,9 @@ fn language(app: &mut App, ui: &mut egui::Ui) {
     let now = LANGUAGES.iter().find(|l| l.0 == app.language).map_or("", |l| l.1);
     let list = egui::ComboBox::from_id_salt("language").selected_text(now).show_ui(ui, |ui| {
         for (code, name) in LANGUAGES {
-            ui.selectable_value(&mut app.language, code, *name);
+            if ui.selectable_value(&mut app.language, code, *name).clicked() {
+                app.settings.language = Some(code.to_string());
+            }
         }
     });
     named(list.response, "Language");

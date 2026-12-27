@@ -1,9 +1,40 @@
 //! Turns heard words into captions.
 use super::{spaceless, Word};
+use crate::shape;
 
 const ASIDE: [char; 3] = ['(', '[', '♪'];
 /// A silence this long (in seconds) begins a new caption.
 const PAUSE: f64 = 0.55;
+/// The full stop after these does not end a sentence.
+const TITLES: [&str; 9] = ["mr", "mrs", "ms", "dr", "st", "prof", "sgt", "lt", "vs"];
+/// These belong to the word after them, so a caption should not end with one.
+const OPENERS: [&str; 16] = ["a", "an", "the", "to", "of", "and", "or", "but", "my", "your", "if", "so", "i", "i'm", "in", "on"];
+
+fn title(w: &Word) -> bool {
+    w.text.strip_suffix('.').is_some_and(|t| TITLES.contains(&t.to_lowercase().as_str()))
+}
+
+/// Thai, Chinese and Japanese are heard in pieces of a letter or two. This puts
+/// those of one word together, so that no caption ends inside it.
+fn whole(words: &[Word]) -> Vec<Word> {
+    let mut out: Vec<Word> = Vec::new();
+    for run in words.chunk_by(|_, next| next.joined) {
+        let text: String = run.iter().map(|w| w.text.as_str()).collect();
+        let ends = if run.len() > 1 { shape::word_ends(&text) } else { Vec::new() };
+        let mut at = 0;
+        for w in run {
+            match out.last_mut() {
+                Some(l) if at > 0 && !ends.contains(&at) && w.start - l.end <= PAUSE => {
+                    l.text.push_str(&w.text);
+                    l.end = w.end;
+                }
+                _ => out.push(w.clone()),
+            }
+            at += w.text.len();
+        }
+    }
+    out
+}
 
 /// How many words a remark such as "(crowd cheering)" takes up. If its end was
 /// never heard it is ordinary speech, or everything after it would be lost.
@@ -17,6 +48,7 @@ fn aside(words: &[Word]) -> usize {
 /// `brief` ones have about three words instead of six.
 pub fn phrases(words: &[Word], brief: bool) -> Vec<(String, f64, f64)> {
     // How many words, and how many letters. A last word may go beyond that.
+    let words = &whole(words)[..];
     let (usual, at_end) = if brief { ((3, 16), (4, 22)) } else { ((6, 30), (7, 38)) };
     let mut out: Vec<(String, f64, f64)> = Vec::new();
     let (mut count, mut stop) = (0, true);
@@ -34,21 +66,29 @@ pub fn phrases(words: &[Word], brief: bool) -> Vec<(String, f64, f64)> {
             continue;
         }
         let ends = |marks: &[char]| w.text.trim_end_matches(['"', '”', '」']).ends_with(marks);
-        let clean = w.text.trim_matches(['"', '“', '”', '「', '」', '(', ')', '[', ']', '♪']).trim_end_matches([',', '.', '、', '。', '，', '-', '—']);
+        let soon = |n: &Word| n.start - w.end <= PAUSE;
+        let titled = title(w) && words.get(i + 1).is_some_and(soon);
+        let clean = w.text.trim_matches(['"', '“', '”', '「', '」', '(', ')', '[', ']', '♪']);
+        let clean = if titled { clean } else { clean.trim_end_matches([',', '.', '、', '。', '，', '-', '—']) };
         let cut_off = w.text.ends_with("--") || w.text.ends_with('—');
-        let sentence = cut_off || ends(&['.', '!', '?', '…', '。', '！', '？']);
+        let sentence = !titled && (cut_off || ends(&['.', '!', '?', '…', '。', '！', '？']));
         let comma = ends(&[',', '，', '、']);
         // Nothing comes after this word that could keep it company.
-        let last = sentence || comma || words.get(i + 1).is_none_or(|n| n.start - w.end > PAUSE || n.text.starts_with(ASIDE));
+        let last = sentence || comma || words.get(i + 1).is_none_or(|n| !soon(n) || n.text.starts_with(ASIDE));
         let paused = out.last().is_some_and(|p| w.start - p.2 > PAUSE);
-        let full = out.last().is_some_and(|(t, ..)| {
-            let wide = t.chars().map(|c| if spaceless(c) { 2 } else { 1 }).sum::<usize>();
-            // Rather a slightly long line than one stranded last word.
-            let (most, widest) = if last { at_end } else { usual };
-            (!w.joined && count >= most) || wide + clean.chars().count() > widest
-        });
-        if !stop && !paused && full && last && count > 2 {
-            // Too long even so: the word before comes along.
+        let before = i.checked_sub(1).map(|k| &words[k]);
+        // "give me one, please.": the last word of a sentence stays with it.
+        let lonely = sentence && !paused && before.is_some_and(|b| b.text.ends_with(','));
+        let opened = before.is_some_and(|b| w.start - b.end <= 0.15 && (title(b) || OPENERS.contains(&b.text.to_lowercase().as_str())));
+        let full = !lonely
+            && out.last().is_some_and(|(t, ..)| {
+                let wide = t.chars().map(|c| if spaceless(c) { 2 } else { 1 }).sum::<usize>();
+                // Rather a slightly long line than one stranded last word.
+                let (most, widest) = if last { at_end } else { usual };
+                (!w.joined && count >= most) || wide + clean.chars().count() > widest
+            });
+        if !stop && !paused && full && (last || opened) && count > 2 {
+            // Too long even so, or it belongs to this one: the word before comes along.
             let Some(before) = out.last_mut() else { continue };
             let (at, start, end) = last_word;
             let mut text = before.0.split_off(at);
@@ -63,7 +103,7 @@ pub fn phrases(words: &[Word], brief: bool) -> Vec<(String, f64, f64)> {
             count = 2;
         } else if stop || full || paused {
             // Only the first word of a sentence has a capital that means nothing.
-            let first = if stop { relax(clean) } else { clean.to_string() };
+            let first = if stop && !titled { relax(clean) } else { clean.to_string() };
             out.push((first, w.start, w.end));
             last_word = (0, w.start, w.start);
             count = 1;
@@ -76,7 +116,8 @@ pub fn phrases(words: &[Word], brief: bool) -> Vec<(String, f64, f64)> {
             *end = w.end;
             count += 1;
         }
-        stop = sentence || (count >= 3 && comma);
+        let lone = words.get(i + 1).is_some_and(|n| n.text.ends_with(['.', '!', '?']) && soon(n));
+        stop = sentence || (count >= 3 && comma && !lone);
     }
     for i in 0..out.len() {
         let next = out.get(i + 1).map_or(f64::MAX, |n| n.1);
@@ -138,6 +179,56 @@ mod tests {
         w[4].start += 1.0;
         w[4].end += 1.0;
         assert_eq!(texts(&w), ["we need more money", "what"]);
+    }
+
+    #[test]
+    fn a_comma_does_not_cut_off_the_last_word() {
+        let texts = |s: &str| phrases(&heard(s), false).into_iter().map(|p| p.0).collect::<Vec<_>>();
+        assert_eq!(texts("Just give me one, please. You don't need that many, bro. No."), ["just give me one please", "you don't need that many bro", "no"]);
+        assert_eq!(texts("Oh my, this is sixty thousand dollars, bro."), ["oh my this is sixty thousand dollars bro"]);
+        // More than one word is a caption of its own.
+        assert_eq!(texts("You don't need that many, come on."), ["you don't need that many", "come on"]);
+    }
+
+    #[test]
+    fn no_caption_ends_with_a_word_that_opens_the_next() {
+        let texts = |w: &[Word]| phrases(w, false).into_iter().map(|p| p.0).collect::<Vec<_>>();
+        let mut w = heard("we've been kind of gambling a little too much");
+        assert_eq!(texts(&w), ["we've been kind of gambling", "a little too much"]);
+        let p = phrases(&w, false);
+        assert_eq!((p[0].2, p[1].1), (2.4, 2.5));
+        // Somebody who stops after it wants it there.
+        w[6..].iter_mut().for_each(|w| (w.start, w.end) = (w.start + 0.3, w.end + 0.3));
+        assert_eq!(texts(&w)[0], "we've been kind of gambling a");
+    }
+
+    #[test]
+    fn the_dot_of_a_title_ends_nothing() {
+        let texts = |s: &str| phrases(&heard(s), false).into_iter().map(|p| p.0).collect::<Vec<_>>();
+        assert_eq!(texts("Mr. Verloc was fully responsive now."), ["Mr. Verloc was fully responsive now"]);
+        assert_eq!(texts("I saw Dr. Smith. And you know that Mr. Jones left."), ["I saw Dr. Smith", "and you know that Mr. Jones left"]);
+        assert_eq!(texts("It was him or me, dr."), ["it was him or me dr"], "nobody follows");
+    }
+
+    /// Thai and Japanese as Whisper hears them, a letter or two at a time.
+    #[test]
+    fn words_without_spaces_are_not_torn_apart() {
+        for (pieces, all) in [
+            (
+                "ใกล้ ออก ไป หลา ย พั น ไม ล์ นั่น หมาย ความ ว่า คุณ กำ ลัง ใช้ ด า ว เชียง",
+                ["ใกล้", "ออก", "ไป", "หลาย", "พัน", "ไมล์", "หมาย", "คุณ", "กำลัง", "ใช้", "ดาว"].as_slice(),
+            ),
+            ("私 は 毎 日 日 本 の 大 学 で 新 し い こと を 勉 強 して い ます", &["毎日", "日本", "大学", "新しい", "勉強"]),
+        ] {
+            let mut w = heard(pieces);
+            w.iter_mut().skip(1).for_each(|w| w.joined = true);
+            let p = phrases(&w, false);
+            assert!(p.len() > 1);
+            assert_eq!(p.iter().map(|p| p.0.as_str()).collect::<String>(), pieces.replace(' ', ""));
+            for word in all {
+                assert!(p.iter().any(|p| p.0.contains(word)), "{word} is torn apart: {p:?}");
+            }
+        }
     }
 
     #[test]

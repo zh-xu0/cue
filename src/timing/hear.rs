@@ -1,11 +1,28 @@
 //! Runs the program that listens to speech, and reads what it heard.
-use super::{attached, spaceless, Model, Word};
+use super::{heard_letters, letters, spaceless, Model, Word};
+use crate::media::VideoInfo;
 use crate::tools::{self, TempDir};
+use std::fmt::Display;
 use std::io::Read;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+/// What to say when listening fails. The details come after an empty line.
+fn failed(why: impl Display) -> String {
+    format!("CUE could not finish listening to this video. Try again, or tap along instead.\n\n{why}")
+}
+
+/// Without an example, Whisper writes Chinese in old and new characters by
+/// turns. This one has 10 parts, and none of what was heard may come after it.
+/// On Windows whisper-cli cannot be given such characters.
+fn script(language: &str) -> &'static [&'static str] {
+    match language {
+        "zh" if !cfg!(windows) => &["-mc", "11", "--carry-initial-prompt", "--prompt", "以下是普通话的句子。"],
+        _ => &["-mc", "0"],
+    }
+}
 
 /// Runs a helper to completion, stopping early if cancelled.
 fn run(c: std::process::Command, cancel: &AtomicBool, name: &str) -> Result<(), String> {
@@ -17,12 +34,8 @@ fn run_into(c: std::process::Command, cancel: &AtomicBool, name: &str, output: S
     if status.success() {
         Ok(())
     } else {
-        let what = if name == "ffmpeg" {
-            "CUE could not read the sound of this video."
-        } else {
-            "CUE could not finish listening to this video. Try again, or tap along instead."
-        };
-        Err(format!("{what}\n\n{name}: {status}\n{}", tools::tail(&log)))
+        let details = format!("{name}: {status}\n{}", tools::tail(&log));
+        Err(if name == "ffmpeg" { format!("CUE could not read the sound of this video.\n\n{details}") } else { failed(details) })
     }
 }
 
@@ -50,7 +63,7 @@ fn finish(
         if cancel.load(Ordering::Relaxed) || limit.is_some_and(|l| start.elapsed() > l) {
             let _ = child.kill();
         }
-        match child.try_wait().map_err(|e| e.to_string())? {
+        match child.try_wait().map_err(failed)? {
             Some(s) => break s,
             None => std::thread::sleep(Duration::from_millis(60)),
         }
@@ -71,29 +84,21 @@ pub fn check(program: &str, cancel: &AtomicBool) -> Result<(), String> {
     Err(format!("Listening does not work on this computer. You can tap along instead.\n\n{program}: {status}\n{}", tools::tail(&log)))
 }
 
-pub fn transcribe(
-    video: &Path,
-    sound: usize,
-    model: Model,
-    language: &str,
-    duration: f64,
-    cancel: &AtomicBool,
-    say: impl Fn(&str),
-) -> Result<(Vec<Word>, String), String> {
+pub fn transcribe(info: &VideoInfo, model: Model, language: &str, cancel: &AtomicBool, say: impl Fn(&str)) -> Result<(Vec<Word>, String), String> {
     // These programs cannot open a path with letters foreign to this copy of
     // Windows, such as a user name. So it runs beside the models, and is
     // given a path that starts from there.
     let work = tools::data_dir().join("work");
-    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
-    let tmp = TempDir::inside(&work).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&work).map_err(failed)?;
+    let tmp = TempDir::inside(&work).map_err(failed)?;
     let file = Path::new("..").join("..").join("models").join(model.file());
     say("Reading the sound");
     let mut c = tools::command("ffmpeg");
-    c.current_dir(tmp.path()).args(["-v", "error", "-nostdin", "-i"]).arg(tools::absolute(video)).args([
+    c.current_dir(tmp.path()).args(["-v", "error", "-nostdin", "-i"]).arg(tools::absolute(&info.path)).args([
         "-map",
-        &format!("0:a:{sound}"),
+        &format!("0:a:{}", info.sound),
         "-af",
-        &format!("{},{HISS}", crate::media::IN_STEP),
+        &format!("{},{}{HISS}", crate::media::IN_STEP, info.silence(0.0)),
         "-ac",
         "1",
         "-ar",
@@ -103,7 +108,7 @@ pub fn transcribe(
         "audio.wav",
     ]);
     run(c, cancel, "ffmpeg")?;
-    say(&format!("Listening to {} of sound", crate::ui::short_clock(duration)));
+    say(&format!("Listening to {} of sound", crate::ui::short_clock(info.duration)));
     // One for each real core. Using the second half of every core as well makes
     // both programs two to four times slower.
     let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 8)).to_string();
@@ -111,15 +116,16 @@ pub fn transcribe(
     c.current_dir(tmp.path()).arg("-m").arg(file).args(["-l", language]);
     let Some(preset) = model.preset() else {
         c.args(["--timestamps", "word", "--backend", "cpu", "--threads", &threads, "audio.wav"]);
-        let heard = std::fs::File::create(tmp.path().join("words.txt")).map_err(|e| e.to_string())?;
+        let heard = std::fs::File::create(tmp.path().join("words.txt")).map_err(failed)?;
         let ended = run_into(c, cancel, model.program(), heard.into());
         let words = parse_list(&std::fs::read(tmp.path().join("words.txt")).unwrap_or_default());
         // Speech that was only partly understood is still worth having.
         return if words.is_empty() { ended.map(|()| (words, language.into())) } else { Ok((words, language.into())) };
     };
-    c.args(["-f", "audio.wav", "-mc", "0", "-ojf", "-of", "words", "-t", &threads])
+    c.args(["-f", "audio.wav", "-ojf", "-of", "words", "-t", &threads])
         // Aligned word times; Whisper's ordinary ones can be a second or more early.
-        .args(["--dtw", preset, "-nfa"]);
+        .args(["--dtw", preset, "-nfa"])
+        .args(script(language));
     run(c, cancel, model.program())?;
     let json = std::fs::read(tmp.path().join("words.json"))
         .map_err(|e| format!("CUE could not hear any words in this video. Try again, or tap along instead.\n\nWhisper gave no result: {e}"))?;
@@ -140,7 +146,13 @@ fn parse_list(out: &[u8]) -> Vec<Word> {
         let (start, end) = (start.trim().parse::<f64>().ok()?, end.trim().parse::<f64>().ok()?);
         Some(Word { text: text.trim().into(), joined: false, start, end: end.max(start + 0.05) })
     };
-    list.map_while(word).filter(|w| w.text.chars().any(char::is_alphanumeric)).collect()
+    // Chinese and Japanese come as whole passages.
+    let mut out: Vec<Word> = Vec::new();
+    for mut w in list.map_while(word).filter(|w| w.text.chars().any(char::is_alphanumeric)) {
+        w.joined = w.text.starts_with(spaceless) && out.last().is_some_and(|l| l.text.contains(spaceless));
+        out.extend(heard_letters(&w));
+    }
+    out
 }
 
 /// Aligned times trail the first sound of a word slightly.
@@ -185,12 +197,12 @@ fn mend(s: &str) -> String {
 }
 
 fn parse_words(json: &[u8]) -> Result<(Vec<Word>, String), String> {
-    let v: serde_json::Value = serde_json::from_str(&keep_strays(json)).map_err(|e| e.to_string())?;
-    let list = v["transcription"].as_array().ok_or("Whisper gave an unexpected result")?;
+    let v: serde_json::Value = serde_json::from_str(&keep_strays(json)).map_err(failed)?;
+    let list = v["transcription"].as_array().ok_or_else(|| failed("Whisper gave an unexpected result"))?;
     let mut words: Vec<Word> = Vec::new();
     let new_word = |w: &Word, text: &str| {
         let whole = !w.text.chars().last().is_some_and(is_stray);
-        whole && text.chars().next().is_some_and(|c| spaceless(c) && !attached(c))
+        whole && text.starts_with(spaceless) && letters(&format!("{}{}", w.text, text.chars().next().unwrap_or(' '))).len() > letters(&w.text).len()
     };
     for tok in list.iter().filter_map(|s| s["tokens"].as_array()).flatten() {
         let text = tok["text"].as_str().unwrap_or("");
@@ -259,7 +271,7 @@ mod tests {
         for (model, language) in [(Model::Nano, "en"), (Model::Small, "auto")] {
             check(model.program(), &AtomicBool::new(false)).unwrap();
             let clock = std::time::Instant::now();
-            let (words, found) = transcribe(Path::new(&video), 0, model, language, 0.0, &AtomicBool::new(false), |_| ()).unwrap();
+            let (words, found) = transcribe(&crate::media::probe(Path::new(&video)).unwrap(), model, language, &AtomicBool::new(false), |_| ()).unwrap();
             println!("{model:?}: {} words in {:?}", words.len(), clock.elapsed());
             phrases(&words, false).iter().for_each(|(t, a, b)| println!("{a:.2} {b:.2} {t}"));
             assert!(!words.is_empty() && found == "en");
@@ -275,6 +287,25 @@ mod tests {
         assert_eq!(t, [("We", 0.69), ("haven't", 0.88), ("5", 3600.1)]);
         assert!(w.iter().all(|w| w.end > w.start));
         assert!(parse_list(b"run: ok\ntext: (empty)\nwords: 0\n").is_empty() && parse_list(b"").is_empty());
+    }
+
+    /// Chinese with "English" chosen: the words are right, but there are no spaces.
+    #[test]
+    fn long_passages_become_captions() {
+        let text = "我们今天去那个新开的餐厅吃饭然后回家看电影，你要不要一起来？";
+        let w = parse_list(format!("words: 2\n  [   2.00 ->   14.00] {text}\n  [  14.50 ->   15.00] 好的\n").as_bytes());
+        assert!(w.len() > 20 && w[0].start == 2.0 && !w[0].joined && w[1].joined);
+        let p = phrases(&w, false);
+        assert!(p.len() > 2 && p.iter().all(|p| p.0.chars().count() < 25 && p.2 - p.1 < 8.0), "{p:?}");
+        assert_eq!(p.last().unwrap().0, "好的");
+    }
+
+    #[test]
+    fn mistakes_are_told_in_plain_words() {
+        for e in [parse_words(b"junk").unwrap_err(), parse_words(b"{}").unwrap_err()] {
+            let (what, details) = e.split_once("\n\n").unwrap();
+            assert!(what.contains("tap along instead.") && !details.is_empty(), "{e}");
+        }
     }
 
     #[test]

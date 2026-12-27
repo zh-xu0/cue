@@ -55,6 +55,8 @@ pub struct Settings {
     pub short_lines: bool,
     /// Always show what phone apps cover on a tall video.
     pub guide: bool,
+    /// The language that was chosen last. None is English.
+    pub language: Option<String>,
     /// Do not look for a newer CUE when it opens.
     pub no_update_check: bool,
     /// The newer version that was shown already, so it does not pop up again.

@@ -1,7 +1,7 @@
 //! The speech models, and where they come from.
-use crate::download::{download, Download};
+use crate::download::{download, sha, Download};
 use crate::tools;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -53,6 +53,9 @@ impl Model {
     pub fn ready(self) -> bool {
         std::fs::metadata(self.path()).is_ok_and(|m| m.is_file() && m.len() == self.facts().0)
     }
+    pub fn remove_damaged(self) -> bool {
+        remove_damaged(&self.path(), self.facts().1)
+    }
     pub fn fetch(self, cancel: &AtomicBool, progress: impl Fn(Download)) -> Result<(), String> {
         // A fixed version, so everyone gets the file that was tested.
         let version = match self {
@@ -64,9 +67,26 @@ impl Model {
     }
 }
 
+/// Deletes a file if it is not what was downloaded, and returns whether it did.
+/// This reads all of it.
+fn remove_damaged(file: &Path, sum: &str) -> bool {
+    sha(file).is_ok_and(|s| s != sum) && std::fs::remove_file(file).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_model_is_deleted() {
+        let dir = crate::tools::TempDir::new().unwrap();
+        let file = dir.path().join("model.bin");
+        std::fs::write(&file, "abc").unwrap();
+        let sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(!remove_damaged(&file, sum) && file.exists());
+        std::fs::write(&file, "abd").unwrap();
+        assert!(remove_damaged(&file, sum) && !file.exists() && !remove_damaged(&file, sum));
+    }
 
     /// Fetches the real 148 MB model: `XDG_DATA_HOME=/some/empty/folder cargo test --lib real_download -- --ignored --nocapture`
     #[test]

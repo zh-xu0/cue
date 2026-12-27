@@ -82,7 +82,11 @@ pub fn listen(info: &VideoInfo, model: Model, language: &'static str, task: Task
                 say("Connecting to download the speech model");
                 model.fetch(&cancel, |d| set(Status::Downloading(d)))?;
             }
-            let (words, language) = hear::transcribe(&info.path, info.sound, model, language, info.duration, &cancel, say)?;
+            let heard = hear::transcribe(&info, model, language, &cancel, say);
+            let (words, language) = heard.map_err(|e| match !cancel.load(Ordering::Relaxed) && model.remove_damaged() {
+                true => format!("The speech model on this computer was damaged, so CUE deleted it. Try again, and CUE will download it once more.\n\n{e}"),
+                false => e,
+            })?;
             Ok(match task {
                 Task::Write => Status::Heard(words, language),
                 Task::Time { mut doc, all } => {
@@ -101,6 +105,11 @@ pub fn listen(info: &VideoInfo, model: Model, language: &'static str, task: Task
         });
     });
     l
+}
+
+/// The language with this code. English is the usual one.
+pub fn language(code: Option<&str>) -> &'static str {
+    LANGUAGES.iter().map(|l| l.0).find(|l| Some(*l) == code).unwrap_or("en")
 }
 
 /// Languages offered in the app, with Whisper's codes.
@@ -135,7 +144,30 @@ pub fn spaceless(c: char) -> bool {
 }
 /// Vowel signs and tone marks that belong to the letter before them.
 pub fn attached(c: char) -> bool {
-    matches!(c as u32, 0x0E31 | 0x0E33..=0x0E3A | 0x0E47..=0x0E4E | 0x0EB1 | 0x0EB3..=0x0EBC | 0x0EC8..=0x0ECE | 0x102B..=0x103E | 0x17B4..=0x17D3)
+    matches!(c as u32, 0x0E30..=0x0E3A | 0x0E45 | 0x0E47..=0x0E4E | 0x0EB1 | 0x0EB3..=0x0EBC | 0x0EC8..=0x0ECE | 0x102B..=0x103E | 0x17B4..=0x17D3)
+}
+
+/// Cuts writing without spaces into its letters, each with its marks. Other
+/// words stay whole.
+fn letters(word: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    // Thai vowels that are written before the letter they belong to.
+    let leads = |s: &str| s.ends_with(|c| ('\u{0E40}'..='\u{0E44}').contains(&c));
+    for c in word.chars() {
+        if spaceless(c) && !attached(c) && out.last().is_some_and(|l| !l.is_empty() && !leads(l)) {
+            out.push(String::new());
+        }
+        out.last_mut().unwrap().push(c);
+    }
+    out
+}
+
+/// The same for a word that was heard. Its letters share the time.
+fn heard_letters(w: &Word) -> Vec<Word> {
+    let all = letters(&w.text);
+    let each = (w.end - w.start) / all.len() as f64;
+    let at = |i: usize| w.start + each * i as f64;
+    all.into_iter().enumerate().map(|(i, text)| Word { text, joined: w.joined || i > 0, start: at(i), end: at(i + 1) }).collect()
 }
 
 /// Overlaps shorter than this come from reaction times, not from people who

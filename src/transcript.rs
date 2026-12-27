@@ -2,6 +2,7 @@
 //! them. Nothing is dropped silently.
 use crate::model::{Caption, Doc};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 pub const LLM_PROMPT: &str = include_str!("../assets/llm_prompt.md");
 pub const UNKNOWN: &str = "Unknown";
@@ -374,6 +375,36 @@ fn table(lines: &[&str]) -> Option<Vec<String>> {
     )
 }
 
+/// Premiere and Teams write a time, a person and the words on a line each. Then
+/// every person gets a colon, as in other transcripts. The first line of an
+/// ordinary caption may look like a name too, so it must be so in all of them,
+/// and the names must come again.
+fn people_below(lines: &[&str], people: &[&str]) -> Option<Vec<String>> {
+    let time = |l: &str| cue_time(l).is_some() || matches!(take_time(l), (Some(_), ""));
+    let times: Vec<usize> = (0..lines.len()).filter(|&i| time(lines[i])).collect();
+    let mut names: HashMap<&str, usize> = HashMap::new();
+    for (k, &i) in times.iter().enumerate() {
+        let name = *lines.get(i + 1)?;
+        let short = name.chars().count() <= 32 && name.split_whitespace().count() <= 4 && name.starts_with(char::is_uppercase);
+        let plain = !name.contains(COLONS) && !name.ends_with(['.', ',', '!', '?', '…']);
+        // A number may stand above the next time.
+        let next = times.get(k + 1).copied().unwrap_or(lines.len());
+        let words = lines[(i + 2).min(next)..next].iter().any(|l| !l.is_empty() && !is_number(l));
+        if !words || !people.contains(&name) && !(short && plain) {
+            return None;
+        }
+        *names.entry(name).or_default() += 1;
+    }
+    let new = names.iter().filter(|(n, _)| !people.contains(n) && !crate::settings::made_up(n));
+    let (new, said) = new.fold((0, 0), |s, n| (s.0 + 1, s.1 + n.1));
+    if times.len() < 2 || new * 2 > said {
+        return None;
+    }
+    let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    times.iter().for_each(|&i| out[i + 1].push(':'));
+    Some(out)
+}
+
 pub fn parse(input: &str) -> Parsed {
     parse_with(input, &[], &|_| false)
 }
@@ -385,6 +416,8 @@ pub fn parse_with(input: &str, people: &[&str], friend: &dyn Fn(&str) -> bool) -
     let lines: Vec<&str> = input.lines().collect();
     let rows = table(&lines);
     let lines: Vec<&str> = rows.as_ref().map_or(lines, |r| r.iter().map(String::as_str).collect()).into_iter().map(str::trim).collect();
+    let below = people_below(&lines, people);
+    let lines: Vec<&str> = below.as_ref().map_or(lines, |r| r.iter().map(String::as_str).collect());
     // Captions have one line of times for every few lines of words. A time
     // on a line of its own in an ordinary transcript is not that.
     let times = lines.iter().filter(|l| cue_time(l).is_some()).count();
@@ -404,7 +437,7 @@ fn settle(mut raw: Vec<Raw>, captions: bool, people: &[&str], friend: &dyn Fn(&s
             (r.who, r.body) = (Some(who), body);
         }
     }
-    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
     // Around a transcript with times, a chat program may say something itself.
     let timed = raw.iter().any(|r| r.time.is_some());
     let (mut named, mut lines) = (0, 0);
@@ -489,7 +522,10 @@ fn headings(lines: &[&str], people: &[&str]) -> Vec<Option<Heading>> {
         let (name, _) = split_known(l, people).or(split_speaker(l)).filter(|s| s.1.is_empty())?;
         (!sentence(name) && !title(name) || known(name)).then(|| name.to_string())
     };
-    let count = |name: &str| lines.iter().filter(|l| colon(bare(l)).is_some_and(|n| n.eq_ignore_ascii_case(name))).count();
+    let mut often: HashMap<String, usize> = HashMap::new();
+    for n in lines.iter().filter_map(|l| colon(bare(l))) {
+        *often.entry(n.to_ascii_lowercase()).or_default() += 1;
+    }
     let before = |l: &str| -> Option<Heading> {
         let (time, rest) = time_and_rest(l);
         let name = person(rest.trim_end_matches(COLONS))?;
@@ -519,7 +555,7 @@ fn headings(lines: &[&str], people: &[&str]) -> Vec<Option<Heading>> {
             if let Some(time) = parse_range(time).filter(|_| time.contains(':')) {
                 return Some((person(&[name, digits].concat())?, Some(time)));
             }
-            colon(l).filter(|n| known(n) || n.starts_with(char::is_uppercase) || count(n) > 1).map(|n| (n, None))
+            colon(l).filter(|n| known(n) || n.starts_with(char::is_uppercase) || often[&n.to_ascii_lowercase()] > 1).map(|n| (n, None))
         })
         .collect()
 }
@@ -1008,6 +1044,35 @@ mod tests {
         let p = parse("[00:01] A: one two three four\n[00:01.5] B: x\n");
         assert_eq!(p.lines[0].end, Some(1.5));
         assert!(p.lines[1].end.unwrap() > 1.5);
+    }
+
+    /// As Premiere and Teams write it.
+    #[test]
+    fn a_time_a_person_and_the_words_on_a_line_each() {
+        let said = |text: &str| parse(text).lines.into_iter().map(|l| (l.speaker, l.text, l.start.unwrap(), l.end.unwrap())).collect::<Vec<_>>();
+        let two = said("00:00:01:12 - 00:00:03:02\nSpeaker 1\nHello everyone.\n\n00:00:04:00 - 00:00:05:15\nSpeaker 2\nHi.\n");
+        assert_eq!(two, [("Speaker 1".into(), "Hello everyone.".into(), 1.4, 3.0 + 2.0 / 30.0), ("Speaker 2".into(), "Hi.".into(), 4.0, 5.5)]);
+        let one = |n: u32, name: &str, text: &str| format!("{n}\n0:0:{n}.230 --> 0:0:{n}.960\n{name}\n{text}\n\n");
+        let lee = said(&[one(1, "Lee, Kai", "Hello everyone"), one(2, "Lee, Kai", "so")].concat());
+        assert_eq!(lee.iter().map(|l| (l.0.as_str(), l.1.as_str())).collect::<Vec<_>>(), [("Lee, Kai", "Hello everyone"), ("Lee, Kai", "so")]);
+        // Ordinary captions of two lines, where nothing or not everything comes again.
+        for text in [
+            [one(1, "Oh My", "God"), one(2, "What Is", "that")].concat(),
+            [one(1, "Oh My", "God"), one(2, "Oh My", "God"), one(3, "stop", "it")].concat(),
+            [one(1, "Oh My", "God"), one(2, "Oh My", "God"), "3\n0:0:3.230 --> 0:0:3.960\nKai\n".into()].concat(),
+        ] {
+            assert!(parse(&text).lines.iter().all(|l| l.speaker == UNKNOWN), "{text}");
+        }
+    }
+
+    /// The window reads all of it again at every letter that is typed.
+    #[test]
+    fn many_names_in_small_letters_are_read_quickly() {
+        let text = "kai:\nso I went over there and looked\n".repeat(3000);
+        let begun = std::time::Instant::now();
+        let p = parse(&text);
+        assert!(begun.elapsed().as_secs_f64() < 2.0, "{:?}", begun.elapsed());
+        assert_eq!((p.lines.len(), p.lines[0].speaker.as_str()), (3000, "kai"));
     }
 
     #[test]
