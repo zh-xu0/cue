@@ -13,8 +13,10 @@ CUE is made by Zachary Xu and is under the [GNU GPL, version 3 or later](LICENSE
 | Name | By | Used for | Licence |
 |---|---|---|---|
 | [Cohere Transcribe 2.0 nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | Cohere | the speech model for English and 12 other languages | Apache 2.0 |
-| [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) | the transcribe.cpp authors | running that model on your computer | MIT |
+| [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) | the transcribe.cpp authors | running that model, and the one for voices, on your computer | MIT |
 | [Cohere Transcribe 2.0 nano for transcribe.cpp](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) | handy-computer | the converted copy of that model, which CUE downloads | Apache 2.0 |
+| [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) | NVIDIA | the model that tells voices apart | OpenMDW 1.1 |
+| [Nemotron 3 Diarization for transcribe.cpp](https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf) | handy-computer | the converted copy of that model, which CUE downloads | OpenMDW 1.1 |
 | [Whisper](https://github.com/openai/whisper) | OpenAI | the speech models for the other languages, and for detecting which one is spoken | MIT |
 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | the ggml authors | running Whisper on your computer, and the converted models | MIT |
 

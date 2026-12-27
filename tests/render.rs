@@ -880,6 +880,7 @@ fn other_languages_look_the_same_in_the_export() {
             pos: None,
             scale: None,
             check: false,
+            unsure: false,
             effects: Vec::new(),
         });
     }
@@ -1394,6 +1395,7 @@ fn movements_look_the_same_in_the_export() {
                 pos: None,
                 scale: None,
                 check: false,
+                unsure: false,
                 effects: new(own),
             });
             let out = dir.join(format!("{i}.mov"));

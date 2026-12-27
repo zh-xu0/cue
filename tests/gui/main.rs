@@ -20,6 +20,7 @@ mod switching;
 mod touching;
 mod typing;
 mod updates;
+mod voices;
 
 use cue::app::{App, Dialog, Scope};
 use cue::tools::TempDir;
@@ -418,7 +419,7 @@ fn written_captions_and_number_keys() {
     let word = |t: &str, s: f64| cue::timing::Word { text: t.into(), joined: false, start: s, end: s + 0.3 };
     let words = [word("No", 1.0), word("way!", 1.3), word("Go", 3.0), word("on.", 3.3), word("Okay.", 5.0)];
     app(&mut h).writing = true;
-    app(&mut h).write_captions(&words, "en");
+    app(&mut h).write_captions(&words, "en", Default::default());
     h.run_steps(3);
     assert_eq!(app(&mut h).dialog, Some(Dialog::Colours));
     for _ in 0..2 {

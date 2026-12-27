@@ -78,9 +78,9 @@ impl App {
         }
         let status = self.listener.as_ref().map(|l| l.status.lock().unwrap().clone());
         match status {
-            Some(Status::Heard(words, language)) => {
+            Some(Status::Heard(words, language, voices)) => {
                 self.listener = None;
-                self.write_captions(&words, &language);
+                self.write_captions(&words, &language, voices);
             }
             Some(Status::Timed(doc, o)) => {
                 self.listener = None;

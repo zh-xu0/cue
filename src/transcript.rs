@@ -921,7 +921,7 @@ pub fn keep_old(old: Vec<Caption>, lines: &[Line], new: &mut Vec<Caption>) -> bo
             (c.start, c.end, c.check) = (if is[n].2 == was[o].2 { before.start } else { start }, end, false);
         }
         if let Some((speaker, text)) = said {
-            (c.speaker, c.text) = (speaker, text);
+            (c.speaker, c.text, c.unsure) = (speaker, text, false);
         }
     }
     let kin = from.iter().flatten().count() * 2 >= worded.len().max(1);
@@ -971,6 +971,7 @@ pub fn apply(parsed: &Parsed, doc: &mut Doc) {
             pos: None,
             scale: None,
             check: false,
+            unsure: false,
             effects: Vec::new(),
         });
     }
@@ -1198,6 +1199,7 @@ mod tests {
                 pos: None,
                 scale: None,
                 check: false,
+                unsure: false,
                 effects: Vec::new(),
             });
         }

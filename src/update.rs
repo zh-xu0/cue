@@ -390,7 +390,8 @@ fn number(version: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(n)
 }
 
-fn newer(a: &str, b: &str) -> bool {
+/// Whether version `a` came after version `b`.
+pub fn newer(a: &str, b: &str) -> bool {
     number(a).zip(number(b)).is_some_and(|(a, b)| a > b)
 }
 

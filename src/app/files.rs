@@ -10,7 +10,7 @@ impl App {
         // The files that were dropped together wait for the same answer.
         match &mut self.ask {
             Some(Ask::Script(Then::Open(more))) => return more.push(p.into()),
-            Some(Ask::Renamed(_) | Ask::Moved(..)) => return self.waiting.push(p.into()),
+            Some(Ask::Renamed(_) | Ask::Moved(..) | Ask::Newer(..)) => return self.waiting.push(p.into()),
             Some(_) => return,
             None => {}
         }
@@ -66,7 +66,7 @@ impl App {
     pub(super) fn open_copy(&mut self, p: &Path) {
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let video = p.with_file_name(name.split(".cue.json.bak").next().unwrap_or_default());
-        let doc = match model::load(p) {
+        let (doc, newer) = match model::load_known(p) {
             Ok(d) => d,
             Err(e) => return self.fail(format!("The captions in this copy cannot be read.\n\n{}: {e}", p.display())),
         };
@@ -93,7 +93,10 @@ impl App {
         self.ask = None;
         self.select_only(None);
         self.finish_edit();
-        self.say(format!("These captions are from {name}. Undo brings back the others."));
+        self.say(match newer {
+            Some(v) => format!("These captions are from {name}. What only CUE {v} knows is left out."),
+            None => format!("These captions are from {name}. Undo brings back the others."),
+        });
     }
 
     /// Whether this is the video that is open.
@@ -194,9 +197,22 @@ impl App {
         let project = both.pop();
         let mut found = None;
         let mut damaged = None;
+        let known_only = self.known_only.take().is_some_and(|v| v == info.path);
+        let mut kept = None;
         if let Some(p) = &project {
-            match model::load(p) {
-                Ok(d) => found = Some(d),
+            match model::load_known(p) {
+                Ok((d, None)) => found = Some(d),
+                // The next save would be the end of what this CUE leaves out.
+                Ok((d, Some(_))) if known_only => match model::keep_copy(p) {
+                    Ok(copy) => (found, kept) = (Some(d), Some(copy)),
+                    Err(e) => {
+                        return self.fail(format!("The captions could not be copied, so they were not opened. Is the drive full?\n\n{}: {e}", p.display()));
+                    }
+                },
+                Ok((_, Some(v))) => {
+                    self.ask.get_or_insert(Ask::Newer(info.path, v));
+                    return;
+                }
                 Err(e) if e == model::NEWER => {
                     return self.fail(format!(
                         "The captions of this video were made with a newer version of CUE. Update CUE to open them. Nothing was changed.\n\n{}",
@@ -249,6 +265,7 @@ impl App {
         // Unless it has some of its own. Then the new ones are only offered.
         let offer = first && found.is_some() && !self.parsed.lines.is_empty();
         self.writing = false;
+        self.voices = Voices::Off;
         self.unsaved = None;
         self.beside = model::stamp(&beside);
         self.disk = project.and_then(|p| model::stamp(&p).map(|s| (p, s)));
@@ -282,6 +299,10 @@ impl App {
         if let Some(copy) = other {
             let copy = copy.file_name().unwrap_or_default().to_string_lossy();
             self.say(format!("There were two versions of these captions. A copy of the other one was kept: {copy}"));
+        }
+        if let Some(copy) = kept {
+            let copy = copy.file_name().unwrap_or_default().to_string_lossy();
+            self.say(format!("A copy with everything from the newer CUE was kept: {copy}"));
         }
         self.info = Some(info);
         self.placed = Default::default();
@@ -351,10 +372,13 @@ impl App {
         if project.is_some_and(|p| model::keep_copy(&p).is_err()) {
             return self.fail("The captions of this video could not be copied, so nothing was changed. Is the drive full?");
         }
-        match model::load(old) {
-            Ok(d) => self.doc = d,
+        let newer = match model::load_known(old) {
+            Ok((d, v)) => {
+                self.doc = d;
+                v
+            }
             Err(e) => return self.fail(format!("These captions cannot be read.\n\n{}: {e}", old.display())),
-        }
+        };
         self.let_go();
         self.history.reset(&self.doc);
         self.dialog = None;
@@ -366,7 +390,10 @@ impl App {
         }
         self.select_only(self.doc.captions.first().map(|c| c.id));
         self.reveal = true;
-        self.say("The captions belong to this video again.");
+        self.say(match newer {
+            Some(v) => format!("The captions belong to this video again. What only CUE {v} knows was left out."),
+            None => "The captions belong to this video again.".into(),
+        });
     }
 
     /// Does what was asked about, or leaves things as they are.
@@ -402,6 +429,18 @@ impl App {
             Ask::Close | Ask::Busy if yes => {
                 self.closing = true;
                 self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Ask::Newer(p, _) => {
+                if yes {
+                    self.known_only = Some(p.clone());
+                    self.look_at(&p, true);
+                } else {
+                    // What came with this video has nowhere to go.
+                    self.waiting.clear();
+                }
+                if self.opening.is_none() {
+                    self.open_waiting();
+                }
             }
             Ask::Changed => self.settle(yes),
             Ask::Reset if yes => self.reset_settings(),
@@ -564,6 +603,7 @@ impl App {
             }
         }
         self.selected = self.doc.captions.first().map(|c| c.id);
+        self.voices = Voices::Off;
         self.dialog = Some(Dialog::Colours);
     }
 

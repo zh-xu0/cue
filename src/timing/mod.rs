@@ -4,11 +4,13 @@ mod hear;
 mod model;
 mod phrases;
 mod tap;
+mod voices;
 
 pub use align::{align, Outcome};
 pub use model::Model;
 pub use phrases::phrases;
 pub use tap::{Tap, REACTION};
+pub use voices::{voice, Turn, Voices};
 
 use crate::download::Download;
 use crate::media::VideoInfo;
@@ -30,8 +32,11 @@ pub struct Word {
 pub enum Status {
     Working(String),
     Downloading(Download),
-    /// The words, and the language they are in.
-    Heard(Vec<Word>, String),
+    /// The words are done, and now the voices are told apart. That needs a
+    /// download first if this says how far it is.
+    Voices(Option<Download>),
+    /// The words, the language they are in, and who speaks when.
+    Heard(Vec<Word>, String, Voices),
     /// The project with its captions timed.
     Timed(Doc, Outcome),
     Cancelled,
@@ -45,7 +50,7 @@ pub struct Listener {
 
 impl Listener {
     pub fn working(&self) -> bool {
-        matches!(*self.status.lock().unwrap(), Status::Working(_) | Status::Downloading(_))
+        matches!(*self.status.lock().unwrap(), Status::Working(_) | Status::Downloading(_) | Status::Voices(_))
     }
 }
 
@@ -58,8 +63,8 @@ impl Drop for Listener {
 /// What to do with the words once they are heard.
 #[allow(clippy::large_enum_variant)] // there is only ever one of these
 pub enum Task {
-    /// Write new captions from them.
-    Write,
+    /// Write new captions from them, and find out who says each if `voices`.
+    Write { voices: bool },
     /// Time these captions; every one of them, or only those without a time.
     Time { doc: Doc, all: bool },
 }
@@ -82,13 +87,23 @@ pub fn listen(info: &VideoInfo, model: Model, language: &'static str, task: Task
                 say("Connecting to download the speech model");
                 model.fetch(&cancel, |d| set(Status::Downloading(d)))?;
             }
-            let heard = hear::transcribe(&info, model, language, &cancel, say);
+            say("Reading the sound");
+            let sound = hear::read_sound(&info, model, &cancel)?;
+            say(&format!("Listening to {} of sound", crate::ui::short_clock(info.duration)));
+            let heard = hear::transcribe(&sound, model, language, &cancel, say);
             let (words, language) = heard.map_err(|e| match !cancel.load(Ordering::Relaxed) && model.remove_damaged() {
                 true => format!("The speech model on this computer was damaged, so CUE deleted it. Try again, and CUE will download it once more.\n\n{e}"),
                 false => e,
             })?;
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(Status::Cancelled);
+            }
             Ok(match task {
-                Task::Write => Status::Heard(words, language),
+                // From here on the words are safe, whatever happens.
+                Task::Write { voices } => {
+                    let voices = if voices && !words.is_empty() { tell_apart(&sound, &cancel, |d| set(Status::Voices(d))) } else { Voices::Off };
+                    Status::Heard(words, language, voices)
+                }
                 Task::Time { mut doc, all } => {
                     say("Matching the words to your captions");
                     let outcome = align(&mut doc, &words, all);
@@ -99,12 +114,39 @@ pub fn listen(info: &VideoInfo, model: Model, language: &'static str, task: Task
         // Whatever happens, the window must hear about it.
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| Err("CUE made a mistake while listening.".into()));
         set(match r {
+            Ok(s @ Status::Heard(..)) => s,
             _ if cancel.load(Ordering::Relaxed) => Status::Cancelled,
             Ok(s) => s,
             Err(e) => Status::Failed(e),
         });
     });
     l
+}
+
+/// Finds out who speaks when. Whatever goes wrong here only costs the voices.
+fn tell_apart(sound: &hear::Sound, cancel: &AtomicBool, tell: impl Fn(Option<Download>)) -> Voices {
+    let model = Model::Voices;
+    let work = || {
+        tell(None);
+        hear::check(model.program(), cancel)?;
+        if !model.ready() {
+            model.fetch(cancel, |d| tell(Some(d)))?;
+            tell(None);
+        }
+        hear::turns(sound, cancel)
+    };
+    // Also a mistake of CUE's own must not cost the words.
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| Err("CUE made a mistake while telling the voices apart.".into()));
+    // The words are here, so advice on how to get them would only confuse.
+    let r = r.map_err(|e| e.split_once("\n\n").map_or(e.clone(), |(_, details)| details.into()));
+    match r {
+        _ if cancel.load(Ordering::Relaxed) => Voices::Skipped,
+        Ok(turns) => Voices::Heard(turns),
+        Err(e) if model.remove_damaged() => {
+            Voices::Failed(format!("The model for voices was damaged, so CUE deleted it. The next time, CUE downloads it once more.\n{e}"))
+        }
+        Err(e) => Voices::Failed(e),
+    }
 }
 
 /// The language with this code. English is the usual one.

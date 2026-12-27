@@ -81,8 +81,9 @@ pub fn captions(app: &mut App, ui: &mut egui::Ui) {
             p.rect_stroke(bar, 3.0, edge(s.color), StrokeKind::Outside);
             focus_ring(ui, &resp, box_.shrink(2.0), 10.0);
             let (when, col) = match (c.span(), c.check) {
-                (Some((a, _)), false) => (clock(a), muted()),
                 (Some((a, _)), true) => (format!("{}  check", clock(a)), warn()),
+                (Some((a, _)), false) if c.unsure => (format!("{}  who?", clock(a)), warn()),
+                (Some((a, _)), false) => (clock(a), muted()),
                 (None, _) => ("no time".into(), warn()),
             };
             let time = p.text(r.right_top() + vec2(-10.0, 9.0), Align2::RIGHT_TOP, when, FontId::proportional(11.0), col);
@@ -267,7 +268,9 @@ pub fn name_box(who: usize, wide: bool) -> egui::Id {
 
 /// Name and colour for every person. `wide` has room for the quick colours.
 pub fn speakers(app: &mut App, ui: &mut egui::Ui, wide: bool) {
-    let (mut remove, mut typing) = (None, None);
+    let (mut remove, mut typing, mut hear, mut call) = (None, None, None, None);
+    // CUE heard these people, so one can listen to them, and say who they are.
+    let voices = wide && app.found_voices();
     let spare = |app: &App, i: usize| app.doc.speakers.len() > 1 && !app.doc.captions.iter().any(|c| c.speaker == i);
     let all = Id::unique("whole name").with(wide);
     let mut whole_name = ui.data(|d| d.get_temp::<Option<usize>>(all)).flatten();
@@ -281,7 +284,16 @@ pub fn speakers(app: &mut App, ui: &mut egui::Ui, wide: bool) {
                 let key = if i < 9 { (i + 1).to_string() } else { String::new() };
                 let of = format!("Colour of {}", s.name);
                 colour_dot(ui, &mut s.color, &key, &of);
-                let extra = if wide { 216.0 } else { 0.0 } + if bins { 40.0 } else { 0.0 };
+                if voices {
+                    let spoken = app.doc.captions.iter().any(|c| c.speaker == i && c.span().is_some());
+                    let tip = format!("Hear {} (once more: another caption)", s.name);
+                    if ui.add_enabled_ui(spoken, |ui| icon_button(ui, Icon::Play, &tip)).inner.clicked() {
+                        hear = Some(i);
+                    }
+                }
+                let known = if voices { app.who_it_may_be(i) } else { Vec::new() };
+                let s = &mut app.doc.speakers[i];
+                let extra = if wide { 216.0 } else { 0.0 } + if bins { 40.0 } else { 0.0 } + if known.is_empty() { 0.0 } else { 40.0 };
                 let width = (ui.available_width() - extra).max(80.0);
                 let old = s.name.clone();
                 let name = egui::TextEdit::singleline(&mut s.name).id(name_box(i, wide)).desired_width(width).margin(vec2(10.0, 6.0));
@@ -295,6 +307,20 @@ pub fn speakers(app: &mut App, ui: &mut egui::Ui, wide: bool) {
                 }
                 if name.has_focus() {
                     typing = Some(Naming { who: i, wide, old });
+                }
+                if !known.is_empty() {
+                    let list = icon_button(ui, Icon::Down, &format!("Who is {}?", s.name));
+                    egui::Popup::menu(&list).gap(4.0).show(|ui| {
+                        ui.set_width(200.0);
+                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                            for f in &known {
+                                let person = crate::model::Speaker { name: f.name.clone(), color: f.color, pos: None, scale: None };
+                                if person_item(ui, &person, "", false, &f.name).clicked() {
+                                    call = Some((i, f.name.clone()));
+                                }
+                            }
+                        });
+                    });
                 }
                 if wide {
                     swatches(ui, &mut s.color, &of);
@@ -319,6 +345,13 @@ pub fn speakers(app: &mut App, ui: &mut egui::Ui, wide: bool) {
     // numbers of these rows are no longer right.
     if let Some(k) = remove {
         app.remove_speaker(k);
+    }
+    if let Some(k) = hear {
+        app.hear_person(k);
+    }
+    if let Some((k, name)) = call {
+        app.name_person(k, &name);
+        return;
     }
     // While the mouse is down no row may move, or it would let go over another.
     let down = ui.input(|i| i.pointer.any_down());
@@ -345,7 +378,8 @@ pub fn add_person(app: &mut App, ui: &mut egui::Ui, wide: bool) {
         // Ready to be typed over at once.
         ui.memory_mut(|m| m.request_focus(name_box(i, wide)));
     }
-    let friends = app.absent_friends();
+    // With voices, every person has a list of their own.
+    let friends = if wide && app.found_voices() { Vec::new() } else { app.absent_friends() };
     if !friends.is_empty() {
         ui.horizontal_wrapped(|ui| {
             for f in &friends {
@@ -533,6 +567,7 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
                                 let who = &mut doc.captions[i].speaker;
                                 if person_item(ui, s, "", *who == k, &s.name).clicked() {
                                     *who = k;
+                                    doc.captions[i].unsure = false;
                                 }
                             }
                         },
@@ -545,6 +580,13 @@ fn selected(app: &mut App, ui: &mut egui::Ui, i: usize) {
             });
             if app.doc.captions.get(i).is_none_or(|c| c.id != id) {
                 return;
+            }
+            let c = &mut app.doc.captions[i];
+            if c.unsure {
+                ui.label(RichText::new("CUE was not sure who says this.").color(warn()));
+                if ui.add(soft("Right person")).clicked() {
+                    c.unsure = false;
+                }
             }
             if app.doc.captions[i].start.is_some() && app.doc.captions[i].end.is_some() {
                 ui.columns(2, |col| {

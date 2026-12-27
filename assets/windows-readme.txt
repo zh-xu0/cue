@@ -9,8 +9,9 @@ CUE (Captioning Utility Engine)
 3. Open your video, or drop it on the window. Press "Write captions from the
    video". CUE listens and writes them. The first time, it downloads what it
    needs for that.
-4. Add everyone's name and choose their colours. Then play the video and press
-   1, 2 or 3 to say who is speaking.
+4. CUE lists the voices that it heard. Press the triangle to hear one, and type
+   the name. Then play the video, and press 1, 2 or 3 where a caption has the
+   wrong person.
 5. Press "Export".
 
 Did you write a transcript already? Paste it, or open the file, and press
@@ -44,13 +45,15 @@ file. If CUE cannot write in that folder, it keeps the captions in its own
 folder instead (see "Keep it tidy").
 If the same video is open in two CUE windows, CUE asks which version to use and
 keeps a copy of the other.
+If the captions were made with a newer CUE and have something in them that yours
+does not know, CUE says so. You can update, or open them without it.
 
 What it needs
 Windows 10 or 11, 64-bit, with an Intel or AMD processor. Nothing else has to be
 installed. Writing captions and Auto-time download a speech model the first
 time: 335 MB for English and the 12 other languages that CUE hears best, up to
-488 MB for the rest. After that they work offline. Your videos never leave your
-computer.
+488 MB for the rest. Telling the voices apart downloads another 109 MB. After
+that they work offline. Your videos never leave your computer.
 
 Updates
 CUE asks GitHub for a newer version when it opens, and sends nothing about you
@@ -161,6 +164,7 @@ CUE is made by Zachary Xu. It is free software under the GNU GPL, version 3 or
 later, with no warranty. The code is at https://github.com/zh-xu0/CUE
 Its colours are Catppuccin Macchiato and Latte. It listens with Cohere Transcribe
 by Cohere through transcribe.cpp for English and 12 other languages, and with
-Whisper by OpenAI through whisper.cpp for the rest. The emoji are Twemoji by
-Twitter, Inc and other contributors (CC BY 4.0). "Credits" in the app's menu and
-the "licences" folder list everyone whose work is included.
+Whisper by OpenAI through whisper.cpp for the rest. Nemotron 3 Diarization by
+NVIDIA tells the voices apart. The emoji are Twemoji by Twitter, Inc and other
+contributors (CC BY 4.0). "Credits" in the app's menu and the "licences" folder
+list everyone whose work is included.

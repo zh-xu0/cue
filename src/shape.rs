@@ -492,6 +492,7 @@ mod tests {
                 pos: None,
                 scale: None,
                 check: false,
+                unsure: false,
                 effects: Vec::new(),
             });
         }
@@ -520,6 +521,7 @@ mod tests {
                 pos: None,
                 scale: None,
                 check: false,
+                unsure: false,
                 effects: Vec::new(),
             });
         }

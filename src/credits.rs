@@ -27,10 +27,18 @@ pub const CREDITS: &[(&str, &[Credit])] = &[
                 "Cohere Transcribe 2.0 nano", "Cohere", "the speech model for English and 12 other languages", "Apache 2.0",
                 "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano",
             ),
-            c("transcribe.cpp", "the transcribe.cpp authors", "running that model on your computer", "MIT", "https://github.com/handy-computer/transcribe.cpp"),
+            c(
+                "transcribe.cpp", "the transcribe.cpp authors", "running that model, and the one for voices, on your computer", "MIT",
+                "https://github.com/handy-computer/transcribe.cpp",
+            ),
             c(
                 "Cohere Transcribe 2.0 nano for transcribe.cpp", "handy-computer", "the converted copy of that model, which CUE downloads", "Apache 2.0",
                 "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf",
+            ),
+            c("Nemotron 3 Diarization", "NVIDIA", "the model that tells voices apart", "OpenMDW 1.1", "https://huggingface.co/nvidia/Nemotron-3-Diarization"),
+            c(
+                "Nemotron 3 Diarization for transcribe.cpp", "handy-computer", "the converted copy of that model, which CUE downloads", "OpenMDW 1.1",
+                "https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf",
             ),
             c(
                 "Whisper",

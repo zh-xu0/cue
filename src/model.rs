@@ -1,7 +1,10 @@
 //! The project document: everything that is saved, undone and exported.
 use crate::censor::Censor;
-use crate::effect::{self, Effect};
+use crate::effect::{self, Effect, Kind};
+use crate::update::{newer, VERSION};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub const PALETTE: [[u8; 3]; 8] =
@@ -33,6 +36,9 @@ pub struct Caption {
     /// Automatic timing was unsure about this line.
     #[serde(default)]
     pub check: bool,
+    /// CUE told the voices apart, and was unsure who says this one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsure: bool,
     /// On top of those that all captions have.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
@@ -270,7 +276,14 @@ impl Doc {
 
 #[derive(Serialize, Deserialize)]
 struct ProjectFile {
+    /// What CUE 1.6.0 and older go by.
     version: u32,
+    /// The CUE that saved this, and the oldest one that knows everything in it.
+    /// Written since 1.7.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    needs: Option<String>,
     /// How long the video is, which stays the same under a new name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     length: Option<f64>,
@@ -281,15 +294,33 @@ struct ProjectFile {
     doc: Doc,
 }
 
-/// The newest kind of project that this CUE can read.
-const NEWEST: u32 = 2;
+/// The oldest CUE that knows everything in this project. An older one says so
+/// when it opens the file, and offers to go on without what it does not know.
+///
+/// Whoever adds something to a project adds a line here, with the version that
+/// brings it: only if this project really uses it, and only if a video would
+/// look or sound different without it. A mark such as `unsure` needs nothing.
+fn needs(doc: &Doc) -> &'static str {
+    let effects = doc.style.effects != Effect::usual() || doc.captions.iter().any(|c| !c.effects.is_empty());
+    let since = [("1.6.0", doc.sound.is_some() || !doc.censor.allowed.is_empty() || effects)];
+    since.iter().filter(|s| s.1).map(|s| s.0).fold("1.0.0", |a, b| if newer(b, a) { b } else { a })
+}
 
-/// Versions before 1.6.0 leave out what they do not know, and would save the
-/// project without it. With a 2 they say that CUE has to be updated instead.
-fn version(doc: &Doc) -> u32 {
-    let new =
-        doc.sound.is_some() || !doc.censor.allowed.is_empty() || doc.style.effects != Effect::usual() || doc.captions.iter().any(|c| !c.effects.is_empty());
-    1 + new as u32
+/// The newest kind of project that this CUE can read. A higher number is only
+/// for a file that nobody could read any more without knowing how.
+const NEWEST: u32 = 3;
+
+/// The same for versions that do not know `needs`. They only look at a number,
+/// and refuse the file if it is too high: before 1.6.0 a 2, and in 1.6.0 a 3.
+fn version(needs: &str) -> u32 {
+    1 + newer(needs, "1.5.0") as u32 + newer(needs, "1.6.0") as u32
+}
+
+impl ProjectFile {
+    fn new(doc: &Doc, length: Option<f64>, video: Option<String>) -> ProjectFile {
+        let needs = needs(doc);
+        ProjectFile { version: version(needs), saved_by: Some(VERSION.into()), needs: Some(needs.into()), length, video, doc: doc.clone() }
+    }
 }
 
 pub fn project_path(video: &Path) -> PathBuf {
@@ -323,7 +354,7 @@ pub fn left_behind(video: &Path, duration: f64) -> Option<PathBuf> {
         // CUE 1.3.0 did not write it down, so there the last caption tells.
         None => f.doc.captions.iter().filter_map(|c| c.start).max_by(f64::total_cmp).is_some_and(|s| (duration / 2.0..duration + 1.0).contains(&s)),
     };
-    found.into_iter().map(|f| f.1).take(20).find(|p| read(p).is_ok_and(|f| fits(&f)))
+    found.into_iter().map(|f| f.1).take(20).find(|p| read(p).is_ok_and(|r| fits(&r.file)))
 }
 
 /// Captions in CUE's own folder whose video is gone from where it was: it may be
@@ -343,7 +374,7 @@ pub fn moved(video: &Path, duration: f64) -> Option<(PathBuf, String)> {
         .collect();
     found.sort_by_key(|f| std::cmp::Reverse(f.0));
     found.into_iter().take(20).find_map(|(_, p)| {
-        let f = read(&p).ok()?;
+        let f = read(&p).ok()?.file;
         let old = PathBuf::from(f.video?);
         let like = old.file_name() == video.file_name() || beside.is_none() && old.parent() == video.parent();
         let long = f.length.is_some_and(|l| (l - duration).abs() < 0.5);
@@ -382,7 +413,7 @@ fn put(tmp: &Path, path: &Path) -> std::io::Result<()> {
 
 /// Saves the captions of a video that is this long.
 pub fn save(doc: &Doc, length: Option<f64>, path: &Path) -> Result<(), String> {
-    save_as(&ProjectFile { version: version(doc), length, video: None, doc: doc.clone() }, path)
+    save_as(&ProjectFile::new(doc, length, None), path)
 }
 
 /// The same, but in CUE's own folder.
@@ -390,7 +421,7 @@ pub fn save_spare(doc: &Doc, length: Option<f64>, video: &Path) -> Result<(), St
     let path = spare_path(video);
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let video = video.to_str().map(String::from);
-    save_as(&ProjectFile { version: version(doc), length, video, doc: doc.clone() }, &path)
+    save_as(&ProjectFile::new(doc, length, video), &path)
 }
 
 fn save_as(file: &ProjectFile, path: &Path) -> Result<(), String> {
@@ -479,24 +510,91 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
 /// The error for a project that this CUE is too old for.
 pub const NEWER: &str = "this project was saved by a newer version of CUE";
 
+/// Reads a project, unless it has something that this CUE does not know.
 pub fn load(path: &Path) -> Result<Doc, String> {
-    read(path).map(|f| f.doc)
+    let r = read(path)?;
+    match r.newer {
+        None => Ok(r.file.doc),
+        Some(_) => Err(NEWER.into()),
+    }
 }
 
-fn read(path: &Path) -> Result<ProjectFile, String> {
-    #[derive(Deserialize)]
-    struct Version {
-        version: u32,
+/// Reads what this CUE knows of a project. If that is not everything, it also
+/// tells which CUE the project is from.
+pub fn load_known(path: &Path) -> Result<(Doc, Option<String>), String> {
+    read(path).map(|r| (r.file.doc, r.newer))
+}
+
+/// A project as this CUE understands it.
+struct Read {
+    file: ProjectFile,
+    /// The CUE that it is from, if this one leaves something out.
+    newer: Option<String>,
+}
+
+fn read(path: &Path) -> Result<Read, String> {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct From {
+        version: Value,
+        saved_by: Value,
+        needs: Value,
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let bytes = unmarked(&bytes);
     // On its own first: the rest may look different in a newer one.
-    if serde_json::from_slice::<Version>(bytes).is_ok_and(|v| v.version > NEWEST) {
+    let from: From = serde_json::from_slice(bytes).unwrap_or_default();
+    if from.version.as_u64().is_some_and(|v| v > NEWEST as u64) {
         return Err(NEWER.into());
     }
-    let mut file: ProjectFile = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let needs = from.needs.as_str().filter(|n| newer(n, VERSION));
+    let newer = needs.map(|n| from.saved_by.as_str().filter(|s| newer(s, n)).unwrap_or(n).to_string());
+    let mut file: ProjectFile = match serde_json::from_slice(bytes) {
+        Ok(f) => f,
+        Err(e) if newer.is_none() => return Err(e.to_string()),
+        Err(_) => known(bytes).ok_or(NEWER)?,
+    };
+    if newer.is_some() {
+        // Only new effects: then they pop up, as they usually do.
+        let all = &mut file.doc.style.effects;
+        if !all.is_empty() && all.iter().all(|e| e.kind == Kind::Unknown) {
+            *all = Effect::usual();
+        }
+    }
     file.doc.tidy();
-    Ok(file)
+    Ok(Read { file, newer })
+}
+
+/// What can be read of a project from a newer CUE in which something looks
+/// different. None if there are no captions in it.
+fn known(bytes: &[u8]) -> Option<ProjectFile> {
+    let all: Value = serde_json::from_slice(bytes).ok()?;
+    let doc = &all["doc"];
+    let list = |name: &str| doc[name].as_array();
+    let person = serde_json::json!({"name": "", "color": PALETTE[0]});
+    let caption = serde_json::json!({"id": 0, "speaker": 0, "text": "", "start": null, "end": null});
+    let doc = Doc {
+        speakers: list("speakers").into_iter().flatten().filter_map(|v| fitting(&person, v)).collect(),
+        captions: list("captions")?.iter().filter_map(|v| fitting(&caption, v)).collect(),
+        style: fitting(&serde_json::json!({}), &doc["style"]).unwrap_or_default(),
+        censor: fitting(&serde_json::json!({}), &doc["censor"]).unwrap_or_default(),
+        sound: serde_json::from_value(doc["sound"].clone()).unwrap_or_default(),
+    };
+    let length = all["length"].as_f64();
+    Some(ProjectFile { length, video: all["video"].as_str().map(String::from), ..ProjectFile::new(&doc, None, None) })
+}
+
+/// Reads something field by field, and leaves those that do not fit as in `usual`.
+fn fitting<T: DeserializeOwned>(usual: &Value, found: &Value) -> Option<T> {
+    let mut good = usual.clone();
+    for (name, value) in found.as_object().into_iter().flatten() {
+        let before = good.clone();
+        good[name] = value.clone();
+        if serde_json::from_value::<T>(good.clone()).is_err() {
+            good = before;
+        }
+    }
+    serde_json::from_value(good).ok()
 }
 
 /// Some editors put a mark in front of a text that they save.
@@ -572,6 +670,7 @@ mod tests {
             pos: Some([0.2, 0.3]),
             scale: None,
             check: false,
+            unsure: false,
             effects: Vec::new(),
         });
         d
@@ -695,7 +794,7 @@ mod tests {
     fn projects_from_a_newer_version_are_known() {
         let dir = crate::tools::TempDir::new().unwrap();
         let p = dir.path().join("a.cue.json");
-        std::fs::write(&p, r#"{"version":3,"doc":"something else"}"#).unwrap();
+        std::fs::write(&p, r#"{"version":4,"doc":"something else"}"#).unwrap();
         assert_eq!(load(&p), Err(NEWER.into()));
         // The same file is copied once, and a different one again.
         let first = keep_copy(&p).unwrap();
@@ -714,7 +813,10 @@ mod tests {
             change(&mut d);
             save(&d, None, &p).unwrap();
             assert_eq!(load(&p).unwrap(), d);
-            read(&p).unwrap().version
+            let f = read(&p).unwrap().file;
+            assert_eq!(f.needs.as_deref(), Some(if f.version == 1 { "1.0.0" } else { "1.6.0" }));
+            assert_eq!(f.saved_by.as_deref(), Some(VERSION));
+            f.version
         };
         assert_eq!(number(&|_| {}), 1);
         assert_eq!(number(&|d| (d.style.outline, d.censor.words) = (true, "money".into())), 1);
@@ -722,6 +824,99 @@ mod tests {
         assert_eq!(number(&|d| d.captions[0].effects = vec![Effect::new(Kind::Shake)]), 2);
         assert_eq!(number(&|d| d.sound = Some(1)), 2);
         assert_eq!(number(&|d| d.censor.toggle("damn")), 2);
+        assert_eq!(number(&|d| d.captions[0].unsure = true), 1, "only a mark");
+        // What 1.7.0 and later bring is refused by 1.6.0, which only knows the number.
+        assert_eq!(["1.0.0", "1.6.0", "1.6.1", "1.7.0", "2.0.0"].map(version), [1, 2, 3, 3, 3]);
+    }
+
+    /// A project as a CUE of the future saves it.
+    fn future(change: &dyn Fn(&mut Value)) -> (crate::tools::TempDir, PathBuf) {
+        let dir = crate::tools::TempDir::new().unwrap();
+        let p = dir.path().join("a.cue.json");
+        let mut d = sample();
+        d.captions.push(Caption { id: 2, text: "two".into(), start: Some(3.0), end: Some(4.0), ..d.captions[0].clone() });
+        save(&d, Some(60.0), &p).unwrap();
+        let mut v: Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        (v["version"], v["saved_by"], v["needs"]) = (3.into(), "99.2.0".into(), "99.1.0".into());
+        change(&mut v);
+        std::fs::write(&p, serde_json::to_vec(&v).unwrap()).unwrap();
+        (dir, p)
+    }
+
+    #[test]
+    fn only_what_a_project_needs_counts_not_who_saved_it() {
+        let (_d, p) = future(&|v| (v["version"], v["needs"]) = (2.into(), "1.6.0".into()));
+        assert_eq!(load(&p).unwrap().captions.len(), 2, "a newer CUE saved it, but nothing in it is new");
+        let (_d, p) = future(&|_| ());
+        assert_eq!(load(&p), Err(NEWER.into()));
+        assert_eq!(load_known(&p).unwrap().1.as_deref(), Some("99.2.0"));
+        // Files of older versions say nothing about it.
+        let (_d, p) = future(&|v| {
+            let v = v.as_object_mut().unwrap();
+            v.remove("needs");
+            v.remove("saved_by");
+            v.insert("version".into(), 2.into());
+        });
+        assert_eq!(load(&p).unwrap().captions.len(), 2);
+    }
+
+    #[test]
+    fn what_is_known_of_a_newer_project_is_read() {
+        let boom = serde_json::json!({"kind": "Explode", "amount": 1.0, "pace": 1.0, "size": 3});
+        let shake = serde_json::json!({"kind": "Shake", "amount": 100.0, "pace": 100.0});
+        // New effects, fields and choices.
+        let (_d, p) = future(&|v| {
+            v["doc"]["glitter"] = 3.into();
+            v["doc"]["style"]["effects"] = vec![boom.clone()].into();
+            v["doc"]["captions"][0]["effects"] = vec![boom.clone(), shake.clone()].into();
+            v["doc"]["captions"][1]["effects"] = vec![boom.clone()].into();
+        });
+        let (d, _) = load_known(&p).unwrap();
+        assert_eq!(d.style.effects, Effect::usual(), "instead of none at all");
+        assert_eq!(d.captions[0].effects, [Effect::new(Kind::Shake)]);
+        assert!(d.captions[1].effects.is_empty() && d.captions[1].text == "two");
+        // Things that this CUE knows, but in another form.
+        let (_d, p) = future(&|v| {
+            v["doc"]["style"]["effects"] = "all of them".into();
+            v["doc"]["style"]["size"] = serde_json::json!({"wide": 0.1});
+            v["doc"]["style"]["outline"] = true.into();
+            v["doc"]["speakers"][0]["color"] = "pink".into();
+            v["doc"]["captions"][0]["pos"] = "left".into();
+            v["doc"]["captions"][1]["effects"] = serde_json::json!({"a": 1});
+            v["doc"]["sound"] = "music".into();
+        });
+        let (d, newer) = load_known(&p).unwrap();
+        assert!(newer.is_some() && load(&p).is_err());
+        assert_eq!((d.style.size, d.style.outline, &d.style.effects), (Style::default().size, true, &Effect::usual()));
+        assert_eq!((d.speakers[0].name.as_str(), d.captions[0].pos, d.captions[0].span()), ("Kai", None, Some((1.0, 2.0))));
+        assert_eq!((d.captions[1].text.as_str(), d.sound), ("two", None));
+        // Nothing is made up from a file without captions.
+        let (_d, p) = future(&|v| v["doc"] = "something else".into());
+        assert_eq!(load_known(&p).map(|k| k.1), Err(NEWER.into()));
+    }
+
+    /// Fails when a project gets something new. Then think of `needs`: does a
+    /// video look or sound different without it? If so, it needs a line there.
+    /// Only after that, add the name here.
+    #[test]
+    fn whoever_adds_to_a_project_thinks_of_older_versions() {
+        let mut d = sample();
+        (d.sound, d.captions[0].unsure) = (Some(1), true);
+        d.captions[0].effects = vec![Effect::new(Kind::Shake)];
+        d.censor.toggle("damn");
+        let v = serde_json::to_value(ProjectFile::new(&d, Some(1.0), Some("v".into()))).unwrap();
+        let names = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" ");
+        assert_eq!(names(&v), "doc length needs saved_by version video");
+        assert_eq!(names(&v["doc"]), "captions censor sound speakers style");
+        assert_eq!(names(&v["doc"]["speakers"][0]), "color name pos scale");
+        assert_eq!(names(&v["doc"]["captions"][0]), "check effects end id pos scale speaker start text unsure");
+        assert_eq!(names(&v["doc"]["captions"][0]["effects"][0]), "amount kind pace");
+        assert_eq!(names(&v["doc"]["censor"]), "allowed level words");
+        let style = "back back_color back_opacity back_pad back_round effects font max_width outline outline_color outline_width \
+                     pos shadow shadow_blur shadow_offset shadow_opacity size stack_gap";
+        assert_eq!(names(&v["doc"]["style"]), style);
+        let kinds: Vec<_> = Kind::ALL.iter().flat_map(|g| g.1).map(|k| format!("{k:?}")).collect();
+        assert_eq!(kinds.join(" "), "Pop FadeIn SlideIn SwingIn Shake Sway Pulse FadeOut");
     }
 
     #[test]

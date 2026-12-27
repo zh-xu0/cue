@@ -1,10 +1,10 @@
 //! Runs the program that listens to speech, and reads what it heard.
-use super::{heard_letters, letters, spaceless, Model, Word};
+use super::{heard_letters, letters, spaceless, Model, Turn, Word};
 use crate::media::VideoInfo;
 use crate::tools::{self, TempDir};
 use std::fmt::Display;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -84,15 +84,29 @@ pub fn check(program: &str, cancel: &AtomicBool) -> Result<(), String> {
     Err(format!("Listening does not work on this computer. You can tap along instead.\n\n{program}: {status}\n{}", tools::tail(&log)))
 }
 
-pub fn transcribe(info: &VideoInfo, model: Model, language: &str, cancel: &AtomicBool, say: impl Fn(&str)) -> Result<(Vec<Word>, String), String> {
+/// The sound of a video, ready for the programs that listen to it. They run in
+/// its folder, which is deleted with it.
+pub struct Sound(TempDir);
+
+/// Where a model is, from there.
+fn beside(model: Model) -> PathBuf {
+    Path::new("..").join("..").join("models").join(model.file())
+}
+
+/// One for each real core. Using the second half of every core as well makes
+/// both programs two to four times slower.
+fn threads() -> String {
+    std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 8)).to_string()
+}
+
+/// Gets the sound of a video ready for this model.
+pub fn read_sound(info: &VideoInfo, model: Model, cancel: &AtomicBool) -> Result<Sound, String> {
     // These programs cannot open a path with letters foreign to this copy of
     // Windows, such as a user name. So it runs beside the models, and is
     // given a path that starts from there.
     let work = tools::data_dir().join("work");
     std::fs::create_dir_all(&work).map_err(failed)?;
     let tmp = TempDir::inside(&work).map_err(failed)?;
-    let file = Path::new("..").join("..").join("models").join(model.file());
-    say("Reading the sound");
     let mut c = tools::command("ffmpeg");
     c.current_dir(tmp.path()).args(["-v", "error", "-nostdin", "-i"]).arg(tools::absolute(&info.path)).args([
         "-map",
@@ -108,10 +122,35 @@ pub fn transcribe(info: &VideoInfo, model: Model, language: &str, cancel: &Atomi
         "audio.wav",
     ]);
     run(c, cancel, "ffmpeg")?;
-    say(&format!("Listening to {} of sound", crate::ui::short_clock(info.duration)));
-    // One for each real core. Using the second half of every core as well makes
-    // both programs two to four times slower.
-    let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 8)).to_string();
+    Ok(Sound(tmp))
+}
+
+/// Hears who is speaking when. The list is empty if nobody is.
+pub fn turns(Sound(tmp): &Sound, cancel: &AtomicBool) -> Result<Vec<Turn>, String> {
+    let mut c = tools::command(Model::Voices.program());
+    c.current_dir(tmp.path()).arg("-m").arg(beside(Model::Voices)).args(["--backend", "cpu", "--threads", &threads()]);
+    // In pieces, which gives the same result with a third of the memory.
+    c.args(["--diar-preset", "very_high_latency", "--stream-chunk-ms", "30000", "-o", "voices.txt", "audio.wav"]);
+    run(c, cancel, Model::Voices.program())?;
+    std::fs::read_to_string(tmp.path().join("voices.txt")).map(|s| parse_turns(&s)).map_err(failed)
+}
+
+/// Reads lines such as "[   0.28 ->    1.17] S1", which come voice by voice.
+fn parse_turns(out: &str) -> Vec<Turn> {
+    let turn = |l: &str| {
+        let (times, name) = l.trim().strip_prefix('[')?.split_once(']')?;
+        let (start, end) = times.split_once("->")?;
+        let (start, end) = (start.trim().parse::<f64>().ok()?, end.trim().parse::<f64>().ok()?);
+        let voice = name.trim().strip_prefix('S')?.parse::<usize>().ok()?.checked_sub(1)?;
+        // The model knows eight. Anything far beyond that is damage.
+        (voice < 100 && end > start).then_some(Turn { start, end, voice })
+    };
+    out.lines().filter_map(turn).collect()
+}
+
+/// Hears the words. `Sound` has to be the one for this model.
+pub fn transcribe(Sound(tmp): &Sound, model: Model, language: &str, cancel: &AtomicBool, say: impl Fn(&str)) -> Result<(Vec<Word>, String), String> {
+    let (file, threads) = (beside(model), threads());
     let listener = || {
         let mut c = tools::command(model.program());
         c.current_dir(tmp.path()).arg("-m").arg(&file).args(["-l", language]);
@@ -356,6 +395,16 @@ mod tests {
     }
 
     #[test]
+    fn the_list_of_voices_is_read() {
+        let t = |start, end, voice| Turn { start, end, voice };
+        let list = "[   0.28 ->    1.17] S1\n[  22.25 ->   23.04] S1\r\n[ 1000.50 -> 1001.00] S3\n[   3.19 ->    3.53] S2\n";
+        assert_eq!(parse_turns(list), [t(0.28, 1.17, 0), t(22.25, 23.04, 0), t(1000.5, 1001.0, 2), t(3.19, 3.53, 1)]);
+        // Silence gives an empty line, and a broken line does not harm the others.
+        assert_eq!(parse_turns("\n"), []);
+        assert_eq!(parse_turns("[ 1.0 -> 2.0] S0\n[ x -> 2.0] S1\n[ 3.0 -> 2.0] S1\n[ 1.0 -> 2.0] S99999999\nS2\n[ 1.0 -> 2.0] S2"), [t(1.0, 2.0, 1)]);
+    }
+
+    #[test]
     fn split_characters_are_mended() {
         // "你好" with the second character cut between two tokens.
         let mut j = br#"{"transcription":[{"tokens":[{"text":""#.to_vec();
@@ -396,7 +445,8 @@ mod tests {
         for (model, language) in [(Model::Nano, "en"), (Model::Small, "auto")] {
             check(model.program(), &AtomicBool::new(false)).unwrap();
             let clock = std::time::Instant::now();
-            let (words, found) = transcribe(&crate::media::probe(Path::new(&video)).unwrap(), model, language, &AtomicBool::new(false), |_| ()).unwrap();
+            let sound = read_sound(&crate::media::probe(Path::new(&video)).unwrap(), model, &AtomicBool::new(false)).unwrap();
+            let (words, found) = transcribe(&sound, model, language, &AtomicBool::new(false), |_| ()).unwrap();
             println!("{model:?}: {} words in {:?}", words.len(), clock.elapsed());
             phrases(&words, false).iter().for_each(|(t, a, b)| println!("{a:.2} {b:.2} {t}"));
             assert!(!words.is_empty() && found == "en");

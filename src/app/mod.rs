@@ -7,7 +7,7 @@ use crate::media::{self, Frame, Player, Scrubber, VideoInfo};
 use crate::model::{self, Caption, Doc, History, Speaker, Style};
 use crate::settings::{self, Settings};
 use crate::standby::{Standby, Start, LEAP};
-use crate::timing::{self, Listener, Model, Status, Tap, Task};
+use crate::timing::{self, Listener, Model, Status, Tap, Task, Voices};
 use crate::transcript::{self, Parsed};
 use crate::update::{self, Updater};
 use crate::{tools, ui};
@@ -104,6 +104,9 @@ pub enum Ask {
     Renamed(PathBuf),
     /// CUE's own folder has captions of a video that is gone, with this name.
     Moved(PathBuf, String),
+    /// The captions of this video are from this newer CUE, and have something
+    /// that is not known here.
+    Newer(PathBuf, String),
 }
 
 /// What was about to happen when CUE asked about the transcript.
@@ -275,6 +278,13 @@ pub struct App {
     /// The current listening job writes new captions instead of timing old ones.
     pub writing: bool,
     pub listener: Option<Listener>,
+    /// What became of telling the voices apart, for the window about people. The
+    /// list is empty if there was only one.
+    pub voices: Voices,
+    /// Whose voice was played last there, and how many of their captions.
+    pub(crate) sample: (usize, usize),
+    /// This video may be opened although its captions are from a newer CUE.
+    known_only: Option<PathBuf>,
     pub job: Option<Job>,
     /// The graphics cards that can make H.264, and 10-bit H.265.
     pub cards: Arc<OnceLock<[Option<export::Card>; 2]>>,
@@ -442,6 +452,9 @@ impl App {
             retime_all: false,
             writing: false,
             listener: None,
+            voices: Voices::Off,
+            sample: (0, 0),
+            known_only: None,
             job: None,
             cards: Arc::default(),
             message: String::new(),

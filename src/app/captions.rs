@@ -190,6 +190,7 @@ impl App {
                 pos: None,
                 scale: None,
                 check: false,
+                unsure: false,
                 effects: Vec::new(),
             },
         );
@@ -322,7 +323,7 @@ impl App {
             let speaker = self.who_said(s, same);
             let (id, start) = (self.doc.next_id(), (at + a).min(latest));
             let end = (at + b).min(self.duration().max(start + 0.2));
-            self.doc.captions.push(Caption { id, speaker, start: Some(start), end: Some(end), check: false, ..c });
+            self.doc.captions.push(Caption { id, speaker, start: Some(start), end: Some(end), check: false, unsure: false, ..c });
             new.insert(id);
         }
         self.doc.sort_by_time();
@@ -597,6 +598,7 @@ impl App {
         };
         c.start = c.start.or(next.start);
         c.check |= next.check;
+        c.unsure |= next.unsure;
     }
 
     /// Goes to the nearest caption after or before the selected one for which

@@ -3,8 +3,9 @@ use super::{accent, card, clock, heading, muted, named, note, plain, primary, sm
 use crate::app::{App, Ask, Dialog, ExportAs, Tab};
 use crate::censor::{self, Censor, Level};
 use crate::credits::{CREDITS, LICENCES, SOURCE};
+use crate::download::Download;
 use crate::export::{Format, Kind, State, Video};
-use crate::timing::{Model, Status, LANGUAGES};
+use crate::timing::{Model, Status, Voices, LANGUAGES};
 use crate::transcript::Form;
 use crate::update::{self, News};
 use crate::{tools, transcript};
@@ -115,6 +116,17 @@ fn question(app: &mut App, ctx: &egui::Context, ask: &Ask, esc: bool) {
                 "No",
             )
         }
+        Ask::Newer(_, v) => (
+            "Made with a newer CUE",
+            format!(
+                "These captions are from CUE {v}, and you have {}. They have something in them that this one does not know, such as a new effect.\n\n\
+                 You can open them anyway: the words, the times and the people are all there. What CUE does not know is left out, or looks as usual. \
+                 A copy of the file is kept beside it.",
+                update::VERSION
+            ),
+            ("Update CUE", false),
+            "Open anyway",
+        ),
         Ask::Moved(_, name) => {
             let there = if app.doc.captions.is_empty() { "" } else { " They are newer than the ones beside this video, and a copy of those is kept." };
             (
@@ -128,7 +140,11 @@ fn question(app: &mut App, ctx: &egui::Context, ask: &Ask, esc: bool) {
     let m = modal(Id::unique("ask")).show(ctx, |ui| {
         ui.set_width(440.0);
         heading(ui, title);
-        problem(ui, &text);
+        match ask {
+            // Its second part is no technical detail.
+            Ask::Newer(..) => drop(ui.add(egui::Label::new(&text).wrap())),
+            _ => problem(ui, &text),
+        }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if main_button(ui, safe.0, true, "") {
@@ -142,6 +158,9 @@ fn question(app: &mut App, ctx: &egui::Context, ask: &Ask, esc: bool) {
     let away = m.should_close() && (esc || settled) && *ask != Ask::Changed;
     if let Some(yes) = m.inner.or(away.then_some(false)) {
         app.answer(yes);
+        if matches!(ask, Ask::Newer(..)) && m.inner == Some(false) {
+            app.dialog = Some(Dialog::Update);
+        }
     }
 }
 
@@ -322,7 +341,15 @@ fn long_box(ui: &mut egui::Ui, name: &str, tall: f32, edit: egui::TextEdit) -> e
 fn write(app: &mut App, ui: &mut egui::Ui, title: &str) {
     card(ui, |ui| {
         small_heading(ui, title);
-        note(ui, "CUE listens and writes down what is said. You then fix some words, and mark who said each caption.");
+        let voices = !app.settings.no_voices;
+        note(
+            ui,
+            if voices {
+                "CUE listens and writes down what is said, and who says it. You then name the people, and fix what is wrong."
+            } else {
+                "CUE listens and writes down what is said. You then fix some words, and mark who said each caption."
+            },
+        );
         ui.horizontal(|ui| {
             let (text, can) = ("Write captions from the video", can_listen(app));
             // Only one button of a window is pink, and Enter presses that one.
@@ -345,12 +372,21 @@ fn write(app: &mut App, ui: &mut egui::Ui, title: &str) {
             named(list.response, "Length of the captions").on_hover_text("Short ones have about 3 words, as on phones. Usual ones have about 6.");
         });
         sound_track(app, ui);
+        let mut on = voices;
+        switch_row(ui, &mut on, "Tell the voices apart").on_hover_text("CUE gives every caption its person. Best for up to eight people.");
+        app.settings.no_voices = !on;
         if app.language == "auto" {
             note(ui, "Choose the language if you know it. CUE then hears it better.");
         }
         let m = app.speech_model();
-        if !m.ready() {
+        let (words, who) = (!m.ready(), on && !Model::Voices.ready());
+        if words && who {
+            let both = m.megabytes() + Model::Voices.megabytes();
+            note(ui, format!("Downloads two models the first time ({both} MB): one for the words, and one for the voices."));
+        } else if words {
             note(ui, format!("Downloads a speech model the first time ({} MB).", m.megabytes()));
+        } else if who {
+            note(ui, format!("Downloads a model for the voices the first time ({} MB).", Model::Voices.megabytes()));
         }
         why_not(app, ui);
     });
@@ -414,9 +450,19 @@ fn language(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn colours(app: &mut App, ui: &mut egui::Ui) -> bool {
-    ui.set_width(520.0);
-    heading(ui, "Choose a colour for each person");
-    if app.writing {
+    let voices = app.found_voices();
+    ui.set_width(if voices { 600.0 } else { 520.0 });
+    heading(ui, if voices { "Who is who?" } else { "Choose a colour for each person" });
+    if voices {
+        let n = app.doc.speakers.len();
+        let one = "Press the triangle to hear one, then type the name. One person twice? Give both the same name.";
+        note(ui, if n > 1 { format!("CUE heard {n} voices. {one}") } else { one.into() });
+    } else if let Voices::Failed(why) = &app.voices {
+        problem(ui, &format!("CUE could not tell the voices apart, so all captions are with one person for now.\n\n{why}"));
+    } else if let Voices::Heard(_) = &app.voices {
+        note(ui, "CUE heard only one voice. If there are more, add them, play the video, and press each person's number while they talk.");
+    }
+    if app.writing && !voices && !matches!(app.voices, Voices::Heard(_)) {
         note(ui, "Add everyone who speaks. Then say who said what: play the video, and press each person's number while they talk.");
     }
     ui.add_space(4.0);
@@ -430,6 +476,17 @@ fn colours(app: &mut App, ui: &mut egui::Ui) -> bool {
     main_button(ui, "Continue", true, "")
 }
 
+/// How far a download is.
+fn progress(ui: &mut egui::Ui, d: &Download) {
+    ui.add(egui::ProgressBar::new(d.fraction()).fill(accent()));
+    ui.horizontal(|ui| {
+        ui.label(d.amount());
+        ui.label(RichText::new(d.pace()).color(muted()));
+    });
+    // Nothing wakes the window while the connection is stuck.
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+}
+
 fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
     ui.set_width(480.0);
     if let Some(l) = &app.listener {
@@ -437,13 +494,28 @@ fn timing(app: &mut App, ui: &mut egui::Ui) -> bool {
         let s = l.status.lock().unwrap().clone();
         if let Status::Downloading(d) = &s {
             ui.label("Downloading the speech model (only needed once)");
-            ui.add(egui::ProgressBar::new(d.fraction()).fill(accent()));
-            ui.horizontal(|ui| {
-                ui.label(d.amount());
-                ui.label(RichText::new(d.pace()).color(muted()));
+            progress(ui, d);
+        }
+        if let Status::Voices(d) = &s {
+            ui.label(if d.is_some() {
+                "The words are done. Downloading the model for voices (only needed once)"
+            } else {
+                "The words are done. Telling the voices apart"
             });
-            // Nothing wakes the window while the connection is stuck.
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+            if let Some(d) = d {
+                progress(ui, d);
+            } else {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("This takes a few seconds for each minute of video.").color(muted()));
+                });
+            }
+            note(ui, "If you skip this, all captions are with one person, and you say who is who.");
+            let stopping = l.cancel.load(Ordering::Relaxed);
+            if ui.add_enabled(!stopping, plain("Skip")).clicked() {
+                l.cancel.store(true, Ordering::Relaxed);
+            }
+            return false;
         }
         if let Status::Working(what) = s {
             ui.label(what);

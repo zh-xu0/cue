@@ -309,6 +309,7 @@ mod tests {
             pos: None,
             scale: None,
             check: false,
+            unsure: false,
             effects: Vec::new(),
         });
         let a = script(&d, &Font::bundled(), 1920, 1080, None, Beat::Unknown);
@@ -340,6 +341,7 @@ mod tests {
             pos: None,
             scale: None,
             check: false,
+            unsure: false,
             effects: Vec::new(),
         });
         let text = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, Beat::Unknown).lines().find(|l| l.starts_with("Dialogue: 2")).unwrap().to_string();
@@ -386,6 +388,7 @@ mod tests {
             pos: None,
             scale: None,
             check: false,
+            unsure: false,
             effects: Vec::new(),
         });
         let all = |d: &Doc| script(d, &Font::bundled(), 1920, 1080, None, Beat::Unknown);

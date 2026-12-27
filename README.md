@@ -27,6 +27,7 @@ Captioning is the slowest part of making a video with friends. In most editors e
 ## What it does
 
 - **Writes the captions for you**, or reads your transcript: plain text, SRT, VTT, or one copied from YouTube. It knows 21 languages, and hears these best: English, Arabic, Chinese, Dutch, French, German, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese. If a recording has several sound tracks, such as the game and your voice, choose the one it listens to.
+- **Tells the voices apart**, for up to eight people, and gives every caption its person. You name them, and correct what it got wrong. Most of it is right, but not where two talk at once.
 - **Gives each person a colour**, and remembers them for the next video.
 - **Finds the times:** let CUE listen, or hold Space while each caption is spoken.
 - **Lets you change everything on the video itself:** double-click a caption to type, drag it to move it, pull a corner to resize it. Use any font, emoji, an outline, or a box behind the text.
@@ -99,8 +100,8 @@ The first time takes 5 to 10 minutes and about 2 GB of space (on Debian and Ubun
 ## Your first video
 
 1. **Open your video**, or drop it on the window. The window "Add captions" opens by itself. If you were working on another video, CUE saves that one first.
-2. **Get the words in.** Press **Write captions from the video**. The first time, CUE downloads a speech model (335 MB for English and the 12 other languages that it hears best, up to 488 MB for the rest). After that it works without the internet. Or paste a transcript that you already have, and press **Use this transcript**.
-3. **Say who is who.** Press **Add person** for everyone who speaks, choose their colours, and press **Continue**. If CUE wrote the captions, play the video and press 1, 2 or 3 to say who is speaking.
+2. **Get the words in.** Press **Write captions from the video**. The first time, CUE downloads a speech model (335 MB for English and the 12 other languages that it hears best, up to 488 MB for the rest) and a model that tells voices apart (109 MB). After that it works without the internet. Or paste a transcript that you already have, and press **Use this transcript**.
+3. **Say who is who.** If CUE wrote the captions, it lists the voices that it heard: press the triangle to hear one, and type the name. If one person is there twice, give both the same name. Then press **Continue**, play the video, and press 1, 2 or 3 where a caption has the wrong person. Where it says "who?", CUE was not sure. With a transcript, choose a colour for everyone, and press **Continue**.
 4. **Fix the words.** Press Enter to type in a caption, Ctrl+Space to hear it again, and Ctrl+Enter to go on to the next.
 5. **Add missing times.** Only captions of a transcript can miss theirs. Press the button that says so at the top. Choose **Auto-time**, or **Start tapping** and hold Space while each caption is spoken.
 6. **Press Export.**
@@ -144,13 +145,13 @@ Leave out the `git checkout` line to try changes that are not released yet. CUE 
 
 ## Look after it
 
-**Your captions** are next to each video. `trip.mp4` has its captions in `trip.mp4.cue.json`. If you rename, move or back up a video, do the same with that file.
+**Your captions** are next to each video. `trip.mp4` has its captions in `trip.mp4.cue.json`. If you rename, move or back up a video, do the same with that file. If they were made with a newer CUE and have something in them that yours does not know, CUE says so. You can update, or open them without it. A copy of the file is kept then.
 
 **CUE's own files** are in `%LOCALAPPDATA%\CUE` on Windows (paste it into the address bar of File Explorer) and in `~/.local/share/CUE` on Linux:
 
 | | What it is |
 |---|---|
-| `models` | the speech models, up to 1 GB. Delete the folder to free space. CUE downloads one again when it needs it |
+| `models` | the models for words and voices, up to 1.1 GB. Delete the folder to free space. CUE downloads one again when it needs it |
 | `projects` | captions of videos in folders where CUE could not write. To use one, copy it next to its video and name it like the video, with `.cue.json` after it. The names here are codes, so open a file in a text editor to see whose captions it has |
 | `settings.json` | your style, people and recent videos |
 | `crash.txt` | why CUE closed by itself, if it ever did |
@@ -173,7 +174,7 @@ Leave out the `git checkout` line to try changes that are not released yet. CUE 
 Made by Zachary Xu, with the work of many others:
 
 - **Colours:** [Catppuccin](https://github.com/catppuccin/catppuccin) Macchiato and Latte
-- **Speech recognition:** [Cohere Transcribe 2.0 nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) by Cohere, [Whisper](https://github.com/openai/whisper) by OpenAI, [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+- **Speech recognition:** [Cohere Transcribe 2.0 nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) by Cohere, [Whisper](https://github.com/openai/whisper) by OpenAI, [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp). [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) by NVIDIA tells the voices apart
 - **Fonts and emoji:** [Anton](https://github.com/googlefonts/AntonFont), [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic), and [Twemoji](https://github.com/jdecked/twemoji) by Twitter, Inc and other contributors ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted into a font)
 - **Video:** [FFmpeg](https://ffmpeg.org), with libass, x264 and x265
 - **Interface:** [egui](https://github.com/emilk/egui)

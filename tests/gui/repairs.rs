@@ -552,6 +552,7 @@ fn a_look_that_was_undone_is_not_remembered() {
     assert_eq!(app(&mut h).doc.style.size, before);
 }
 
+/// One that no older version can read at all. For all others see `voices.rs`.
 #[test]
 fn a_project_from_a_newer_cue_is_left_alone() {
     let dir = TempDir::new().unwrap();
@@ -560,7 +561,7 @@ fn a_project_from_a_newer_cue_is_left_alone() {
     let mut d = Doc::default();
     transcript::apply(&transcript::parse(FOUR), &mut d);
     model::save(&d, None, &p).unwrap();
-    let newer = std::fs::read_to_string(&p).unwrap().replace("\"version\": 1", "\"version\": 3");
+    let newer = std::fs::read_to_string(&p).unwrap().replace("\"version\": 1", "\"version\": 4");
     std::fs::write(&p, &newer).unwrap();
     let mut h = start();
     app(&mut h).open_video(&video);

@@ -53,6 +53,8 @@ pub struct Settings {
     pub hide_names: bool,
     /// Write captions of about three words.
     pub short_lines: bool,
+    /// Do not tell the voices apart when CUE writes captions.
+    pub no_voices: bool,
     /// Always show what phone apps cover on a tall video.
     pub guide: bool,
     /// The language that was chosen last. None is English.

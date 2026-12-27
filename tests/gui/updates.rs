@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 
 /// Plays GitHub: answers with this version, whose zip arrives in small pieces.
-fn github(version: &str, zip: Vec<u8>) -> String {
+pub fn github(version: &str, zip: Vec<u8>) -> String {
     github_waiting(version, zip, Arc::default())
 }
 
