@@ -1345,3 +1345,33 @@ fn another_sound_track_can_be_chosen() {
     // One that is not there is the first one.
     assert!(info.choose_sound(Some(7)) && info.sound == 0);
 }
+
+/// The same file under another spelling is still the original.
+#[cfg(unix)]
+#[test]
+fn the_original_is_safe_when_reached_through_a_linked_folder() {
+    let tmp = TempDir::new().unwrap();
+    let info = clip(tmp.path(), "in.mp4", 320, 240, 0.3, "gray");
+    let before = std::fs::read(&info.path).unwrap();
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(tmp.path(), &link).unwrap();
+    let d = doc("[00:00.00 - 00:00.30] Kai: hi", &info);
+    let made = run(&d, &Font::bundled(), &info, Kind::Burned(Default::default()), &link.join("in.mp4"), &AtomicBool::new(false), |_| {});
+    assert!(made.is_err(), "{made:?}");
+    assert_eq!(std::fs::read(&info.path).unwrap(), before);
+}
+
+/// Cancel while ffmpeg is at work leaves no half video, and what was there before stays.
+#[test]
+fn an_export_cancelled_on_its_way_leaves_nothing_new() {
+    let tmp = TempDir::new().unwrap();
+    let info = clip(tmp.path(), "in.mp4", 640, 360, 5.0, "gray");
+    let d = doc("[00:00.00 - 00:05.00] Kai: hi", &info);
+    let out = tmp.path().join("o.mp4");
+    std::fs::write(&out, "an earlier export").unwrap();
+    let cancel = AtomicBool::new(false);
+    let made = run(&d, &Font::bundled(), &info, Kind::Burned(Default::default()), &out, &cancel, |_| cancel.store(true, std::sync::atomic::Ordering::Relaxed));
+    assert_eq!(made, Ok(None));
+    assert_eq!(std::fs::read(&out).unwrap(), b"an earlier export");
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2, "leftover files");
+}

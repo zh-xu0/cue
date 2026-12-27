@@ -281,3 +281,85 @@ fn the_app_says_whose_it_is_and_where_its_source_is() {
     click(&mut h, "Show all licence texts");
     h.get_by_label_contains("GNU GENERAL PUBLIC LICENSE");
 }
+
+/// The safe answer of the question about closing keeps CUE and the captions.
+#[test]
+fn go_back_keeps_cue_open_when_captions_cannot_be_saved() {
+    let (mut h, _d, video) = ready(3, TWO);
+    let both = [model::project_path(&video), model::spare_path(&video)];
+    for p in &both {
+        let _ = std::fs::remove_file(p);
+        std::fs::create_dir_all(p.join("in the way")).unwrap();
+    }
+    app(&mut h).doc.captions[0].text = "important".into();
+    assert!(close(&mut h));
+    settle(&mut h);
+    click(&mut h, "Go back");
+    let (asked, open) = (app(&mut h).ask.clone(), close(&mut h));
+    for p in &both {
+        std::fs::remove_dir_all(p).unwrap();
+    }
+    assert_eq!(asked, None);
+    assert!(open, "it was not told to close all the same");
+}
+
+/// Undo must never bring the captions of one video into another.
+#[test]
+fn undo_in_the_next_video_does_not_bring_the_captions_of_the_one_before() {
+    let (mut h, d, _v) = ready(3, TWO);
+    let other = clip(d.path(), "other.mp4", "640x360", 3);
+    let mut doc = model::Doc::default();
+    cue::transcript::apply(&cue::transcript::parse("[00:00.10 - 00:01.00] Mia: other video"), &mut doc);
+    model::save(&doc, None, &model::project_path(&other)).unwrap();
+    app(&mut h).open_video(&other);
+    h.run_steps(4);
+    press(&mut h, Modifiers::COMMAND, Key::Z);
+    assert_eq!(texts(&mut h), ["other video"]);
+}
+
+/// A transcript may be used before its video is there. The video that is opened
+/// then gets the captions, and they are saved beside it.
+#[test]
+fn captions_made_before_the_video_are_kept_and_saved() {
+    let mut h = start();
+    let d = TempDir::new().unwrap();
+    let video = clip(d.path(), "v.mp4", "640x360", 3);
+    app(&mut h).parsed = cue::transcript::parse(TWO);
+    app(&mut h).use_draft();
+    app(&mut h).dialog = None;
+    h.run_steps(3);
+    app(&mut h).open_video(&video);
+    h.run_steps(4);
+    assert_eq!(texts(&mut h), ["one two three", "two"]);
+    let project = model::project_path(&video);
+    wait(&mut h, "the captions are saved", |_| project.is_file());
+    assert_eq!(model::load(&project).unwrap().captions.len(), 2);
+}
+
+/// Neither answer is taken for Esc: one of the two versions would be put aside.
+#[test]
+fn esc_does_not_answer_which_version_to_keep() {
+    let (mut h, _d, video) = ready(6, TWO);
+    let project = model::project_path(&video);
+    let mut theirs = model::load(&project).unwrap();
+    theirs.captions[0].text = "from the other window".into();
+    model::save(&theirs, None, &project).unwrap();
+    app(&mut h).doc.captions[0].text = "from this window".into();
+    wait(&mut h, "the question", |a| a.ask == Some(Ask::Changed));
+    settle(&mut h);
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    settle(&mut h);
+    assert_eq!(app(&mut h).ask, Some(Ask::Changed));
+    assert_eq!(texts(&mut h)[0], "from this window");
+}
+
+/// A slip of the finger: there is no third person.
+#[test]
+fn the_number_after_the_last_person_changes_nothing() {
+    let (mut h, _d, _v) = ready(3, TWO);
+    let id = app_id(&mut h, 0);
+    app(&mut h).select(id, true);
+    h.run_steps(3);
+    press(&mut h, Modifiers::NONE, Key::Num3);
+    assert_eq!(app(&mut h).doc.captions[0].speaker, 0);
+}

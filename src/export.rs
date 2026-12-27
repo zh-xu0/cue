@@ -563,4 +563,16 @@ mod tests {
         let seen = seen.into_inner();
         assert!(seen.is_sorted() && seen.contains(&0.5) && seen.last() == Some(&0.6), "{seen:?}");
     }
+
+    #[test]
+    fn the_chosen_quality_reaches_ffmpeg() {
+        let after = |a: &[&'static str], key: &str| a.iter().position(|x| *x == key).map(|i| a[i + 1]);
+        let ask = |format, small| encoder(Video { format, small, card: None }, false);
+        for (format, best, small) in [(Format::H264, "16", "22"), (Format::H265, "18", "24")] {
+            assert_eq!(after(&ask(format, false), "-crf"), Some(best), "{format:?} best quality");
+            assert_eq!(after(&ask(format, true), "-crf"), Some(small), "{format:?} smaller file");
+        }
+        // Without this tag, Apple devices do not play H.265.
+        assert_eq!(after(&ask(Format::H265, false), "-tag:v"), Some("hvc1"));
+    }
 }

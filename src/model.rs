@@ -651,4 +651,18 @@ mod tests {
         assert!(h.redo(&mut d) && h.redo(&mut d));
         assert_eq!(d.captions[0].text, "c");
     }
+
+    #[test]
+    fn a_new_edit_after_undo_cannot_be_redone_over() {
+        let mut d = sample();
+        let mut h = History::default();
+        h.reset(&d);
+        d.captions[0].text = "first".into();
+        h.commit(&d);
+        assert!(h.undo(&mut d));
+        d.captions[0].text = "second".into();
+        h.commit(&d);
+        assert!(!h.redo(&mut d) && !h.can_redo());
+        assert_eq!(d.captions[0].text, "second");
+    }
 }

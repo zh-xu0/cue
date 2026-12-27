@@ -701,4 +701,18 @@ mod tests {
         }
         assert!(!tmp.path().join("evil").exists());
     }
+
+    #[test]
+    fn a_waiting_update_with_a_cut_short_file_is_not_installed() {
+        let tmp = TempDir::new().unwrap();
+        let zip = tmp.path().join("u.zip");
+        make_zip(&zip, &[("CUE/CUE.exe", "new program"), ("CUE/tools/a.dll", "new library")]);
+        let home = old_copy(&tmp.path().join("CUE"));
+        std::fs::create_dir(home.update()).unwrap();
+        unpack(&zip, &home, "9.0.0").unwrap();
+        std::fs::write(home.staged("9.0.0").join("tools/a.dll"), "new").unwrap();
+        assert!(!home.complete("9.0.0"));
+        assert!(put_in_place(&home, "9.0.0", Duration::ZERO).is_err());
+        assert_eq!((get(&home.folder, "Captions.exe"), get(&home.folder, "tools/a.dll")), ("old".into(), "old".into()));
+    }
 }
